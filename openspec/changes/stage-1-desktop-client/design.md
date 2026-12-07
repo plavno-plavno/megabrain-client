@@ -83,7 +83,7 @@ OIDC Authorization Code + PKCE через системный браузер с �
 
 ### 10. Стек
 
-Electron (актуальная стабильная версия), TypeScript, сборка electron-builder под Windows, macOS, Linux.
+Electron (актуальная стабильная версия), TypeScript, сборка electron-builder под Windows, macOS, Linux. Тесты: Vitest для модульных и компонентных (тот же инструмент, что в megabrain-core), Playwright для e2e.
 
 Renderer — связка, заданная заказчиком для всего фронта платформы: Next.js (App Router), shadcn/ui и Tailwind CSS v4. Next.js собирается статическим экспортом (`output: 'export'`): в приложении нет сервера Next, серверных компонентов с данными, API-маршрутов и серверных действий — все данные renderer получает через preload от main. Статические файлы main отдаёт по собственной схеме протокола, а не с `file://` и не с локального HTTP-порта. Компоненты shadcn/ui копируются в репозиторий, внешних источников стилей и шрифтов нет.
 
