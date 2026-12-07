@@ -50,6 +50,9 @@ export function createSecureWindow(o: WindowOptions): BrowserWindow {
     height: o.height ?? 760,
     title: o.title ?? "megabrain",
     show: false,
+    // Меню приложения не нужно в окне; цвет фона совпадает с тёмной темой, чтобы не мигало белым при загрузке.
+    autoHideMenuBar: true,
+    backgroundColor: "#262624",
     ...(o.parent ? { parent: o.parent, modal: o.modal ?? false } : {}),
     webPreferences: {
       preload: o.preload,

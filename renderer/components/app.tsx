@@ -1,12 +1,33 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import { useEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
 import type { AppStatus, RootView } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
 import { api, type NotificationSettings, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
+import {
+  ArrowUp,
+  Bell,
+  Brain,
+  CircleCheck,
+  CircleX,
+  FileText,
+  FolderOpen,
+  ListChecks,
+  LoaderCircle,
+  LogOut,
+  MessageSquare,
+  Plus,
+  RotateCw,
+  ScrollText,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 
 interface State {
   status: AppStatus | null;
@@ -37,11 +58,11 @@ function reduce(s: State, a: Action): State {
 
 const CONNECTION: Record<AppStatus["connection"], { text: string; tone: string }> = {
   idle: { text: "Нет соединения", tone: "bg-muted-foreground" },
-  connecting: { text: "Подключение…", tone: "bg-amber-500" },
-  online: { text: "На связи", tone: "bg-emerald-500" },
-  offline: { text: "Нет связи", tone: "bg-red-500" },
-  cert_error: { text: "Ошибка сертификата сервера", tone: "bg-red-500" },
-  unauthorized: { text: "Сессия недействительна", tone: "bg-red-500" },
+  connecting: { text: "Подключение…", tone: "bg-amber-400 animate-pulse" },
+  online: { text: "На связи", tone: "bg-emerald-400" },
+  offline: { text: "Нет связи", tone: "bg-red-400" },
+  cert_error: { text: "Ошибка сертификата сервера", tone: "bg-red-400" },
+  unauthorized: { text: "Сессия недействительна", tone: "bg-red-400" },
 };
 
 const TASK_STATUS: Record<string, string> = {
@@ -56,6 +77,13 @@ const TASK_STATUS: Record<string, string> = {
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 
 type Screen = "dialog" | "folders" | "log" | "settings";
+
+const NAV: readonly { key: Screen; label: string; icon: typeof MessageSquare }[] = [
+  { key: "dialog", label: "Диалог", icon: MessageSquare },
+  { key: "folders", label: "Папки", icon: FolderOpen },
+  { key: "log", label: "Журнал", icon: ScrollText },
+  { key: "settings", label: "Уведомления", icon: Bell },
+];
 
 export function App() {
   const [s, dispatch] = useReducer(reduce, { status: null, dialog: emptyDialog(), roots: [], filesEnabled: true, error: null });
@@ -72,46 +100,100 @@ export function App() {
   if (!s.status) return null;
   if (s.status.session.state !== "signed_in") return <Login status={s.status} />;
 
+  const active = Object.values(s.dialog.tasks).filter((t) => !FINAL.has(t.status));
+  const email = s.status.session.email ?? "";
+  const conn = CONNECTION[s.status.connection];
+
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
-        <span className="font-semibold">megabrain</span>
-        <nav className="flex gap-1">
-          {(
-            [
-              ["dialog", "Диалог"],
-              ["folders", "Папки"],
-              ["log", "Журнал"],
-              ["settings", "Уведомления"],
-            ] as const
-          ).map(([k, label]) => (
-            <Button key={k} variant={screen === k ? "outline" : "ghost"} onClick={() => setScreen(k)} data-testid={`nav-${k}`}>
+    <div className="flex h-full bg-background text-foreground">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar">
+        <div className="flex items-center gap-2 px-4 pt-4 pb-3">
+          <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand/15 text-brand">
+            <Brain className="h-4 w-4" />
+          </span>
+          <span className="font-serif text-lg tracking-tight">megabrain</span>
+        </div>
+        <nav className="space-y-0.5 px-2">
+          {NAV.map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setScreen(key)}
+              data-testid={`nav-${key}`}
+              aria-current={screen === key ? "page" : undefined}
+              className={cn(
+                "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+                screen === key ? "bg-accent text-accent-foreground" : "text-foreground/85 hover:bg-accent/60",
+              )}
+            >
+              <Icon className="h-4 w-4 opacity-80" />
               {label}
-            </Button>
+            </button>
           ))}
         </nav>
-        <span className="ml-auto flex items-center gap-2" data-testid="connection" data-state={s.status.connection}>
-          <span className={cn("h-2 w-2 rounded-full", CONNECTION[s.status.connection].tone)} />
-          {CONNECTION[s.status.connection].text}
-        </span>
-        <span className="text-muted-foreground">{s.status.session.email}</span>
-        <Button variant="ghost" onClick={() => void api()?.logout()} data-testid="logout">
-          Выйти
-        </Button>
-      </header>
-      {s.status.session.ephemeral ? <p className="bg-amber-100 px-4 py-1 text-xs text-amber-900">Хранилище ключей недоступно: после перезапуска потребуется войти снова.</p> : null}
-      {s.status.policy === null ? <p className="bg-muted px-4 py-1 text-xs text-muted-foreground">Политика устройства не получена: доступ к файлам временно недоступен.</p> : null}
-      {s.error ? (
-        <p className="bg-red-50 px-4 py-1 text-xs text-red-800" data-testid="error">
-          {s.error}
-        </p>
-      ) : null}
-      <div className="min-h-0 flex-1">
-        {screen === "dialog" ? <Dialog dialog={s.dialog} /> : null}
-        {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
-        {screen === "log" ? <OpsLog /> : null}
-        {screen === "settings" ? <Settings /> : null}
-      </div>
+        <div className="mt-6 min-h-0 flex-1 overflow-y-auto px-2">
+          <p className="px-3 pb-1 text-xs text-muted-foreground">Активные задачи</p>
+          {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground/70">Нет задач в работе</p> : null}
+          {active.map((t) => (
+            <button
+              key={t.taskId}
+              type="button"
+              onClick={() => setScreen("dialog")}
+              className="flex w-full items-center gap-2 truncate rounded-lg px-3 py-1.5 text-left text-sm text-foreground/85 hover:bg-accent/60"
+              title={t.title}
+            >
+              {t.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin opacity-70" />}
+              <span className="truncate">{t.title}</span>
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-3 border-t border-border px-3 py-3">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand/20 text-sm font-medium text-brand">{(email[0] ?? "?").toUpperCase()}</span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm">{email}</p>
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="connection" data-state={s.status.connection}>
+              <span className={cn("h-1.5 w-1.5 rounded-full", conn.tone)} />
+              {conn.text}
+            </p>
+          </div>
+          <button type="button" onClick={() => void api()?.logout()} data-testid="logout" title="Выйти" aria-label="Выйти" className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground">
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </aside>
+
+      <section className="flex min-w-0 flex-1 flex-col">
+        {s.status.session.ephemeral ? <Banner tone="warn">Хранилище ключей недоступно: после перезапуска потребуется войти снова.</Banner> : null}
+        {s.status.policy === null ? <Banner tone="muted">Политика устройства не получена: доступ к файлам временно недоступен.</Banner> : null}
+        {s.error ? (
+          <Banner tone="error" testId="error">
+            {s.error}
+          </Banner>
+        ) : null}
+        <div className="min-h-0 flex-1">
+          {screen === "dialog" ? <Dialog dialog={s.dialog} /> : null}
+          {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
+          {screen === "log" ? <OpsLog /> : null}
+          {screen === "settings" ? <Settings /> : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; testId?: string; children: ReactNode }) {
+  return (
+    <div
+      data-testid={testId}
+      className={cn(
+        "flex items-center gap-2 border-b px-4 py-2 text-xs",
+        tone === "warn" && "border-amber-500/20 bg-amber-500/10 text-amber-200",
+        tone === "muted" && "border-border bg-muted/50 text-muted-foreground",
+        tone === "error" && "border-red-500/20 bg-red-500/10 text-red-200",
+      )}
+    >
+      <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+      {children}
     </div>
   );
 }
@@ -120,29 +202,44 @@ function Login({ status }: { status: AppStatus }) {
   const [busy, setBusy] = useState(status.session.state === "signing_in");
   const reason = status.session.reason;
   return (
-    <main className="flex h-full flex-col items-center justify-center gap-4" data-testid="login">
-      <h1 className="text-2xl font-semibold">megabrain</h1>
-      <p className="text-sm text-muted-foreground">Вход через единый вход вашей организации</p>
-      {reason ? (
-        <p className="max-w-md text-center text-sm text-red-700" data-testid="login-reason">
-          {reason.message}
-        </p>
-      ) : null}
-      <Button
-        disabled={busy}
-        data-testid="login-button"
-        onClick={() => {
-          setBusy(true);
-          void api()
-            ?.login()
-            .finally(() => setBusy(false));
-        }}
-      >
-        {busy ? "Ожидание входа в браузере…" : "Войти"}
-      </Button>
+    <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
+      <div className="flex w-full max-w-sm flex-col items-center text-center">
+        <span className="mb-6 grid h-14 w-14 place-items-center rounded-2xl bg-brand/15 text-brand">
+          <Brain className="h-7 w-7" />
+        </span>
+        <h1 className="font-serif text-3xl tracking-tight">megabrain</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
+        {reason ? (
+          <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
+            {reason.message}
+          </p>
+        ) : null}
+        <Button
+          className="mt-8 h-11 w-full rounded-xl text-[15px]"
+          disabled={busy}
+          data-testid="login-button"
+          onClick={() => {
+            setBusy(true);
+            void api()
+              ?.login()
+              .finally(() => setBusy(false));
+          }}
+        >
+          {busy ? (
+            <>
+              <LoaderCircle className="h-4 w-4 animate-spin" /> Ожидание входа в браузере…
+            </>
+          ) : (
+            "Войти"
+          )}
+        </Button>
+        <p className="mt-4 text-xs text-muted-foreground/80">Откроется браузер со страницей входа вашей организации.</p>
+      </div>
     </main>
   );
 }
+
+const SUGGESTIONS = ["Что у меня запланировано на сегодня?", "Найди в моих папках договор с «Ромашкой»", "Следи за страницей поставщика и сообщи об изменениях"];
 
 function Dialog({ dialog }: { dialog: DialogState }) {
   const [text, setText] = useState("");
@@ -153,110 +250,176 @@ function Dialog({ dialog }: { dialog: DialogState }) {
     void end.current?.scrollIntoView?.({ block: "end" });
   }, [dialog.items.length]);
 
+  const send = (t: string) => {
+    const v = t.trim();
+    if (!v) return;
+    setText("");
+    void api()?.sendMessage(v);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const t = text.trim();
-    if (!t) return;
-    setText("");
-    void api()?.sendMessage(t);
+    send(text);
   };
+  const empty = dialog.items.length === 0;
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 space-y-3 overflow-y-auto p-4" data-testid="feed">
-        {dialog.items.map((it) => {
-          switch (it.kind) {
-            case "user":
-              return (
-                <div key={`u-${it.id}`} className="ml-auto max-w-[75%] rounded-lg bg-primary px-3 py-2 text-primary-foreground" data-testid="msg-user" data-status={it.status}>
-                  <p className="whitespace-pre-wrap">{it.text}</p>
-                  {it.status === "failed" ? (
-                    <p className="mt-1 text-xs">
-                      Не отправлено.{" "}
-                      <button type="button" className="underline" data-testid="retry" onClick={() => void api()?.retryMessage(it.id)}>
-                        Повторить
-                      </button>
-                    </p>
-                  ) : null}
-                </div>
-              );
-            case "assistant":
-              return (
-                <div key={`a-${it.id}`} className="max-w-[85%] rounded-lg bg-muted px-3 py-2" data-testid="msg-assistant" data-final={String(it.final)}>
-                  <Markdown text={it.text} openLink={openLink} />
-                </div>
-              );
-            case "tool":
-              return (
-                <div key={`t-${it.id}`} className="text-xs text-muted-foreground" data-testid="tool" data-outcome={it.outcome ?? "running"}>
-                  {it.outcome === undefined ? "⏳" : it.outcome === "ok" ? "✓" : "✗"} {it.summary ?? it.tool}
-                  {it.outcome && it.outcome !== "ok" ? ` — ${{ failed: "ошибка", denied: "запрещено", rejected: "отклонено", cancelled: "отменено" }[it.outcome]}` : ""}
-                </div>
-              );
-            case "task": {
-              const t = dialog.tasks[it.id];
-              if (!t) return null;
-              return (
-                <div key={`k-${it.id}`} className="flex items-center gap-3 rounded-md border border-border px-3 py-2 text-sm" data-testid="task" data-status={t.status}>
-                  <span className="font-medium">{t.title}</span>
-                  <span className="text-muted-foreground">{TASK_STATUS[t.status] ?? t.status}</span>
-                  {!FINAL.has(t.status) ? (
-                    <Button variant="outline" className="ml-auto" data-testid="task-cancel" onClick={() => void api()?.cancelTask(t.taskId)}>
-                      Остановить
-                    </Button>
-                  ) : null}
-                </div>
-              );
-            }
-            case "notification":
-              return (
-                <div key={`n-${it.id}`} className="rounded-md border border-border bg-amber-50 px-3 py-2 text-sm" data-testid="notification">
-                  <p className="font-medium">{it.title}</p>
-                  <p>{it.body}</p>
-                </div>
-              );
-            case "approval": {
-              const a = dialog.approvals[it.id];
-              if (!a) return null;
-              return (
-                <div
-                  key={`p-${it.id}`}
-                  className="flex items-center gap-3 rounded-md border border-border px-3 py-2 text-sm"
-                  data-testid="approval-item"
-                  data-outcome={a.outcome ?? "pending"}
+      <div className="flex-1 overflow-y-auto" data-testid="feed">
+        {empty ? (
+          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center">
+            <span className="mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-brand/15 text-brand">
+              <Sparkles className="h-6 w-6" />
+            </span>
+            <h2 className="font-serif text-3xl tracking-tight">Чем помочь?</h2>
+            <p className="mt-2 text-sm text-muted-foreground">Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.</p>
+            <div className="mt-8 grid w-full gap-2">
+              {SUGGESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => send(q)}
+                  className="flex items-center gap-3 rounded-2xl border border-border bg-card/60 px-4 py-3 text-left text-sm text-foreground/90 transition-colors hover:bg-card"
                 >
-                  <span>
-                    Согласование: <span className="font-mono">{a.tool}</span>
-                  </span>
-                  {a.outcome === undefined ? (
-                    <Button variant="outline" className="ml-auto" onClick={() => void api()?.openApproval(a.requestId)}>
-                      Открыть
-                    </Button>
-                  ) : (
-                    <span className="ml-auto text-muted-foreground">{{ approved: "разрешено", rejected: "отклонено", withdrawn: "снято", expired: "истекло" }[a.outcome]}</span>
-                  )}
-                </div>
-              );
-            }
-          }
-        })}
-        <div ref={end} />
+                  <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="mx-auto max-w-3xl space-y-5 px-6 py-6">
+            {dialog.items.map((it) => {
+              switch (it.kind) {
+                case "user":
+                  return (
+                    <div key={`u-${it.id}`} className="flex justify-end">
+                      <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-[15px] leading-relaxed" data-testid="msg-user" data-status={it.status}>
+                        <p className="whitespace-pre-wrap">{it.text}</p>
+                        {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">Отправка…</p> : null}
+                        {it.status === "failed" ? (
+                          <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
+                            Не отправлено.
+                            <button type="button" className="inline-flex items-center gap-1 underline" data-testid="retry" onClick={() => void api()?.retryMessage(it.id)}>
+                              <RotateCw className="h-3 w-3" /> Повторить
+                            </button>
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                case "assistant":
+                  return (
+                    <div key={`a-${it.id}`} className="flex gap-3" data-testid="msg-assistant" data-final={String(it.final)}>
+                      <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand/15 text-brand">
+                        <Brain className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1 text-[15px] leading-relaxed">
+                        <Markdown text={it.text} openLink={openLink} />
+                      </div>
+                    </div>
+                  );
+                case "tool":
+                  return (
+                    <div key={`t-${it.id}`} className="ml-10 flex items-center gap-2 text-xs text-muted-foreground" data-testid="tool" data-outcome={it.outcome ?? "running"}>
+                      {it.outcome === undefined ? (
+                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                      ) : it.outcome === "ok" ? (
+                        <CircleCheck className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <CircleX className="h-3.5 w-3.5 text-red-400" />
+                      )}
+                      <span className="font-mono">{it.summary ?? it.tool}</span>
+                      {it.outcome && it.outcome !== "ok" ? ` — ${{ failed: "ошибка", denied: "запрещено", rejected: "отклонено", cancelled: "отменено" }[it.outcome]}` : ""}
+                    </div>
+                  );
+                case "task": {
+                  const t = dialog.tasks[it.id];
+                  if (!t) return null;
+                  const done = FINAL.has(t.status);
+                  return (
+                    <div key={`k-${it.id}`} className="ml-10 flex items-center gap-3 rounded-2xl border border-border bg-card/70 px-4 py-3 text-sm" data-testid="task" data-status={t.status}>
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent">
+                        {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <LoaderCircle className="h-4 w-4 animate-spin text-brand" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{t.title}</p>
+                        <p className="text-xs text-muted-foreground">{TASK_STATUS[t.status] ?? t.status}</p>
+                      </div>
+                      {!done ? (
+                        <Button variant="outline" className="ml-auto" data-testid="task-cancel" onClick={() => void api()?.cancelTask(t.taskId)}>
+                          <Square className="h-3 w-3" /> Остановить
+                        </Button>
+                      ) : null}
+                    </div>
+                  );
+                }
+                case "notification":
+                  return (
+                    <div key={`n-${it.id}`} className="ml-10 flex gap-3 rounded-2xl border border-brand/25 bg-brand/10 px-4 py-3 text-sm" data-testid="notification">
+                      <Bell className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+                      <div>
+                        <p className="font-medium">{it.title}</p>
+                        <p className="text-foreground/85">{it.body}</p>
+                      </div>
+                    </div>
+                  );
+                case "approval": {
+                  const a = dialog.approvals[it.id];
+                  if (!a) return null;
+                  return (
+                    <div
+                      key={`p-${it.id}`}
+                      className={cn(
+                        "ml-10 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
+                        a.outcome === undefined ? "border-brand/40 bg-brand/10" : "border-border bg-card/70",
+                      )}
+                      data-testid="approval-item"
+                      data-outcome={a.outcome ?? "pending"}
+                    >
+                      <ShieldCheck className={cn("h-4 w-4 shrink-0", a.outcome === undefined ? "text-brand" : "text-muted-foreground")} />
+                      <span>
+                        Нужно согласование: <span className="font-mono">{a.tool}</span>
+                      </span>
+                      {a.outcome === undefined ? (
+                        <Button className="ml-auto" onClick={() => void api()?.openApproval(a.requestId)}>
+                          Рассмотреть
+                        </Button>
+                      ) : (
+                        <span className="ml-auto text-muted-foreground">{{ approved: "разрешено", rejected: "отклонено", withdrawn: "снято", expired: "истекло" }[a.outcome]}</span>
+                      )}
+                    </div>
+                  );
+                }
+              }
+            })}
+            <div ref={end} />
+          </div>
+        )}
       </div>
-      <form onSubmit={submit} className="flex gap-2 border-t border-border p-3">
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) submit(e);
-          }}
-          rows={2}
-          placeholder="Сообщение…"
-          className="flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm"
-          data-testid="input"
-        />
-        <Button type="submit" data-testid="send">
-          Отправить
-        </Button>
+      <form onSubmit={submit} className="mx-auto w-full max-w-3xl px-6 pb-5">
+        <div className="flex items-end gap-2 rounded-2xl border border-input bg-card px-4 py-3 shadow-lg shadow-black/10 focus-within:border-ring">
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) submit(e);
+            }}
+            rows={1}
+            placeholder="Напишите помощнику…"
+            className="max-h-48 min-h-[28px] flex-1 resize-none bg-transparent text-[15px] leading-7 outline-none placeholder:text-muted-foreground"
+            data-testid="input"
+          />
+          <button
+            type="submit"
+            data-testid="send"
+            aria-label="Отправить"
+            disabled={text.trim() === ""}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand text-white transition-opacity disabled:opacity-35"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="mt-2 text-center text-xs text-muted-foreground/70">Enter — отправить, Shift+Enter — новая строка</p>
       </form>
     </div>
   );
@@ -269,6 +432,31 @@ const DENY_TEXT: Record<string, string> = {
   browser_profile: "профиль браузера",
   system: "системный каталог",
 };
+
+function Page({ testId, title, lead, children, as = "div", onSubmit }: { testId: string; title: string; lead: string; children: ReactNode; as?: "div" | "form"; onSubmit?: (e: FormEvent) => void }) {
+  const Tag = as;
+  return (
+    <div className="h-full overflow-y-auto">
+      <Tag data-testid={testId} onSubmit={onSubmit} className="mx-auto max-w-2xl space-y-5 px-6 py-10">
+        <div>
+          <h2 className="font-serif text-2xl tracking-tight">{title}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{lead}</p>
+        </div>
+        {children}
+      </Tag>
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange, testId }: { checked: boolean; onChange: (v: boolean) => void; testId: string }) {
+  return (
+    <label className="relative inline-flex cursor-pointer items-center">
+      <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
+      <span className="h-5 w-9 rounded-full bg-secondary transition-colors peer-checked:bg-brand" />
+      <span className="absolute left-0.5 h-4 w-4 rounded-full bg-foreground transition-transform peer-checked:translate-x-4" />
+    </label>
+  );
+}
 
 function Folders({ roots, filesEnabled, allowRoots }: { roots: readonly RootView[]; filesEnabled: boolean; allowRoots: boolean }) {
   const [msg, setMsg] = useState<string | null>(null);
@@ -288,34 +476,48 @@ function Folders({ roots, filesEnabled, allowRoots }: { roots: readonly RootView
     );
   };
   return (
-    <div className="space-y-4 p-4" data-testid="folders">
-      {!allowRoots ? <p className="text-sm text-muted-foreground">Политика устройства не разрешает открывать папки. Обратитесь к администратору.</p> : null}
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={filesEnabled} onChange={(e) => void api()?.setFilesEnabled(e.target.checked)} data-testid="files-enabled" />
-        Доступ к файлам включён
-      </label>
-      <ul className="divide-y divide-border rounded-md border border-border">
-        {roots.length === 0 ? <li className="p-3 text-sm text-muted-foreground">Открытых папок нет.</li> : null}
+    <Page testId="folders" title="Папки на компьютере" lead="Помощник видит только открытые здесь папки и только пока приложение запущено.">
+      {!allowRoots ? (
+        <p className="rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm text-muted-foreground">Политика устройства не разрешает открывать папки. Обратитесь к администратору.</p>
+      ) : null}
+      <div className="flex items-center gap-4 rounded-2xl border border-border bg-card/60 px-5 py-4">
+        <div className="flex-1">
+          <p className="text-sm font-medium">Доступ к файлам</p>
+          <p className="text-xs text-muted-foreground">Выключите, чтобы временно закрыть помощнику все папки.</p>
+        </div>
+        <Toggle checked={filesEnabled} onChange={(v) => void api()?.setFilesEnabled(v)} testId="files-enabled" />
+      </div>
+      <ul className="overflow-hidden rounded-2xl border border-border bg-card/60">
+        {roots.length === 0 ? <li className="px-5 py-6 text-center text-sm text-muted-foreground">Открытых папок нет.</li> : null}
         {roots.map((r) => (
-          <li key={r.id} className="flex items-center gap-3 p-3 text-sm" data-testid="root" data-available={String(r.available)}>
-            <span className="font-medium">{r.name}</span>
-            <span className="font-mono text-xs break-all text-muted-foreground">{r.path}</span>
-            {!r.available ? <span className="text-xs text-red-700">недоступна</span> : null}
-            <Button variant="outline" className="ml-auto" onClick={() => void api()?.closeFolder(r.id)} data-testid="root-close">
-              Закрыть
-            </Button>
+          <li key={r.id} className="flex items-center gap-4 border-b border-border px-5 py-3 last:border-b-0" data-testid="root" data-available={String(r.available)}>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-accent">
+              <FolderOpen className="h-4 w-4 text-muted-foreground" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">
+                {r.name}
+                {!r.available ? <span className="ml-2 text-xs font-normal text-red-300">недоступна</span> : null}
+              </p>
+              <p className="truncate font-mono text-xs text-muted-foreground" title={r.path}>
+                {r.path}
+              </p>
+            </div>
+            <button type="button" onClick={() => void api()?.closeFolder(r.id)} data-testid="root-close" title="Закрыть папку" aria-label="Закрыть папку" className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground">
+              <X className="h-4 w-4" />
+            </button>
           </li>
         ))}
       </ul>
       <Button disabled={!allowRoots} onClick={() => void pick()} data-testid="root-add">
-        Открыть папку…
+        <Plus className="h-4 w-4" /> Открыть папку…
       </Button>
       {msg ? (
-        <p className="text-sm" data-testid="folders-msg">
+        <p className="text-sm text-foreground/85" data-testid="folders-msg">
           {msg}
         </p>
       ) : null}
-    </div>
+    </Page>
   );
 }
 
@@ -325,30 +527,39 @@ function OpsLog() {
     void api()?.listOperations().then(setItems);
   }, []);
   return (
-    <div className="h-full overflow-y-auto p-4" data-testid="opslog">
-      <table className="w-full text-left text-xs">
-        <thead className="text-muted-foreground">
-          <tr>
-            <th className="p-1">Время</th>
-            <th className="p-1">Инструмент</th>
-            <th className="p-1">Путь</th>
-            <th className="p-1">Итог</th>
-            <th className="p-1">Длительность</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((e) => (
-            <tr key={`${e.callId}-${e.at}`} className="border-t border-border" data-testid="op">
-              <td className="p-1">{new Date(e.at).toLocaleString()}</td>
-              <td className="p-1 font-mono">{e.tool}</td>
-              <td className="p-1 font-mono break-all">{e.path ?? ""}</td>
-              <td className="p-1">{e.outcome === "ok" ? "выполнено" : `отказ: ${e.code ?? ""}`}</td>
-              <td className="p-1">{e.durationMs} мс</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Page testId="opslog" title="Журнал локальных операций" lead="Что помощник делал с файлами на этом компьютере. Журнал хранится только здесь.">
+      {items.length === 0 ? (
+        <div className="flex flex-col items-center rounded-2xl border border-border bg-card/60 px-5 py-10 text-center">
+          <FileText className="mb-3 h-6 w-6 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">Операций пока не было.</p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-border bg-card/60">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-muted/40 text-muted-foreground">
+              <tr>
+                <th className="px-4 py-2 font-medium">Время</th>
+                <th className="px-4 py-2 font-medium">Инструмент</th>
+                <th className="px-4 py-2 font-medium">Путь</th>
+                <th className="px-4 py-2 font-medium">Итог</th>
+                <th className="px-4 py-2 text-right font-medium">Длительность</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((e) => (
+                <tr key={`${e.callId}-${e.at}`} className="border-t border-border" data-testid="op">
+                  <td className="px-4 py-2 whitespace-nowrap text-muted-foreground">{new Date(e.at).toLocaleString()}</td>
+                  <td className="px-4 py-2 font-mono">{e.tool}</td>
+                  <td className="px-4 py-2 font-mono break-all">{e.path ?? ""}</td>
+                  <td className={cn("px-4 py-2", e.outcome === "ok" ? "text-emerald-300" : "text-red-300")}>{e.outcome === "ok" ? "выполнено" : `отказ: ${e.code ?? ""}`}</td>
+                  <td className="px-4 py-2 text-right text-muted-foreground">{e.durationMs} мс</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Page>
   );
 }
 
@@ -377,41 +588,52 @@ export function Settings() {
       setMsg("Сохранено");
     } else setMsg(r.error.message);
   };
+  const option = (value: "email" | "whatsapp", label: string, hint: string) => (
+    <label className={cn("flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 transition-colors", channel === value ? "border-brand/50 bg-brand/10" : "border-border hover:bg-accent/40")}>
+      <input type="radio" className="mt-1 accent-[var(--brand)]" checked={channel === value} onChange={() => setChannel(value)} data-testid={`channel-${value}`} />
+      <span>
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="block text-xs text-muted-foreground">{hint}</span>
+      </span>
+    </label>
+  );
   return (
-    <form onSubmit={save} className="max-w-md space-y-3 p-4" data-testid="settings">
-      <p className="text-sm text-muted-foreground">Куда присылать уведомления, когда приложение закрыто.</p>
-      <p className="text-sm">Почта: {s?.email ?? "—"}</p>
-      {s ? (
-        <p className="text-sm" data-testid="settings-current">
-          {s.phone === null ? "Номер не указан: внешние уведомления идут на e-mail." : `Сохранено: ${s.channel === "whatsapp" ? "WhatsApp" : "e-mail"}, номер ${s.phone}`}
-        </p>
-      ) : null}
-      <label className="block text-sm">
-        Номер для WhatsApp
-        <input
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          placeholder="+375291234567"
-          className="mt-1 block w-full rounded-md border border-border px-3 py-1.5"
-          data-testid="phone"
-        />
-      </label>
-      <fieldset className="flex gap-4 text-sm">
-        <label className="flex items-center gap-1">
-          <input type="radio" checked={channel === "email"} onChange={() => setChannel("email")} data-testid="channel-email" /> Почта
+    <Page as="form" onSubmit={(e) => void save(e)} testId="settings" title="Уведомления" lead="Куда присылать уведомления, когда приложение закрыто.">
+      <div className="space-y-4 rounded-2xl border border-border bg-card/60 px-5 py-5">
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-muted-foreground">Почта</span>
+          <span>{s?.email ?? "—"}</span>
+        </div>
+        {s ? (
+          <p className="text-xs text-muted-foreground" data-testid="settings-current">
+            {s.phone === null ? "Номер не указан: внешние уведомления идут на e-mail." : `Сохранено: ${s.channel === "whatsapp" ? "WhatsApp" : "e-mail"}, номер ${s.phone}`}
+          </p>
+        ) : null}
+        <label className="block text-sm">
+          <span className="text-muted-foreground">Номер для WhatsApp</span>
+          <input
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="+375291234567"
+            className="mt-1.5 block w-full rounded-xl border border-input bg-background/60 px-3 py-2 outline-none focus:border-ring"
+            data-testid="phone"
+          />
         </label>
-        <label className="flex items-center gap-1">
-          <input type="radio" checked={channel === "whatsapp"} onChange={() => setChannel("whatsapp")} data-testid="channel-whatsapp" /> WhatsApp
-        </label>
-      </fieldset>
-      <Button type="submit" data-testid="settings-save">
-        Сохранить
-      </Button>
-      {msg ? (
-        <p className="text-sm" data-testid="settings-msg">
-          {msg}
-        </p>
-      ) : null}
-    </form>
+        <fieldset className="grid gap-2 sm:grid-cols-2">
+          {option("email", "Почта", "Письмо на рабочий адрес")}
+          {option("whatsapp", "WhatsApp", "Сообщение на указанный номер")}
+        </fieldset>
+      </div>
+      <div className="flex items-center gap-3">
+        <Button type="submit" data-testid="settings-save">
+          Сохранить
+        </Button>
+        {msg ? (
+          <p className="text-sm text-muted-foreground" data-testid="settings-msg">
+            {msg}
+          </p>
+        ) : null}
+      </div>
+    </Page>
   );
 }
