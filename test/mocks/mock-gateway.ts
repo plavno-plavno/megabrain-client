@@ -1,0 +1,229 @@
+/**
+ * Mock-шлюз megabrain-core (задача 3.1): протокол клиент↔шлюз по схемам `@megabrain/contracts` 0.1.0.
+ * wss с самоподписанным сертификатом, токен из `Authorization: Bearer`, подпротокол `megabrain.v1`,
+ * поток событий с курсорами и снимком, `device.call` адресату, отзыв и истечение сессии, разрыв по команде.
+ * Ведёт журнал принятых сообщений клиента.
+ */
+import { createServer, type Server } from "node:https";
+import type { AddressInfo } from "node:net";
+import { generate } from "selfsigned";
+import { WebSocketServer, type WebSocket } from "ws";
+import { parseClientMessage, ServerMessage, type ClientMessage, type DeviceCall, type StreamEvent, type StreamEventDraft, type StreamSnapshot } from "@megabrain/contracts";
+
+export interface MockSession {
+  readonly userId: string;
+  readonly deviceId?: string;
+}
+
+export interface Received {
+  readonly at: number;
+  readonly userId: string;
+  readonly connectionId: number;
+  readonly message: ClientMessage;
+}
+
+interface Conn {
+  readonly id: number;
+  readonly ws: WebSocket;
+  readonly token: string;
+  readonly session: MockSession;
+  deviceId?: string;
+  resumed: boolean;
+}
+
+export interface MockGateway {
+  readonly url: string;
+  /** Сертификат сервера (PEM) — клиент доверяет ему в тестах. */
+  readonly ca: string;
+  readonly received: Received[];
+  readonly connections: () => number;
+  /** Действующий токен. */
+  addToken(token: string, session: MockSession): void;
+  /** Отозвать сессию: открытые соединения закрываются 4403, новые отклоняются 403. */
+  revoke(token: string): void;
+  /** Срок токена истёк: соединения закрываются 4401, новые отклоняются 401. */
+  expire(token: string): void;
+  /** Добавить событие в поток пользователя и разослать возобновлённым соединениям. */
+  publish(userId: string, draft: StreamEventDraft): StreamEvent;
+  /** Отдать снимок вместо пропуска при курсоре старше `retainFrom`. */
+  setRetainFrom(userId: string, cursorIndex: number, snapshot: Omit<StreamSnapshot, "type" | "cursor">): void;
+  /** Адресная команда устройству. */
+  deviceCall(deviceId: string, call: Omit<DeviceCall, "type">): boolean;
+  /** Оборвать все соединения (без кода закрытия, как при сетевом сбое). */
+  drop(): void;
+  /** Остановить приём соединений; `start` возобновляет на том же порту. */
+  stop(): Promise<void>;
+  start(): Promise<void>;
+  close(): Promise<void>;
+  /** Ждать сообщение клиента. */
+  waitFor<T extends ClientMessage["type"]>(type: T, pred?: (m: Extract<ClientMessage, { type: T }>) => boolean, ms?: number): Promise<Extract<ClientMessage, { type: T }>>;
+  /** Обработчик реплики (например, ответить потоком). */
+  onUserMessage?: (userId: string, m: Extract<ClientMessage, { type: "user.message" }>) => void;
+}
+
+const sendChecked = (ws: WebSocket, m: unknown) => {
+  // Mock сам проходит контракт: всё, что он шлёт, — валидное ServerMessage.
+  ws.send(JSON.stringify(ServerMessage.parse(m)));
+};
+
+export async function startMockGateway(opts: { port?: number } = {}): Promise<MockGateway> {
+  const pems = await generate([{ name: "commonName", value: "localhost" }], {
+    notAfterDate: new Date(Date.now() + 2 * 86_400_000),
+    keySize: 2048,
+    extensions: [
+      {
+        name: "subjectAltName",
+        altNames: [
+          { type: 2, value: "localhost" },
+          { type: 7, ip: "127.0.0.1" },
+        ],
+      },
+    ],
+  });
+  const tokens = new Map<string, { session: MockSession; state: "ok" | "revoked" | "expired" }>();
+  const streams = new Map<string, StreamEvent[]>();
+  const retain = new Map<string, { from: number; snapshot: Omit<StreamSnapshot, "type" | "cursor"> }>();
+  const conns = new Set<Conn>();
+  const received: Received[] = [];
+  let seq = 0;
+  let nextConn = 1;
+
+  const streamOf = (u: string) => {
+    let s = streams.get(u);
+    if (!s) streams.set(u, (s = []));
+    return s;
+  };
+
+  const wss = new WebSocketServer({ noServer: true, handleProtocols: (p) => (p.has("megabrain.v1") ? "megabrain.v1" : false) });
+  let server: Server;
+  let port = opts.port ?? 0;
+
+  const handleMessage = (c: Conn, raw: string) => {
+    const r = parseClientMessage(raw);
+    if (!r.ok) {
+      sendChecked(c.ws, r.error);
+      return;
+    }
+    const m = r.message;
+    received.push({ at: Date.now(), userId: c.session.userId, connectionId: c.id, message: m });
+    switch (m.type) {
+      case "client.hello":
+        if (c.session.deviceId && m.deviceId !== c.session.deviceId) {
+          sendChecked(c.ws, { type: "error", code: "device_mismatch", message: "deviceId does not match the session token", ref: m.type });
+          return;
+        }
+        c.deviceId = m.deviceId;
+        return;
+      case "stream.resume": {
+        const s = streamOf(c.session.userId);
+        const ret = retain.get(c.session.userId);
+        const idx = m.cursor ? s.findIndex((e) => e.cursor === m.cursor) : -1;
+        if (ret && (m.cursor === undefined ? false : idx < ret.from)) {
+          const last = s[s.length - 1];
+          sendChecked(c.ws, { type: "stream.snapshot", cursor: last?.cursor ?? "c0", ...ret.snapshot });
+        } else {
+          for (const e of s.slice(idx + 1)) sendChecked(c.ws, e);
+        }
+        c.resumed = true;
+        return;
+      }
+      case "user.message":
+        mock.onUserMessage?.(c.session.userId, m);
+        return;
+      default:
+        return;
+    }
+  };
+
+  const listen = async () => {
+    server = createServer({ key: pems.private, cert: pems.cert });
+    server.on("upgrade", (req, socket, head) => {
+      const auth = req.headers.authorization;
+      const token = auth?.startsWith("Bearer ") ? auth.slice(7) : undefined;
+      const t = token ? tokens.get(token) : undefined;
+      if (!t || t.state !== "ok") {
+        const code = t?.state === "revoked" ? "403 Forbidden" : "401 Unauthorized";
+        socket.end(`HTTP/1.1 ${code}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const c: Conn = { id: nextConn++, ws, token: token as string, session: t.session, resumed: false };
+        conns.add(c);
+        ws.on("message", (d) => handleMessage(c, d.toString()));
+        ws.on("close", () => conns.delete(c));
+      });
+    });
+    await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+    port = (server.address() as AddressInfo).port;
+  };
+  await listen();
+
+  const closeWhere = (pred: (c: Conn) => boolean, code: number, errCode: "forbidden" | "auth_expired") => {
+    for (const c of conns) {
+      if (!pred(c)) continue;
+      sendChecked(c.ws, { type: "error", code: errCode, message: errCode === "forbidden" ? "session revoked" : "session token expired" });
+      c.ws.close(code, errCode);
+    }
+  };
+
+  const mock: MockGateway = {
+    get url() {
+      return `wss://localhost:${port}/v1/connect`;
+    },
+    ca: pems.cert,
+    received,
+    connections: () => conns.size,
+    addToken: (token, session) => void tokens.set(token, { session, state: "ok" }),
+    revoke(token) {
+      const t = tokens.get(token);
+      if (t) t.state = "revoked";
+      closeWhere((c) => c.token === token, 4403, "forbidden");
+    },
+    expire(token) {
+      const t = tokens.get(token);
+      if (t) t.state = "expired";
+      closeWhere((c) => c.token === token, 4401, "auth_expired");
+    },
+    publish(userId, draft) {
+      const e = { ...draft, cursor: `c${++seq}` } as StreamEvent;
+      streamOf(userId).push(e);
+      for (const c of conns) if (c.session.userId === userId && c.resumed) sendChecked(c.ws, e);
+      return e;
+    },
+    setRetainFrom(userId, cursorIndex, snapshot) {
+      retain.set(userId, { from: cursorIndex, snapshot });
+    },
+    deviceCall(deviceId, call) {
+      let sent = false;
+      for (const c of conns) {
+        if (c.deviceId === deviceId) {
+          sendChecked(c.ws, { type: "device.call", ...call });
+          sent = true;
+        }
+      }
+      return sent;
+    },
+    drop() {
+      for (const c of conns) c.ws.terminate();
+    },
+    async stop() {
+      for (const c of conns) c.ws.terminate();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+    start: listen,
+    async close() {
+      await mock.stop().catch(() => undefined);
+      wss.close();
+    },
+    async waitFor(type, pred, ms = 5_000) {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const hit = received.find((r) => r.message.type === type && (!pred || pred(r.message as never)));
+        if (hit) return hit.message as never;
+        if (Date.now() > deadline) throw new Error(`mock gateway: ${type} not received; got ${received.map((r) => r.message.type).join(",")}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    },
+  };
+  return mock;
+}
