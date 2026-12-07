@@ -210,16 +210,24 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
 function VideoWordmark({ compact = false }: { compact?: boolean }) {
   const Tag = compact ? "span" : "h1";
   const busy = useRef(false);
-  // Пересборка по клику: анимации букв проигрываются назад (буквы разлетаются), затем снова вперёд.
+  // Пересборка по клику: анимации букв проигрываются назад (буквы разлетаются), затем снова вперёд, быстрее первого раза.
   const reassemble = async (e: React.MouseEvent<HTMLElement>) => {
     if (busy.current) return;
     const anims = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(".fly-letter")).flatMap((el) => el.getAnimations());
     if (anims.length === 0) return;
     busy.current = true;
     try {
-      for (const a of anims) a.reverse();
+      // Пересборка на 40% быстрее первого появления.
+      const speed = 1.4;
+      for (const a of anims) {
+        a.playbackRate = -speed;
+        a.play();
+      }
       await Promise.all(anims.map((a) => a.finished));
-      for (const a of anims) a.reverse();
+      for (const a of anims) {
+        a.playbackRate = speed;
+        a.play();
+      }
       await Promise.all(anims.map((a) => a.finished));
     } catch {
       // анимацию отменили (экран сменился) — ничего не делаем
