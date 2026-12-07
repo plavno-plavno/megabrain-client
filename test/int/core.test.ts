@@ -107,6 +107,13 @@ describe("ядро main: сессия + соединение + лента", () =
     expect(gw.received.length).toBe(n); // повторных подключений нет
   });
 
+  it("conversation: Реплика при активном соединении — user.message уходит, реплика в ленте отправлена", async () => {
+    const { clientMessageId, sent } = core.sendMessage("Привет");
+    expect(sent).toBe(true);
+    await until(() => gw.received.some((r) => r.message.type === "user.message"));
+    expect(core.dialogState.items).toContainEqual({ kind: "user", id: clientMessageId, text: "Привет", status: "sent" });
+  });
+
   it("неотправленная реплика отмечается, ручной повтор отправляет тот же clientMessageId", async () => {
     gw.drop();
     await gw.stop();
@@ -134,7 +141,7 @@ describe("ядро main: сессия + соединение + лента", () =
     await until(() => closed.includes("q1"));
   });
 
-  it("выход: вызовы прекращены, соединение закрыто, токен удалён; закрытие приложения не шлёт task.cancel", async () => {
+  it("local-access-security: Выход из учётной записи; gateway-connection: Приложение закрыто во время задачи фермы — вызовы прекращены, соединение закрыто, токен удалён; закрытие приложения не шлёт task.cancel", async () => {
     core.shutdown();
     expect(gw.received.some((r) => r.message.type === "task.cancel")).toBe(false);
     await core.logout();
@@ -152,7 +159,7 @@ describe("ядро main: сессия + соединение + лента", () =
     expect(notes).toEqual(["Готово 2"]);
   });
 
-  it("5.3: ожидающие запросы после перезапуска приходят в снимке и открывают окно; решённые на другом устройстве закрываются", async () => {
+  it("approvals: Перезапуск при ожидающем запросе — ожидающие запросы после перезапуска приходят в снимке и открывают окно; решённые на другом устройстве закрываются", async () => {
     gw.publish(userId, { type: "approval.request", requestId: "q7", tool: "fs.upload", args: {}, runId: "r", scope: "call" } as never);
     await until(() => shown.includes("q7"));
     gw.setRetainFrom(userId, 100, { messages: [], tasks: [], pendingApprovals: [{ requestId: "q8", tool: "mcp_erp_po_create", args: {}, runId: "run/acme/y", scope: "call" }] });
@@ -164,7 +171,7 @@ describe("ядро main: сессия + соединение + лента", () =
 });
 
 describe("4.6: загрузка диалога с сервера при старте", () => {
-  it("два экземпляра клиента одного пользователя видят одинаковую ленту", async () => {
+  it("conversation: Диалог начат на другом устройстве; conversation: Перезапуск приложения — два экземпляра клиента одного пользователя видят одинаковую ленту", async () => {
     const cortex = await startMockCortex();
     const gw = await startMockGateway();
     cortex.onSession = (token, s) => gw.addToken(token, s);

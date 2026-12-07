@@ -62,7 +62,7 @@ const upArgs = (path: string, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("файловые инструменты исполнителя", () => {
-  it("local-fs-tools: Список содержимого папки — имена, типы, размеры; запрещённое скрыто", async () => {
+  it("local-fs-tools: Список папки — содержимое — имена, типы, размеры; запрещённое скрыто", async () => {
     const r = (await TOOLS["fs.list"]({ root: "r1", path: "" }, ctx)) as { entries: { name: string; kind: string }[] };
     const names = r.entries.map((e) => e.name);
     expect(names).toContain("Договоры");
@@ -73,12 +73,12 @@ describe("файловые инструменты исполнителя", () =>
     expect(r.entries.find((e) => e.name === "Договоры")?.kind).toBe("dir");
   });
 
-  it("local-fs-tools: Сведения о файле", async () => {
+  it("local-fs-tools: Свойства файла — тип, размер, время", async () => {
     const r = (await TOOLS["fs.stat"]({ root: "r1", path: "readme.txt" }, ctx)) as { kind: string; size: number };
     expect(r).toMatchObject({ kind: "file", size: Buffer.byteLength("Привет, мир") });
   });
 
-  it("local-fs-tools: Поиск по имени и содержимому — без запрещённых объектов", async () => {
+  it("local-fs-tools: Поиск по содержимому; local-access-security: Поиск по папке с запрещёнными объектами — по имени и содержимому — без запрещённых объектов", async () => {
     const byName = (await TOOLS["fs.search"]({ root: "r1", path: "", query: "ромашка" }, ctx)) as { matches: { path: string }[] };
     expect(byName.matches.map((m) => m.path)).toEqual(["Договоры/Договор-Ромашка.txt"]);
     const byContent = (await TOOLS["fs.search"]({ root: "r1", path: "", query: "ромашка", content: true }, ctx)) as { matches: { path: string; snippet?: string }[] };
@@ -87,14 +87,14 @@ describe("файловые инструменты исполнителя", () =>
     expect(paths.some((p) => p.includes("google-chrome"))).toBe(false);
   });
 
-  it("local-fs-tools: Результатов поиска слишком много — усечение с отметкой", async () => {
+  it("local-fs-tools: Совпадений слишком много — усечение с отметкой", async () => {
     for (let i = 0; i < 30; i += 1) writeFileSync(join(t.docs, "big", `отчёт-${i}.txt`), "x");
     const r = (await TOOLS["fs.search"]({ root: "r1", path: "big", query: "отчёт", limit: 10 }, ctx)) as { matches: unknown[]; truncated: boolean };
     expect(r.matches).toHaveLength(10);
     expect(r.truncated).toBe(true);
   });
 
-  it("local-fs-tools: Чтение текстового файла и чтение частями", async () => {
+  it("local-fs-tools: Небольшой текстовый файл — весь текст и чтение частями", async () => {
     const all = (await TOOLS["fs.read"]({ root: "r1", path: "readme.txt" }, ctx)) as { text: string; truncated: boolean; sha256: string };
     expect(all).toMatchObject({ text: "Привет, мир", truncated: false });
     expect(all.sha256).toBe(
@@ -106,7 +106,7 @@ describe("файловые инструменты исполнителя", () =>
     expect(part).toMatchObject({ text: "мир", total: 11 });
   });
 
-  it("local-fs-tools: Чтение PDF, DOCX и XLSX — извлечённый текст", async () => {
+  it("local-fs-tools: Офисный документ или PDF — PDF, DOCX и XLSX — извлечённый текст", async () => {
     const pdf = (await TOOLS["fs.read"]({ root: "r1", path: "contract.pdf" }, ctx)) as { text: string };
     expect(pdf.text).toContain("Contract Romashka");
     const docx = (await TOOLS["fs.read"]({ root: "r1", path: "Договор.docx" }, ctx)) as { text: string };
@@ -115,7 +115,7 @@ describe("файловые инструменты исполнителя", () =>
     expect(xlsx.text).toContain("Болт М8\t140");
   });
 
-  it("local-fs-tools: Повреждённый документ и двоичный файл — ошибка без падения исполнителя", async () => {
+  it("local-fs-tools: Двоичный файл неподдерживаемого формата — и повреждённый документ — ошибка без падения исполнителя", async () => {
     expect(await err(TOOLS["fs.read"]({ root: "r1", path: "broken.pdf" }, ctx))).toBe("failed");
     expect(await err(TOOLS["fs.read"]({ root: "r1", path: "image.bin" }, ctx))).toBe("unsupported");
   });
@@ -157,7 +157,7 @@ describe("файловые инструменты исполнителя", () =>
     await expect(TOOLS["fs.read"]({ root: "r1" }, ctx)).rejects.toBeDefined();
   });
 
-  it("fs.list: папка больше предела — постраничная выдача с позицией продолжения", async () => {
+  it("local-fs-tools: Очень большая папка — больше предела — постраничная выдача с позицией продолжения", async () => {
     for (let i = 0; i < LIMITS.listPage + 5; i += 1) writeFileSync(join(t.docs, "big", `f-${String(i).padStart(5, "0")}.txt`), "");
     const p1 = (await TOOLS["fs.list"]({ root: "r1", path: "big" }, ctx)) as { entries: unknown[]; nextPage?: string };
     expect(p1.entries).toHaveLength(LIMITS.listPage);
@@ -167,14 +167,14 @@ describe("файловые инструменты исполнителя", () =>
     expect(p2.nextPage).toBeUndefined();
   });
 
-  it("fs.search: прерывание — возвращается найденное с отметкой усечения", async () => {
+  it("local-fs-tools: Поиск прерван по времени — прерывание — возвращается найденное с отметкой усечения", async () => {
     const ac = new AbortController();
     ac.abort();
     const r = (await TOOLS["fs.search"]({ root: "r1", path: "", query: "txt" }, { ...ctx, signal: ac.signal })) as { truncated: boolean };
     expect(r.truncated).toBe(true);
   });
 
-  it("fs.read: большой файл — предел ответа и позиция продолжения", async () => {
+  it("local-fs-tools: Файл больше предела — большой файл — предел ответа и позиция продолжения", async () => {
     writeFileSync(join(t.docs, "big", "long.txt"), "а".repeat(LIMITS.readChars + 100));
     const r1 = (await TOOLS["fs.read"]({ root: "r1", path: "big/long.txt" }, ctx)) as { text: string; truncated: boolean; total: number };
     expect(r1.text).toHaveLength(LIMITS.readChars);
@@ -183,7 +183,7 @@ describe("файловые инструменты исполнителя", () =>
     expect(r2).toMatchObject({ text: "а".repeat(100), truncated: false });
   });
 
-  it("local-access-security: политика разрешает все типы — закрытый список всё равно действует (чтение и отправка)", async () => {
+  it("device-policy: Политика разрешает всё — все типы — закрытый список всё равно действует (чтение и отправка)", async () => {
     const all = { ...ctx, uploadFileTypes: ["*"] };
     expect(await err(TOOLS["fs.read"]({ root: "r1", path: ".env" }, all))).toBe("denied_by_policy");
     expect(await err(uploadPrecheck(upArgs("server.pem"), all))).toBe("denied_by_policy");

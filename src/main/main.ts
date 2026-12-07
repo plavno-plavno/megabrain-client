@@ -148,6 +148,7 @@ const pipeline = new DevicePipeline({
   executor: { request: (m) => executor.request(m), abort: (id) => executor.abort(id) },
   log: oplog,
   roots: () => roots.effective(),
+  unavailableRoot: (id) => roots.list().some((r) => r.id === id && !r.available),
   enabled: () => roots.filesEnabled,
   uploadFileTypes: () => session.snapshot().policy?.uploadFileTypes,
   confirmUpload: (c, signal) => approvals.askUpload(c, signal),

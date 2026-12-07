@@ -126,12 +126,12 @@ describe("конвейер device.call", () => {
     ...extra,
   });
 
-  it("8.1: успешный вызов проходит все шаги и возвращает результат исполнителя", async () => {
+  it("local-fs-tools: Успешный вызов — проходит проходит все шаги и возвращает результат исполнителя", async () => {
     const r = await resultOf(call("c1", "fs.stat", { root: "r1", path: "readme.txt" }));
     expect(r).toMatchObject({ ok: true, result: { kind: "file", path: "readme.txt" } });
   });
 
-  it("8.1: отказ на каждом шаге — до исполнителя", async () => {
+  it("local-fs-tools: Некорректные аргументы — отказ на каждом шаге — до исполнителя", async () => {
     expect(errCode(await resultOf(call("a1", "fs.read", { root: "r1" })))).toBe("failed"); // схема
     expect(errCode(await resultOf(call("a2", "fs.read", { root: "r1", path: "../Закрытое/secret.txt" })))).toBe("outside_roots");
     expect(errCode(await resultOf(call("a3", "fs.read", { root: "r1", path: ".ssh/id_rsa" })))).toBe("denied_by_policy");
@@ -141,7 +141,7 @@ describe("конвейер device.call", () => {
     expect(execCalls).toEqual([]);
   });
 
-  it("8.2: повтор завершённого callId — тот же результат без второго исполнения", async () => {
+  it("local-fs-tools: Повтор после разрыва связи — повтор завершённого callId — тот же результат без второго исполнения", async () => {
     const first = await resultOf(call("d1", "fs.read", { root: "r1", path: "readme.txt" }));
     p.handle(call("d1", "fs.read", { root: "r1", path: "readme.txt" }), send);
     await until(() => sent.length === 2);
@@ -162,14 +162,14 @@ describe("конвейер device.call", () => {
     expect(execCalls).toEqual(["d2"]);
   });
 
-  it("8.3: зависшая операция — ошибка таймаута и прерывание в исполнителе", async () => {
+  it("local-fs-tools: Чтение с зависшего сетевого диска — зависшая операция — ошибка таймаута и прерывание в исполнителе", async () => {
     const hang: Executor = { request: () => new Promise(() => {}), abort: (id) => void aborts.push(id) };
     const r = await resultOf(call("h1", "fs.stat", { root: "r1", path: "readme.txt" }, 150), make(hang));
     expect(errCode(r)).toBe("timeout");
     expect(aborts).toEqual(["h1"]);
   });
 
-  it("8.8: путь и хэш в результате, текст — ровно запрошенный диапазон", async () => {
+  it("local-fs-tools: Чтение диапазона — путь и хэш в результате, текст — ровно запрошенный диапазон", async () => {
     const r = await resultOf(call("r1", "fs.read", { root: "r1", path: "Договоры/Договор-Ромашка.txt", offset: 0, length: 7 }));
     const res = (r as Extract<DeviceResult, { ok: true }>).result as { text: string; path: string; sha256: string };
     expect(res.text).toBe("Договор");
@@ -178,7 +178,7 @@ describe("конвейер device.call", () => {
     expect(JSON.stringify(r)).not.toContain("Ромашка»");
   });
 
-  it("7.5, 8.9: журнал — время, инструмент, путь, итог, причина, длительность; без содержимого", async () => {
+  it("local-access-security: Запись в журнал приложения; local-access-security: Отклонённый вызов — журнал — время, инструмент, путь, итог, причина, длительность; без содержимого", async () => {
     await resultOf(call("l1", "fs.read", { root: "r1", path: "readme.txt" }));
     await resultOf(call("l2", "fs.read", { root: "r1", path: ".env" }));
     const [deny, ok] = log.list();
@@ -188,7 +188,7 @@ describe("конвейер device.call", () => {
     expect(JSON.stringify(log.list())).not.toContain("Привет");
   });
 
-  it("7.4: выход или отзыв сессии прерывает идущий вызов, новые не исполняются", async () => {
+  it("local-access-security: Вызов вне сессии — выход или отзыв сессии прерывает идущий вызов, новые не исполняются", async () => {
     consentAnswer = "hang";
     p.handle(call("x1", "fs.upload", upload("contract.pdf")), send);
     await until(() => consents.length === 1);
@@ -199,7 +199,7 @@ describe("конвейер device.call", () => {
     expect(uploads).toEqual([]);
   });
 
-  it("9.2: согласие до открытия файла — полный путь, размер, назначение; отказ — denied_by_user, ничего не передано", async () => {
+  it("device-policy: Пользователь отказал — согласие до открытия файла — полный путь, размер, назначение; отказ — denied_by_user, ничего не передано", async () => {
     consentAnswer = false;
     const r = await resultOf(call("u1", "fs.upload", upload("contract.pdf")));
     expect(errCode(r)).toBe("denied_by_user");
@@ -214,7 +214,7 @@ describe("конвейер device.call", () => {
     expect(uploads).toEqual([]);
   });
 
-  it("9.3, 9.5: после согласия — сигнатура, потоковая отправка; тип вне политики — без вопроса пользователю", async () => {
+  it("local-fs-tools: Отправка согласована; device-policy: Разрешённый тип; device-policy: Запрещённое расширение; device-policy: Расширение не соответствует содержимому — после согласия — сигнатура, потоковая отправка; тип вне политики — без вопроса пользователю", async () => {
     const ok = await resultOf(call("u2", "fs.upload", upload("contract.pdf")));
     expect(ok).toMatchObject({ ok: true, result: { size: readFileSync(join(t.docs, "contract.pdf")).length } });
     expect(Object.keys((ok as { result: object }).result).sort()).toEqual(["sha256", "size"]); // без ссылки и подтверждения сервера
@@ -225,7 +225,7 @@ describe("конвейер device.call", () => {
     expect(uploads).toHaveLength(1);
   });
 
-  it("9.4: повтор по callId после потери ответа — файл не отправляется второй раз", async () => {
+  it("local-fs-tools: Повтор отправки файла — повтор по callId после потери ответа — файл не отправляется второй раз", async () => {
     await resultOf(call("u5", "fs.upload", upload("contract.pdf")));
     p.handle(call("u5", "fs.upload", upload("contract.pdf")), send);
     await until(() => sent.length === 2);
@@ -233,16 +233,78 @@ describe("конвейер device.call", () => {
     expect(consents).toHaveLength(1);
   });
 
-  it("9.4: обрыв загрузки — ошибка", async () => {
+  it("local-fs-tools: Загрузка оборвалась — обрыв загрузки — ошибка", async () => {
     destroy = true;
     expect(errCode(await resultOf(call("u6", "fs.upload", upload("contract.pdf"))))).toBe("failed");
   });
 
-  it("9.4: файл изменился во время отправки — ошибка", async () => {
+  it("local-fs-tools: Файл изменился во время отправки — файл изменился во время отправки — ошибка", async () => {
     writeFileSync(join(t.docs, "big.txt"), "x".repeat(2 * 1024 * 1024));
     onChunk = (n) => {
       if (n === 1) appendFileSync(join(t.docs, "big.txt"), "изменение");
     };
     expect(errCode(await resultOf(call("u7", "fs.upload", upload("big.txt"))))).toBe("failed");
+  });
+
+  it("local-fs-tools: Запрошена запись на диск; device-policy: Запись разрешена политикой — «инструмент не поддерживается», файлы не меняются", async () => {
+    const before = readFileSync(join(t.docs, "readme.txt"), "utf8");
+    const r = await resultOf(call("w1", "fs.write" as DeviceCall["tool"], { root: "r1", path: "readme.txt", text: "x" }));
+    expect(errCode(r)).toBe("unsupported");
+    expect(readFileSync(join(t.docs, "readme.txt"), "utf8")).toBe(before);
+    expect(execCalls).toEqual([]);
+  });
+
+  it("local-fs-tools: Ошибка исполнения — файла нет: код ошибки без содержимого", async () => {
+    const r = await resultOf(call("e1", "fs.read", { root: "r1", path: "нет-такого.txt" }));
+    expect(r).toEqual({ type: "device.result", callId: "e1", ok: false, error: { code: "not_found", message: expect.any(String) } });
+  });
+
+  it("workspace-roots: Сервер просит доступ к новой папке — ошибка, список папок не меняется", async () => {
+    const r = await resultOf(call("n1", "fs.list", { root: "нет-такой", path: "" }));
+    expect(errCode(r)).toBe("outside_roots");
+    const r2 = await resultOf(call("n2", "fs.list", { root: "r1", path: t.outside }));
+    expect(errCode(r2)).toBe("outside_roots");
+  });
+
+  it("local-access-security: Отправка запрещённого файла — ошибка без окна согласования", async () => {
+    expect(errCode(await resultOf(call("s1", "fs.upload", upload(".ssh/id_rsa"))))).toBe("denied_by_policy");
+    expect(consents).toEqual([]);
+    expect(uploads).toEqual([]);
+  });
+
+  it("workspace-roots: Отключён сетевой диск — fs.list к недоступной папке: «папка недоступна»", async () => {
+    const pl = new DevicePipeline({
+      executor: realExecutor,
+      log,
+      roots: () => [{ id: "r1", name: "Документы", path: t.docs }],
+      unavailableRoot: (id) => id === "net",
+      enabled: () => true,
+      uploadFileTypes: () => [],
+      confirmUpload: async () => false,
+      deny: { platform: process.platform, home: t.home },
+    });
+    const r = await resultOf(call("o1", "fs.list", { root: "net", path: "" }), pl);
+    expect(r).toMatchObject({ ok: false, error: { code: "not_found", message: "the opened folder is not available" } });
+  });
+
+  it("local-access-security: Истёк срок хранения результата — сохранённый результат удалён, повтор исполняется заново", async () => {
+    let now = Date.now();
+    const pl = new DevicePipeline({
+      executor: realExecutor,
+      log,
+      roots: () => [{ id: "r1", name: "Документы", path: t.docs }],
+      enabled: () => true,
+      uploadFileTypes: () => [],
+      confirmUpload: async () => false,
+      deny: { platform: process.platform, home: t.home },
+      now: () => now,
+    });
+    await resultOf(call("k1", "fs.stat", { root: "r1", path: "readme.txt" }), pl);
+    now += 121_000;
+    // Часы конвейера ушли вперёд — сроки вызовов отсчитываются от них.
+    pl.handle(call("k2", "fs.stat", { root: "r1", path: "readme.txt" }, 200_000), send); // любой вызов запускает очистку
+    await until(() => sent.some((x) => x.callId === "k2"));
+    pl.handle(call("k1", "fs.stat", { root: "r1", path: "readme.txt" }, 200_000), send);
+    await until(() => execCalls.filter((x) => x === "k1").length === 2);
   });
 });

@@ -126,10 +126,17 @@ export class GatewayConnection {
     });
     ws.on("message", (data) => {
       let parsed: ServerMessage;
+      let raw: unknown;
       try {
-        parsed = ServerMessage.parse(JSON.parse(data.toString()));
+        raw = JSON.parse(data.toString());
+        parsed = ServerMessage.parse(raw);
       } catch {
-        return; // сообщение вне контракта не обрабатывается
+        // Сообщение вне контракта не обрабатывается. Исключение — `device.call` с неизвестным инструментом
+        // (например, `fs.write`): сервер получает отказ «инструмент не поддерживается», а не ждёт таймаута.
+        const r = raw as { type?: unknown; callId?: unknown; tool?: unknown } | undefined;
+        if (r?.type === "device.call" && typeof r.callId === "string" && r.callId.length > 0 && r.callId.length <= 200)
+          this.send({ type: "device.result", callId: r.callId, ok: false, error: { code: "unsupported", message: "tool is not supported on this device" } });
+        return;
       }
       this.queue = this.queue.then(() => this.process(parsed)).catch(() => undefined);
     });

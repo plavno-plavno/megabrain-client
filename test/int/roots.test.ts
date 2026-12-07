@@ -35,7 +35,7 @@ describe("открытые папки", () => {
     m.setAccount(acc);
   });
 
-  it("workspace-roots: Открытие папки — путь только из системного диалога, список хранится по учётной записи", async () => {
+  it("workspace-roots: Перезапуск приложения; workspace-roots: Вход под другой учётной записью — открытие папки: путь только из системного диалога, список хранится по учётной записи", async () => {
     next = join(home, "Документы");
     const r = await m.pick();
     expect(r).toMatchObject({ kind: "added", root: { name: "Документы", path: next, available: true } });
@@ -74,7 +74,7 @@ describe("открытые папки", () => {
     expect(await m.pick()).toMatchObject({ kind: "added", warnHome: true });
   });
 
-  it("device-policy: allowRoots запрещён — открыть нельзя, действующих папок нет; возврат права восстанавливает список", async () => {
+  it("device-policy: Роль без права на папки; device-policy: Право отозвано при открытых папках; device-policy: Право возвращено — allowRoots запрещён — открыть нельзя, действующих папок нет; возврат права восстанавливает список", async () => {
     next = join(home, "Документы");
     await m.pick();
     allow = false;
@@ -84,7 +84,7 @@ describe("открытые папки", () => {
     expect(m.effective().map((r) => r.path)).toEqual([next]);
   });
 
-  it("7.4: выключатель доступа к файлам — действующих папок нет, список сохранён", async () => {
+  it("local-access-security: Пользователь приостановил доступ к файлам — выключатель доступа к файлам — действующих папок нет, список сохранён", async () => {
     next = join(home, "Документы");
     await m.pick();
     m.setFilesEnabled(false);

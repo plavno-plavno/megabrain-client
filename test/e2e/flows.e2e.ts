@@ -54,7 +54,7 @@ test("3.7: индикатор связи — «нет связи» при ост
   await expect(conn(t.page)).toHaveAttribute("data-state", "online", { timeout: 40_000 });
 });
 
-test("4.1: неотправленная реплика отмечается и повторяется вручную тем же clientMessageId", async () => {
+test("conversation: Реплика без соединения — неотправленная реплика отмечается и повторяется вручную тем же clientMessageId", async () => {
   await gw.stop();
   await expect(conn(t.page)).not.toHaveAttribute("data-state", "online");
   await t.page.getByTestId("input").fill("Сколько болтов М8?");
@@ -70,7 +70,7 @@ test("4.1: неотправленная реплика отмечается и �
   expect(gw.received.filter((r) => r.message.type === "user.message")).toHaveLength(1);
 });
 
-test("4.2, 4.4: потоковый ответ заменяется окончательным; индикация инструментов с обоими исходами", async () => {
+test("conversation: Инструмент выполняется; conversation: Инструмент завершился с ошибкой — потоковый ответ заменяется окончательным; индикация инструментов с обоими исходами", async () => {
   gw.publish(USER, { type: "tool.started", toolCallId: "tc1", tool: "erp.stock", summary: "Остатки на складе" });
   gw.publish(USER, { type: "tool.finished", toolCallId: "tc1", tool: "erp.stock", outcome: "ok" });
   gw.publish(USER, { type: "tool.started", toolCallId: "tc2", tool: "erp.price", summary: "Цены" });
@@ -86,7 +86,7 @@ test("4.2, 4.4: потоковый ответ заменяется оконча�
   await expect(t.page.getByTestId("tool").nth(1)).toHaveAttribute("data-outcome", "failed");
 });
 
-test("4.5: задача, её статус и отмена по кнопке — task.cancel", async () => {
+test("conversation: Пользователь отменяет задачу; conversation: Задача фермы завершилась — задача, её статус и отмена по кнопке — task.cancel", async () => {
   gw.publish(USER, { type: "task.update", taskId: "run/acme/po-1", kind: "agent_run", title: "Заказ поставщику", status: "running" });
   const task = t.page.getByTestId("task").last();
   await expect(task).toHaveAttribute("data-status", "running");
@@ -97,9 +97,14 @@ test("4.5: задача, её статус и отмена по кнопке —
   await expect(task).toHaveAttribute("data-status", "cancelled");
   gw.publish(USER, { type: "notification", notificationId: "n1", title: "Заказ готов", body: "Черновик заказа создан" });
   await expect(t.page.getByTestId("notification").last()).toContainText("Заказ готов");
+  gw.publish(USER, { type: "task.update", taskId: "run/acme/po-2", kind: "agent_run", title: "Сверка остатков", status: "running" });
+  gw.publish(USER, { type: "task.update", taskId: "run/acme/po-2", kind: "agent_run", title: "Сверка остатков", status: "completed" });
+  gw.publish(USER, { type: "notification", notificationId: "n2", title: "Сверка завершена", body: "Расхождений нет" });
+  await expect(t.page.getByTestId("task").last()).toHaveAttribute("data-status", "completed");
+  await expect(t.page.getByTestId("notification").last()).toContainText("Расхождений нет");
 });
 
-test("5.1, 5.1a, 5.2: окно согласования с фактическими аргументами и областью, решение уходит один раз", async () => {
+test("approvals: Запрос пришёл при открытом окне; approvals: Согласование вызова MCP-инструмента — окно согласования с фактическими аргументами и областью, решение уходит один раз", async () => {
   const winP = t.app.waitForEvent("window");
   gw.publish(USER, {
     type: "approval.request",
@@ -120,7 +125,7 @@ test("5.1, 5.1a, 5.2: окно согласования с фактически�
   expect(gw.received.filter((r) => r.message.type === "approval.decision")).toHaveLength(1);
 });
 
-test("6.1–6.3, 9.2: папка открывается системным диалогом, hello повторяется; отправка файла требует согласия, отказ — denied_by_user", async () => {
+test("workspace-roots: Открыта первая папка; workspace-roots: Просмотр списка; approvals: Отправка без согласования; workspace-roots: Закрыта последняя папка — папка открывается системным диалогом, hello повторяется; отправка файла требует согласия, отказ — denied_by_user", async () => {
   const docs = mkdtempSync(join(tmpdir(), "mb-docs-"));
   mkdirSync(join(docs, "Договоры"));
   writeFileSync(join(docs, "Договоры", "contract.pdf"), "%PDF-1.4\n");
@@ -166,7 +171,7 @@ test("6.1–6.3, 9.2: папка открывается системным ди�
   expect(after.ok).toBe(false);
 });
 
-test("7.5: экран журнала операций показывает отклонённый вызов", async () => {
+test("local-access-security: Пользователь проверяет, что читал агент — экран журнала операций показывает отклонённый вызов", async () => {
   await t.page.getByTestId("nav-log").click();
   await expect(t.page.getByTestId("op").first()).toContainText("fs.list");
   await expect(t.page.getByTestId("opslog")).toContainText("отказ: denied_by_user");

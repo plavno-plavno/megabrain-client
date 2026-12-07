@@ -19,16 +19,19 @@ const XSS = [
   "<style>body{display:none}</style>",
 ];
 
-describe("безопасное отображение вывода модели (4.3)", () => {
-  it.each(XSS)("строка не исполняется и не создаёт HTML-элементов: %s", (s) => {
-    const { container } = render(<Markdown text={s} openLink={() => {}} />);
-    expect(container.querySelector("script, img, iframe, svg, style, b")).toBeNull();
-    for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^https?:/);
-    for (const el of container.querySelectorAll("*")) for (const attr of el.getAttributeNames()) expect(attr.startsWith("on")).toBe(false);
-    expect((window as { __pwned?: number }).__pwned).toBeUndefined();
-  });
+describe("conversation: В ответе есть активная разметка; local-access-security: Вредоносный текст в ответе модели — безопасное отображение вывода модели (4.3)", () => {
+  it.each(XSS)(
+    "строка не исполняется и не создаёт HTML-элементов: %s",
+    (s) => {
+      const { container } = render(<Markdown text={s} openLink={() => {}} />);
+      expect(container.querySelector("script, img, iframe, svg, style, b")).toBeNull();
+      for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^https?:/);
+      for (const el of container.querySelectorAll("*")) for (const attr of el.getAttributeNames()) expect(attr.startsWith("on")).toBe(false);
+      expect((window as { __pwned?: number }).__pwned).toBeUndefined();
+    },
+  );
 
-  it("разметка: жирный, курсив, код, списки, ссылка http(s) открывается через main", () => {
+  it("conversation: В ответе есть ссылка — разметка: жирный, курсив, код, списки, ссылка http(s) открывается через main", () => {
     const open = vi.fn();
     const { container, getByText } = render(<Markdown text={"**Итог**: *5* шт., `M8`\n\n- один\n- два\n\n[отчёт](https://example.com/r)"} openLink={open} />);
     expect(container.querySelector("strong")?.textContent).toBe("Итог");

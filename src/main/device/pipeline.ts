@@ -36,6 +36,8 @@ export interface PipelineOptions {
   readonly log: OpLog;
   /** Действующие открытые папки (доступные, при включённом доступе к файлам). */
   readonly roots: () => readonly (OpenRoot & { readonly name: string })[];
+  /** Открытая папка известна, но сейчас недоступна (например, отключён сетевой диск). */
+  readonly unavailableRoot?: (rootId: string) => boolean;
   /** Доступ к файлам включён и политика разрешает папки. */
   readonly enabled: () => boolean;
   readonly uploadFileTypes: () => readonly string[] | undefined;
@@ -118,14 +120,16 @@ export class DevicePipeline implements DeviceCallHandler {
     };
     try {
       if (this.closed) return done(fail(call.callId, "denied_by_policy", "session is not active"));
-      const roots = this.o.enabled() ? this.o.roots() : [];
-      // Инструменты объявляются только при непустом списке папок: иначе вызов не исполняется.
-      if (roots.length === 0) return done(fail(call.callId, "unsupported", "local file tools are not available on this device"));
       const schema = LOCAL_TOOL_SCHEMAS[call.tool as LocalToolName];
       if (!schema) return done(fail(call.callId, "unsupported", "tool is not supported"));
       const parsed = schema.args.safeParse(call.args);
-      if (!parsed.success) return done(fail(call.callId, "failed", "arguments do not match the tool description"));
+      if (!parsed.success) return done(fail(call.callId, "failed", "invalid arguments: they do not match the tool description"));
       const a = parsed.data as unknown as { root: string; path: string };
+      const roots = this.o.enabled() ? this.o.roots() : [];
+      if (this.o.enabled() && !roots.some((r) => r.id === a.root) && this.o.unavailableRoot?.(a.root))
+        return done(fail(call.callId, "not_found", "the opened folder is not available"));
+      // Инструменты объявляются только при непустом списке папок: иначе вызов не исполняется.
+      if (roots.length === 0) return done(fail(call.callId, "unsupported", "local file tools are not available on this device"));
       const deny = this.o.deny ?? { platform: process.platform, home: homedir() };
       // Проверка пути в main; исполнитель повторяет её сам.
       let rel: string;
