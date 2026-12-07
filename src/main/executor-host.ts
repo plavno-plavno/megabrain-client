@@ -15,7 +15,8 @@ export class ExecutorHost {
 
   start(): void {
     // Без сети и без переменных окружения main (токен туда не попадает ни в каком виде).
-    const child = utilityProcess.fork(this.entry, [], { serviceName: "megabrain-executor", env: {}, stdio: "inherit" });
+    // Предел памяти кучи: тяжёлый или вредоносный документ роняет только исполнитель, main его перезапускает.
+    const child = utilityProcess.fork(this.entry, [], { serviceName: "megabrain-executor", env: {}, stdio: "inherit", execArgv: ["--max-old-space-size=1024"] });
     child.on("message", (m: ExecutorResponse) => {
       const done = this.pending.get(m.id);
       if (done) {
