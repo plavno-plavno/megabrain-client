@@ -1,40 +1,314 @@
+import { readFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, protocol } from "electron";
-import { MAIN_INVOKE, validateInvoke, type MainChannel } from "../shared/ipc.js";
+import { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell, type WebContents } from "electron";
+import { APPROVAL_INVOKE, MAIN_INVOKE, UI_EVENT_CHANNEL, validateInvoke, type ApprovalChannel, type MainChannel } from "../shared/ipc.js";
+import type { UiEvent, UiSnapshot } from "../shared/ui.js";
 import { APP_HOST, APP_ORIGIN, APP_SCHEME, staticSite } from "./app-protocol.js";
+import { ApprovalQueue } from "./approvals.js";
+import { ClientCore } from "./core.js";
+import { fileOpLog } from "./device/oplog.js";
+import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
+import { fileCursorStore } from "./gateway/cursor-store.js";
+import { RootsManager } from "./roots.js";
+import { CortexApi, CortexError } from "./session/cortex-api.js";
+import { LoginError, OidcLogin } from "./session/oidc.js";
+import { encryptedFileSecretStore, memorySecretStore, type SecretStore } from "./session/secret-store.js";
+import { SessionManager } from "./session/session-manager.js";
 import { createSecureWindow, openExternalSafe } from "./window.js";
 
 if (process.env.MB_USER_DATA) app.setPath("userData", process.env.MB_USER_DATA);
 app.enableSandbox();
 
+const E2E = process.env.MB_E2E === "1";
+// Один экземпляр: ссылка возврата из SSO (`megabrain://auth/callback`) приходит в уже запущенное приложение.
+if (!E2E && !app.requestSingleInstanceLock()) app.exit(0);
+
 protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const root = app.getAppPath();
+const profile = app.getPath("userData");
+const CONFIG = {
+  cortexUrl: process.env.MB_CORTEX_URL ?? "https://cortex.megabrain.local",
+  gatewayUrl: process.env.MB_GATEWAY_URL ?? "wss://gateway.megabrain.local/v1/connect",
+  // Дополнительный корневой сертификат — только для тестовых стендов, не в собранном приложении.
+  gatewayCa: !app.isPackaged || E2E ? (process.env.MB_GATEWAY_CA_FILE ? readFileSync(process.env.MB_GATEWAY_CA_FILE, "utf8") : undefined) : undefined,
+};
+
 const executor = new ExecutorHost(join(root, "dist", "executor", "executor.cjs"));
+let mainWindow: BrowserWindow | undefined;
+let approvalWindow: BrowserWindow | undefined;
+
+const emit = (e: UiEvent) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(UI_EVENT_CHANNEL, e);
+};
+
+/** Хранилище ключей ОС через safeStorage; без него (или с открытым текстом на Linux) — только память. */
+function secretStore(): SecretStore {
+  const usable = safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
+  if (!usable) return memorySecretStore();
+  return encryptedFileSecretStore(join(profile, "secrets"), { encrypt: (s) => safeStorage.encryptString(s), decrypt: (b) => safeStorage.decryptString(b) });
+}
+
+const cortex = new CortexApi(CONFIG.cortexUrl);
+const oidc: OidcLogin = new OidcLogin({
+  cortexUrl: CONFIG.cortexUrl,
+  openBrowser: async (url) => {
+    if (E2E && process.env.MB_E2E_BROWSER === "follow") {
+      // Тестовый «системный браузер»: проходит вход у тестового провайдера и возвращает ссылку в приложение.
+      const res = await fetch(url, { redirect: "manual" });
+      oidc.deliver(res.headers.get("location") ?? "");
+      return;
+    }
+    await shell.openExternal(url);
+  },
+});
+
+let lastPolicy = "";
+const secrets = secretStore();
+const session = new SessionManager({
+  secrets,
+  deviceIds: secrets,
+  cortex,
+  oidc,
+  device: { name: hostname(), platform: process.platform },
+  onChange: (s) => {
+    const policy = JSON.stringify(s.policy ?? null);
+    if (policy !== lastPolicy) {
+      lastPolicy = policy;
+      // Изменённая политика: повторный client.hello с актуальными папками и инструментами.
+      core?.announce();
+    }
+    if (core) emit({ kind: "status", status: core.status() });
+  },
+});
+
+const roots = new RootsManager({
+  dir: profile,
+  deny: { platform: process.platform, home: homedir() },
+  pickFolder: async () => {
+    const e2e = (globalThis as { __mb?: { nextPick?: string } }).__mb;
+    if (E2E && e2e?.nextPick !== undefined) return e2e.nextPick || undefined;
+    const r = mainWindow ? await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory"] }) : await dialog.showOpenDialog({ properties: ["openDirectory"] });
+    return r.canceled ? undefined : r.filePaths[0];
+  },
+  confirmHome: async (path) => {
+    const opts = {
+      type: "warning" as const,
+      buttons: ["Открыть", "Отмена"],
+      defaultId: 1,
+      cancelId: 1,
+      message: "Открыть домашнюю папку целиком?",
+      detail: `${path}\n\nАгент сможет искать и читать файлы во всей домашней папке (кроме закрытого списка). Лучше открыть отдельную папку с рабочими документами.`,
+    };
+    if (E2E) return true;
+    const r = mainWindow ? await dialog.showMessageBox(mainWindow, opts) : await dialog.showMessageBox(opts);
+    return r.response === 0;
+  },
+  allowRoots: () => session.snapshot().policy?.allowRoots === true,
+  onChange: () => {
+    emit({ kind: "roots", roots: roots.list(), filesEnabled: roots.filesEnabled });
+    core?.announce();
+  },
+});
+
+const approvals = new ApprovalQueue(
+  {
+    show: () => {
+      if (approvalWindow && !approvalWindow.isDestroyed()) {
+        approvalWindow.webContents.send("approval.changed");
+        approvalWindow.focus();
+        return;
+      }
+      approvalWindow = createSecureWindow({
+        preload: join(root, "dist", "preload", "approval-preload.cjs"),
+        url: `${APP_SCHEME}://${APP_HOST}/approval`,
+        width: 560,
+        height: 600,
+        title: "Согласование — megabrain",
+        ...(mainWindow ? { parent: mainWindow } : {}),
+      });
+      approvalWindow.on("closed", () => {
+        approvalWindow = undefined;
+        approvals.windowClosed();
+      });
+    },
+    close: () => {
+      const w = approvalWindow;
+      approvalWindow = undefined;
+      if (w && !w.isDestroyed()) w.close();
+    },
+  },
+  (requestId, decision) => core.decide(requestId, decision),
+);
+
+const oplog = fileOpLog(join(profile, "operations.jsonl"));
+const pipeline = new DevicePipeline({
+  executor: { request: (m) => executor.request(m), abort: (id) => executor.abort(id) },
+  log: oplog,
+  roots: () => roots.effective(),
+  enabled: () => roots.filesEnabled,
+  uploadFileTypes: () => session.snapshot().policy?.uploadFileTypes,
+  confirmUpload: (c, signal) => approvals.askUpload(c, signal),
+});
+
+const core: ClientCore = new ClientCore({
+  gatewayUrl: CONFIG.gatewayUrl,
+  ...(CONFIG.gatewayCa ? { gatewayCa: CONFIG.gatewayCa } : {}),
+  session,
+  cursorFor: (a) => fileCursorStore(join(profile, `cursor-${Buffer.from(`${a.tenant}:${a.userId}`).toString("base64url")}`)),
+  platform: {
+    notify: (title, body) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({ title, body });
+      n.on("click", () => {
+        mainWindow?.show();
+        mainWindow?.focus();
+      });
+      n.show();
+    },
+    isFocused: () => mainWindow?.isFocused() === true,
+    emit,
+    showApproval: (a) => approvals.addServer(a),
+    closeApproval: (id) => approvals.remove(id),
+  },
+  roots: { announced: () => roots.effective().map((r) => ({ id: r.id, name: r.name, path: r.path })) },
+  device: pipeline,
+});
+
+/** Сессия действует: папки этой учётной записи, приём вызовов, соединение. */
+async function onSignedIn(): Promise<void> {
+  const s = session.snapshot();
+  roots.setAccount(s.account);
+  pipeline.reopen();
+  await core.connect();
+}
+
+function snapshot(): UiSnapshot {
+  return { status: core.status(), dialog: core.dialogState, roots: roots.list(), filesEnabled: roots.filesEnabled };
+}
 
 const handlers = new Map<string, (args: unknown) => unknown>();
 export function handle<C extends MainChannel>(channel: C, fn: (args: unknown) => unknown): void {
   handlers.set(channel, fn);
 }
+const first = <T>(args: unknown) => (args as [T])[0];
+
+handle("session.login", async () => {
+  try {
+    await session.login();
+    await onSignedIn();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: e instanceof LoginError ? { kind: e.kind, message: e.message } : { kind: "failed", message: "Не удалось войти" } };
+  }
+});
+handle("session.logout", async () => {
+  approvals.clear();
+  await core.logout();
+  roots.setAccount(undefined);
+  return { ok: true };
+});
+handle("state.get", () => snapshot());
+handle("dialog.send", (a) => core.sendMessage(first<{ text: string }>(a).text));
+handle("dialog.retry", (a) => core.retryMessage(first<{ clientMessageId: string }>(a).clientMessageId));
+handle("task.cancel", (a) => core.cancelTask(first<{ taskId: string }>(a).taskId));
+handle("roots.pick", () => roots.pick());
+handle("roots.close", (a) => roots.close(first<{ rootId: string }>(a).rootId));
+handle("files.setEnabled", (a) => {
+  const on = first<{ enabled: boolean }>(a).enabled;
+  // Выключение доступа к файлам прерывает идущие вызовы.
+  if (!on) {
+    pipeline.abortAll("files disabled");
+    pipeline.reopen();
+  }
+  roots.setFilesEnabled(on);
+  return on;
+});
+handle("opslog.list", () => oplog.list());
+const withToken = async <T>(fn: (token: string) => Promise<T>) => {
+  const token = session.token;
+  if (!token) return { ok: false as const, error: { code: "signed_out", message: "Войдите в учётную запись" } };
+  try {
+    return { ok: true as const, value: await fn(token) };
+  } catch (e) {
+    const err = e instanceof CortexError ? e : undefined;
+    return { ok: false as const, error: { code: err?.code ?? "failed", message: err?.message ?? "Не удалось выполнить запрос" } };
+  }
+};
+handle("settings.getNotifications", () => withToken((t) => cortex.getNotifications(t)));
+handle("settings.saveNotifications", (a) => withToken((t) => cortex.saveNotifications(t, first<{ phone: string | null; channel: "email" | "whatsapp" }>(a))));
+handle("approval.open", (a) => {
+  const id = first<{ requestId: string }>(a).requestId;
+  const pending = core.pendingApprovals().find((x) => x.requestId === id);
+  if (!pending) return false;
+  approvals.reopen(pending);
+  return true;
+});
+handle("link.open", (a) => openExternalSafe(first<{ url: string }>(a).url));
+
+const approvalHandlers: Record<ApprovalChannel, (args: unknown) => unknown> = {
+  "approval.current": () => approvals.current(),
+  "approval.decide": (a) => approvals.decide(first<{ decision: "approve" | "reject" }>(a).decision),
+};
+
+/** Страница приложения: `app://ui/...` (у нестандартной для Node схемы `origin` равен "null", поэтому сверяются схема и хост). */
+const fromApp = (wc: WebContents, frameUrl: string | undefined) => {
+  if (wc.isDestroyed() || !frameUrl) return false;
+  try {
+    const u = new URL(frameUrl);
+    return `${u.protocol}//${u.host}` === APP_ORIGIN;
+  } catch {
+    return false;
+  }
+};
 
 function registerIpc(): void {
   for (const channel of Object.keys(MAIN_INVOKE)) {
     ipcMain.handle(channel, async (e, ...args: unknown[]) => {
-      // Вызовы принимаются только от страниц приложения.
-      if (new URL(e.senderFrame?.url ?? "about:blank").origin !== APP_ORIGIN) throw new Error("forbidden sender");
+      // Вызовы принимаются только от главного окна приложения.
+      if (!fromApp(e.sender, e.senderFrame?.url) || e.sender.id !== mainWindow?.webContents.id) throw new Error("forbidden sender");
       const parsed = validateInvoke(MAIN_INVOKE, channel, args);
       const fn = handlers.get(channel);
       if (!fn) throw new Error(`not available: ${channel}`);
       return fn(parsed);
     });
   }
+  for (const channel of Object.keys(APPROVAL_INVOKE) as ApprovalChannel[]) {
+    ipcMain.handle(channel, async (e, ...args: unknown[]) => {
+      // Решение принимается только из окна согласования.
+      if (!fromApp(e.sender, e.senderFrame?.url) || e.sender.id !== approvalWindow?.webContents.id) throw new Error("forbidden sender");
+      return approvalHandlers[channel](validateInvoke(APPROVAL_INVOKE, channel, args));
+    });
+  }
 }
 
-handle("link.open", (args) => openExternalSafe((args as [{ url: string }])[0].url));
-handle("state.get", () => ({ version: app.getVersion() }));
+/** Ссылка возврата из SSO. */
+function handleDeepLink(url: string | undefined): void {
+  if (url?.startsWith("megabrain://auth/callback")) oidc.deliver(url);
+}
+app.on("open-url", (e, url) => {
+  e.preventDefault();
+  handleDeepLink(url);
+});
+app.on("second-instance", (_e, argv) => {
+  handleDeepLink(argv.find((a) => a.startsWith("megabrain://")));
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
+function openMain(): void {
+  mainWindow = createSecureWindow({ preload: join(root, "dist", "preload", "preload.cjs"), url: `${APP_SCHEME}://${APP_HOST}/` });
+  mainWindow.on("closed", () => {
+    mainWindow = undefined;
+  });
+}
 
 void app.whenReady().then(async () => {
+  if (!E2E) app.setAsDefaultProtocolClient("megabrain");
   const site = await staticSite(join(root, "renderer", "out"));
   protocol.handle(APP_SCHEME, async (req) => {
     const r = await site.serve(req.url);
@@ -42,15 +316,24 @@ void app.whenReady().then(async () => {
   });
   registerIpc();
   executor.start();
-  if (process.env.MB_E2E === "1") (globalThis as { __mb?: unknown }).__mb = { executor };
-  createSecureWindow({ preload: join(root, "dist", "preload", "preload.cjs"), url: `${APP_SCHEME}://${APP_HOST}/` });
+  if (E2E) (globalThis as { __mb?: unknown }).__mb = { executor, core, session, roots, approvals, oplog };
+  openMain();
+  handleDeepLink(process.argv.find((a) => a.startsWith("megabrain://")));
+  // Повторный запуск: сохранённая сессия — без нового входа.
+  if (await session.restore()) await onSignedIn();
+  else if (E2E && process.env.MB_E2E_AUTOLOGIN === "1") {
+    // Только для теста без управляющего протокола Playwright (проверка отсутствия слушающих портов).
+    await session.login().then(onSignedIn, () => undefined);
+  } else emit({ kind: "status", status: core.status() });
 });
 
 app.on("window-all-closed", () => {
+  // Закрытие приложения: соединение закрывается, задачи на сервере продолжаются (task.cancel не отправляется).
+  core.shutdown();
   executor.stop();
   app.quit();
 });
 
 app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) createSecureWindow({ preload: join(root, "dist", "preload", "preload.cjs"), url: `${APP_SCHEME}://${APP_HOST}/` });
+  if (BrowserWindow.getAllWindows().length === 0) openMain();
 });

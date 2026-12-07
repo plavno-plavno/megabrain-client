@@ -218,6 +218,8 @@ export class ClientCore {
         return;
       case "stream.snapshot":
         for (const a of pendingApprovals(before)) if (!this.dialog.approvals[a.requestId] || this.dialog.approvals[a.requestId]?.outcome) p.closeApproval(a.requestId);
+        // После перезапуска или долгого разрыва ожидающие запросы приходят в снимке — окно открывается для них.
+        for (const a of pendingApprovals(this.dialog)) if (!before.approvals[a.requestId] && !this.decided.has(a.requestId)) p.showApproval(a);
         return;
       default:
         return;

@@ -1,0 +1,184 @@
+import { writeFileSync, mkdtempSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { startMockCortex, type MockCortex } from "../mocks/mock-cortex.js";
+import { startMockGateway, type MockGateway } from "../mocks/mock-gateway.js";
+import { launchApp, type LaunchedApp } from "./app.js";
+
+let gw: MockGateway;
+let cortex: MockCortex;
+let t: LaunchedApp;
+let caFile: string;
+const USER = "user:42";
+let deviceId = "";
+
+const env = () => ({ MB_CORTEX_URL: cortex.url, MB_GATEWAY_URL: gw.url, MB_GATEWAY_CA_FILE: caFile, MB_E2E_BROWSER: "follow" });
+
+test.beforeAll(async () => {
+  gw = await startMockGateway();
+  cortex = await startMockCortex();
+  cortex.onSession = (token, s) => {
+    deviceId = s.deviceId;
+    gw.addToken(token, s);
+  };
+  const dir = mkdtempSync(join(tmpdir(), "mb-ca-"));
+  caFile = join(dir, "ca.pem");
+  writeFileSync(caFile, gw.ca);
+  t = await launchApp(env());
+  t.page.on("pageerror", (e) => console.log("PAGEERROR", (e.stack ?? "").replace(/\n/g, " | ").slice(0, 900)));
+  t.page.on("console", (m) => m.type() === "error" && console.log("CONSOLE", m.text().slice(0, 600)));
+});
+test.afterAll(async () => {
+  await t?.app.close();
+  await gw?.close();
+  await cortex?.close();
+});
+
+const conn = (p: Page) => p.getByTestId("connection");
+
+test("вход через SSO: экран входа, затем приложение на связи", async () => {
+  await expect(t.page.getByTestId("login")).toBeVisible();
+  await t.page.getByTestId("login-button").click();
+  await expect(conn(t.page)).toHaveAttribute("data-state", "online");
+  const hello = await gw.waitFor("client.hello");
+  expect(hello.deviceId).toBe(deviceId);
+});
+
+test("3.7: индикатор связи — «нет связи» при остановленном шлюзе и возврат в норму", async () => {
+  await gw.stop();
+  await expect(conn(t.page)).toHaveAttribute("data-state", /offline|connecting/);
+  await expect(conn(t.page)).toHaveAttribute("data-state", "offline", { timeout: 15_000 });
+  await expect(conn(t.page)).toContainText("Нет связи");
+  await gw.start();
+  await expect(conn(t.page)).toHaveAttribute("data-state", "online", { timeout: 40_000 });
+});
+
+test("4.1: неотправленная реплика отмечается и повторяется вручную тем же clientMessageId", async () => {
+  await gw.stop();
+  await expect(conn(t.page)).not.toHaveAttribute("data-state", "online");
+  await t.page.getByTestId("input").fill("Сколько болтов М8?");
+  await t.page.getByTestId("send").click();
+  const msg = t.page.getByTestId("msg-user").last();
+  await expect(msg).toHaveAttribute("data-status", "failed");
+  await gw.start();
+  await expect(conn(t.page)).toHaveAttribute("data-state", "online", { timeout: 40_000 });
+  await msg.getByTestId("retry").click();
+  await expect(msg).toHaveAttribute("data-status", "sent");
+  const um = await gw.waitFor("user.message");
+  expect(um.text).toBe("Сколько болтов М8?");
+  expect(gw.received.filter((r) => r.message.type === "user.message")).toHaveLength(1);
+});
+
+test("4.2, 4.4: потоковый ответ заменяется окончательным; индикация инструментов с обоими исходами", async () => {
+  gw.publish(USER, { type: "tool.started", toolCallId: "tc1", tool: "erp.stock", summary: "Остатки на складе" });
+  gw.publish(USER, { type: "tool.finished", toolCallId: "tc1", tool: "erp.stock", outcome: "ok" });
+  gw.publish(USER, { type: "tool.started", toolCallId: "tc2", tool: "erp.price", summary: "Цены" });
+  gw.publish(USER, { type: "tool.finished", toolCallId: "tc2", tool: "erp.price", outcome: "failed" });
+  gw.publish(USER, { type: "assistant.delta", responseId: "r1", text: "Оста" });
+  gw.publish(USER, { type: "assistant.delta", responseId: "r1", text: "ток" });
+  const a = t.page.getByTestId("msg-assistant").last();
+  await expect(a).toContainText("Остаток");
+  gw.publish(USER, { type: "assistant.message", responseId: "r1", text: "Остаток: **140** шт." });
+  await expect(a).toHaveAttribute("data-final", "true");
+  await expect(a).toHaveText("Остаток: 140 шт.");
+  await expect(t.page.getByTestId("tool").nth(0)).toHaveAttribute("data-outcome", "ok");
+  await expect(t.page.getByTestId("tool").nth(1)).toHaveAttribute("data-outcome", "failed");
+});
+
+test("4.5: задача, её статус и отмена по кнопке — task.cancel", async () => {
+  gw.publish(USER, { type: "task.update", taskId: "run/acme/po-1", kind: "agent_run", title: "Заказ поставщику", status: "running" });
+  const task = t.page.getByTestId("task").last();
+  await expect(task).toHaveAttribute("data-status", "running");
+  await task.getByTestId("task-cancel").click();
+  const c = await gw.waitFor("task.cancel");
+  expect(c.taskId).toBe("run/acme/po-1");
+  gw.publish(USER, { type: "task.update", taskId: "run/acme/po-1", kind: "agent_run", title: "Заказ поставщику", status: "cancelled" });
+  await expect(task).toHaveAttribute("data-status", "cancelled");
+  gw.publish(USER, { type: "notification", notificationId: "n1", title: "Заказ готов", body: "Черновик заказа создан" });
+  await expect(t.page.getByTestId("notification").last()).toContainText("Заказ готов");
+});
+
+test("5.1, 5.1a, 5.2: окно согласования с фактическими аргументами и областью, решение уходит один раз", async () => {
+  const winP = t.app.waitForEvent("window");
+  gw.publish(USER, {
+    type: "approval.request",
+    requestId: "q1",
+    tool: "mcp_erp_po_create",
+    args: { supplier: "Ромашка", total: 120000 },
+    runId: "run/acme/po-1",
+    scope: "session",
+  });
+  const w = await winP;
+  await expect(w.getByTestId("approval-tool")).toHaveText("mcp_erp_po_create");
+  await expect(w.getByTestId("approval-args")).toContainText('"supplier": "Ромашка"');
+  await expect(w.getByTestId("approval-scope")).toContainText("до конца этого запуска");
+  await w.getByTestId("approval-approve").click();
+  const d = await gw.waitFor("approval.decision");
+  expect(d).toMatchObject({ requestId: "q1", decision: "approve" });
+  await expect.poll(() => w.isClosed()).toBe(true);
+  expect(gw.received.filter((r) => r.message.type === "approval.decision")).toHaveLength(1);
+});
+
+test("6.1–6.3, 9.2: папка открывается системным диалогом, hello повторяется; отправка файла требует согласия, отказ — denied_by_user", async () => {
+  const docs = mkdtempSync(join(tmpdir(), "mb-docs-"));
+  mkdirSync(join(docs, "Договоры"));
+  writeFileSync(join(docs, "Договоры", "contract.pdf"), "%PDF-1.4\n");
+  await t.app.evaluate((_e, p) => void ((globalThis as unknown as { __mb: { nextPick?: string } }).__mb.nextPick = p), docs);
+  await t.page.getByTestId("nav-folders").click();
+  const hellos = () => gw.received.filter((r) => r.message.type === "client.hello").length;
+  const before = hellos();
+  await t.page.getByTestId("root-add").click();
+  await expect(t.page.getByTestId("root")).toHaveCount(1);
+  await expect(t.page.getByTestId("root")).toContainText(docs);
+  await expect.poll(hellos).toBeGreaterThan(before);
+  const hello = gw.received.filter((r) => r.message.type === "client.hello").at(-1)?.message as { roots: { id: string; path: string }[]; capabilities: string[] };
+  expect(hello.roots[0]?.path).toBe(docs);
+  expect(hello.capabilities).toContain("fs.upload");
+
+  const rootId = hello.roots[0]?.id as string;
+  const winP = t.app.waitForEvent("window");
+  gw.deviceCall(deviceId, {
+    callId: "up1",
+    tool: "fs.upload",
+    args: {
+      root: rootId,
+      path: "Договоры/contract.pdf",
+      uploadUrl: "https://storage.invalid/put",
+      targetPath: "inbox/contract.pdf",
+      maxBytes: 1_000_000,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+    deadline: new Date(Date.now() + 25_000).toISOString(),
+  });
+  const w = await winP;
+  await expect(w.getByTestId("approval-path")).toHaveText(join(docs, "Договоры", "contract.pdf"));
+  await expect(w.getByTestId("approval-target")).toHaveText("inbox/contract.pdf");
+  await w.getByTestId("approval-reject").click();
+  const r = await gw.waitFor("device.result", (m) => m.callId === "up1");
+  expect(r).toMatchObject({ ok: false, error: { code: "denied_by_user" } });
+
+  await t.page.getByTestId("root-close").click();
+  await expect(t.page.getByTestId("root")).toHaveCount(0);
+  await expect.poll(() => (gw.received.filter((x) => x.message.type === "client.hello").at(-1)?.message as { roots: unknown[] }).roots.length).toBe(0);
+  gw.deviceCall(deviceId, { callId: "ls1", tool: "fs.list", args: { root: rootId, path: "" }, deadline: new Date(Date.now() + 25_000).toISOString() });
+  const after = await gw.waitFor("device.result", (m) => m.callId === "ls1");
+  expect(after.ok).toBe(false);
+});
+
+test("7.5: экран журнала операций показывает отклонённый вызов", async () => {
+  await t.page.getByTestId("nav-log").click();
+  await expect(t.page.getByTestId("op").first()).toContainText("fs.list");
+  await expect(t.page.getByTestId("opslog")).toContainText("отказ: denied_by_user");
+});
+
+test("3.6: сессия отозвана на шлюзе — экран входа с причиной, повторных подключений нет", async () => {
+  await t.page.getByTestId("nav-dialog").click();
+  const token = [...cortex.sessions.keys()].at(-1) as string;
+  gw.revoke(token);
+  await expect(t.page.getByTestId("login")).toBeVisible();
+  await expect(t.page.getByTestId("login-reason")).toContainText("отозвана");
+  const n = gw.received.length;
+  await t.page.waitForTimeout(1500);
+  expect(gw.received.length).toBe(n);
+});

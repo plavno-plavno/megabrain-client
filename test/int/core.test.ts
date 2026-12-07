@@ -141,4 +141,64 @@ describe("ядро main: сессия + соединение + лента", () =
     expect(session.token).toBeUndefined();
     expect(aborted).toEqual(["app closing", "signed out"]);
   });
+
+  it("4.5, 5.4: уведомление ОС — только при неактивном окне", async () => {
+    focused = true;
+    gw.publish(userId, { type: "notification", notificationId: "n1", title: "Готово", body: "Заказ создан" });
+    await until(() => core.dialogState.items.some((i) => i.id === "n1"));
+    focused = false;
+    gw.publish(userId, { type: "notification", notificationId: "n2", title: "Готово 2", body: "Заказ создан" });
+    await until(() => notes.length === 1);
+    expect(notes).toEqual(["Готово 2"]);
+  });
+
+  it("5.3: ожидающие запросы после перезапуска приходят в снимке и открывают окно; решённые на другом устройстве закрываются", async () => {
+    gw.publish(userId, { type: "approval.request", requestId: "q7", tool: "fs.upload", args: {}, runId: "r", scope: "call" } as never);
+    await until(() => shown.includes("q7"));
+    gw.setRetainFrom(userId, 100, { messages: [], tasks: [], pendingApprovals: [{ requestId: "q8", tool: "mcp_erp_po_create", args: {}, runId: "run/acme/y", scope: "call" }] });
+    gw.drop();
+    await until(() => shown.includes("q8"));
+    await until(() => closed.includes("q7"));
+    expect(core.pendingApprovals().map((a) => a.requestId)).toEqual(["q8"]);
+  });
+});
+
+describe("4.6: загрузка диалога с сервера при старте", () => {
+  it("два экземпляра клиента одного пользователя видят одинаковую ленту", async () => {
+    const cortex = await startMockCortex();
+    const gw = await startMockGateway();
+    cortex.onSession = (token, s) => gw.addToken(token, s);
+    gw.publish("user:42", { type: "assistant.message", responseId: "r0", text: "Вчерашний ответ" });
+    const cores: ClientCore[] = [];
+    try {
+      for (let i = 0; i < 2; i += 1) {
+        const secrets = memorySecretStore();
+        const oidc: OidcLogin = new OidcLogin({
+          cortexUrl: cortex.url,
+          openBrowser: async (url) => void oidc.deliver((await fetch(url, { redirect: "manual" })).headers.get("location") as string),
+        });
+        const session = new SessionManager({ secrets, deviceIds: secrets, cortex: new CortexApi(cortex.url), oidc, device: { name: `d${i}`, platform: "linux" } });
+        await session.login();
+        const platform: Platform = { notify: () => {}, isFocused: () => true, emit: () => {}, showApproval: () => {}, closeApproval: () => {} };
+        const c = new ClientCore({
+          gatewayUrl: gw.url,
+          gatewayCa: gw.ca,
+          session,
+          cursorFor: () => memoryCursorStore(),
+          platform,
+          roots: { announced: () => [] },
+          device: { handle: () => {}, abortAll: () => {} },
+        });
+        await c.connect();
+        cores.push(c);
+      }
+      gw.publish("user:42", { type: "assistant.message", responseId: "r1", text: "Новый ответ" });
+      await until(() => cores.every((c) => c.dialogState.items.length === 2));
+      expect(cores[0]?.dialogState.items).toEqual(cores[1]?.dialogState.items);
+    } finally {
+      for (const c of cores) c.shutdown();
+      await gw.close();
+      await cortex.close();
+    }
+  });
 });

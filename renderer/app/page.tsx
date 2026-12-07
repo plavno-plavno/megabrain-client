@@ -1,3 +1,5 @@
+import { App } from "@/components/app";
+
 export default function Home() {
-  return <main className="flex h-full items-center justify-center text-muted-foreground">megabrain</main>;
+  return <App />;
 }

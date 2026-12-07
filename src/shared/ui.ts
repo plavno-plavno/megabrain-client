@@ -37,3 +37,18 @@ export interface UiSnapshot {
   readonly roots: readonly RootView[];
   readonly filesEnabled: boolean;
 }
+
+/** Что показывает окно согласования (под управлением main): фактические аргументы и полный путь. */
+export type ApprovalView =
+  | {
+      readonly kind: "server";
+      readonly requestId: string;
+      readonly tool: string;
+      /** Фактические аргументы вызова в читаемом виде. */
+      readonly args: string;
+      readonly scope: "call" | "session";
+      readonly runId: string;
+      /** Агент, запросивший вызов (идентификатор и версия). */
+      readonly agent?: string;
+    }
+  | { readonly kind: "upload"; readonly requestId: string; readonly rootName: string; readonly absPath: string; readonly size: number; readonly target: string };
