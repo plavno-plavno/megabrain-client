@@ -27,7 +27,14 @@ export const MAIN_INVOKE = {
   "opslog.list": z.tuple([]),
   /** Настройки внешнего канала уведомлений (хранятся в профиле cortex). */
   "settings.getNotifications": z.tuple([]),
-  "settings.saveNotifications": z.tuple([z.object({ phone: z.string().max(32).nullable(), channel: z.enum(["email", "whatsapp"]) }).strict()]),
+  "settings.saveNotifications": z.tuple([z.object({ channel: z.enum(["email", "whatsapp"]) }).strict()]),
+  /** Мастер уведомлений: вход в ящик Gmail или Outlook (в системном браузере), подтверждение номера кодом, пробное уведомление. */
+  "settings.connectMailbox": z.tuple([z.object({ provider: z.enum(["google", "microsoft"]) }).strict()]),
+  "settings.disconnectMailbox": z.tuple([]),
+  "settings.startPhoneVerification": z.tuple([z.object({ phone: z.string().min(1).max(32) }).strict()]),
+  "settings.confirmPhone": z.tuple([z.object({ verificationId: z.string().uuid(), code: z.string().regex(/^\d{6}$/) }).strict()]),
+  "settings.removePhone": z.tuple([]),
+  "settings.testNotification": z.tuple([]),
   /** Открыть ожидающий запрос согласования в окне согласования. */
   "approval.open": z.tuple([z.object({ requestId: z.string().min(1).max(600) }).strict()]),
   /** Открыть ссылку из диалога во внешнем браузере (только http/https). */

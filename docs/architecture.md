@@ -32,7 +32,13 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `setFilesEnabled` | `files.setEnabled` | Выключатель доступа к файлам |
 | `listOperations` | `opslog.list` | Журнал локальных операций |
 | `getNotificationSettings` | `settings.getNotifications` | Номер для WhatsApp и предпочитаемый канал из профиля cortex |
-| `saveNotificationSettings` | `settings.saveNotifications` | Сохранить их в профиле cortex |
+| `saveNotificationSettings` | `settings.saveNotifications` | Сохранить канал в профиле cortex (номер — только через подтверждение кодом) |
+| `connectMailbox` | `settings.connectMailbox` | Начать подключение ящика Gmail или Outlook: адрес входа открывается в системном браузере |
+| `disconnectMailbox` | `settings.disconnectMailbox` | Отключить ящик |
+| `startPhoneVerification` | `settings.startPhoneVerification` | Запросить код подтверждения номера в WhatsApp |
+| `confirmPhone` | `settings.confirmPhone` | Подтвердить номер кодом |
+| `removePhone` | `settings.removePhone` | Удалить номер |
+| `requestTestNotification` | `settings.testNotification` | Пробное уведомление по настроенному каналу |
 | `openApproval` | `approval.open` | Показать ожидающий запрос согласования в окне согласования |
 | `openLink` | `link.open` | Открыть ссылку из диалога во внешнем браузере (только `http`/`https`) |
 | `onEvent` | `ui.event` (main → renderer) | Подписка на события диалога и состояния |

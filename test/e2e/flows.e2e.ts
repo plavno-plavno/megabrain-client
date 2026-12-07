@@ -195,6 +195,47 @@ test("approvals: Запрос пришёл при свёрнутом окне (5
   await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.show());
 });
 
+test("notification-setup-wizard: подключение Gmail во внешнем браузере, номер WhatsApp кодом, пробное уведомление", async () => {
+  // Ссылка входа в ящик уходит в системный браузер — тест перехватывает её и «проходит вход» сам.
+  await t.app.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    (globalThis as { __opened?: string[] }).__opened = opened;
+    shell.openExternal = async (url: string) => void opened.push(url);
+  });
+  // Приглашение в пустом диалоге проверяет тест компонента: здесь диалог уже не пуст. Канала нет — мастер сразу спрашивает.
+  await t.page.getByTestId("nav-settings").click();
+  await expect(t.page.getByTestId("wizard-choose")).toBeVisible();
+
+  await t.page.getByTestId("pick-mail").click();
+  await expect(t.page.getByTestId("provider-microsoft")).toBeDisabled();
+  await t.page.getByTestId("provider-google").click();
+  await expect(t.page.getByTestId("wizard-mail-wait")).toBeVisible();
+  const opened = await t.app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);
+  expect(opened).toHaveLength(1);
+  expect((await fetch(opened[0] as string)).status).toBe(200);
+  await expect(t.page.getByTestId("done-title")).toContainText("Gmail", { timeout: 10_000 });
+  await t.page.getByTestId("wizard-test").click();
+  await expect(t.page.getByTestId("test-sent")).toContainText("ivan@gmail.com");
+  expect(cortex.testNotifications).toBe(1);
+
+  // WhatsApp: номер → код из шести клеток (сначала неверный) → готово.
+  await t.page.getByTestId("nav-dialog").click();
+  await t.page.getByTestId("nav-settings").click();
+  await t.page.getByTestId("wizard-change").click();
+  await t.page.getByTestId("pick-whatsapp").click();
+  await t.page.getByTestId("phone").fill("+48 512 345 678");
+  await t.page.getByTestId("send-code").click();
+  await expect(t.page.getByTestId("wizard-code")).toBeVisible();
+  const code = cortex.lastCode as string;
+  const wrong = code === "111111" ? "222222" : "111111";
+  await t.page.getByTestId("otp-0").pressSequentially(wrong);
+  await expect(t.page.getByTestId("settings-msg")).toContainText("Осталось попыток: 4");
+  await t.page.getByTestId("otp-0").pressSequentially(code);
+  await expect(t.page.getByTestId("done-title")).toContainText("WhatsApp");
+  expect(cortex.users.get(USER)?.phone).toBe("+48512345678");
+  expect(cortex.users.get(USER)?.channel).toBe("whatsapp");
+});
+
 test("3.6: сессия отозвана на шлюзе — экран входа с причиной, повторных подключений нет", async () => {
   await t.page.getByTestId("nav-dialog").click();
   const token = [...cortex.sessions.keys()].at(-1) as string;

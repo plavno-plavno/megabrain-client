@@ -682,3 +682,21 @@ html.lenis body {
     transition-delay: 0ms !important;
   }
 }
+
+/* Мастер уведомлений: неверный код — клетки вздрагивают; успех — галочка выпрыгивает пружиной. */
+@keyframes mb-otp-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+}
+.otp-shake { animation: mb-otp-shake .45s var(--ease-out); }
+@keyframes mb-done-pop {
+  from { transform: scale(.2) rotate(-40deg); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.done-pop { animation: mb-done-pop .9s var(--spring) both; box-shadow: 0 0 0 0 rgba(122,92,255,.5); }
+@media (prefers-reduced-motion: reduce) {
+  .otp-shake, .done-pop { animation: none; }
+}

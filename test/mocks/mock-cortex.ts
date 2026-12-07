@@ -20,6 +20,7 @@ export interface MockUser {
   policy: DevicePolicy;
   phone: string | null;
   channel: "email" | "whatsapp";
+  mailbox?: { provider: "google" | "microsoft"; address: string; state: "connected" | "reauth_required" } | null;
 }
 
 interface Device {
@@ -45,6 +46,12 @@ export interface MockCortex {
   onSession?: (token: string, s: { userId: string; deviceId: string }) => void;
   revokeDevice(deviceId: string): void;
   requests: { method: string; path: string }[];
+  /** Мастер уведомлений: последний код подтверждения номера (в cortex его отправляет core в WhatsApp). */
+  lastCode: string | null;
+  /** Провайдеры почты, настроенные в установке. */
+  mailProviders: ("google" | "microsoft")[];
+  /** Сколько раз пользователь просил пробное уведомление. */
+  testNotifications: number;
   close(): Promise<void>;
 }
 
@@ -73,6 +80,7 @@ export async function startMockCortex(): Promise<MockCortex> {
     ["user:7", { id: "user:7", tenant: "acme", email: "user7@example.com", policy: { allowRoots: false, allowWrite: false, uploadFileTypes: [] }, phone: null, channel: "email" }],
   ]);
   const devices = new Map<string, Device>();
+  let verification: { id: string; phone: string; code: string; attempts: number } | null = null;
   const codes = new Map<string, { userId: string; challenge: string; redirectUri: string }>();
   const userTokens = new Map<string, string>(); // токен пользователя (без устройства) → userId
   const refresh = new Map<string, { userId: string; deviceId: string }>();
@@ -150,20 +158,77 @@ export async function startMockCortex(): Promise<MockCortex> {
         return json(res, 200, { device: { deviceId: d.deviceId, status: d.status }, session: issueSession(userId, d.deviceId), policy: users.get(userId)?.policy });
       }
 
-      if (u.pathname === "/api/v1/me/notifications") {
+      // Вход в ящик у «провайдера»: браузер приходит сюда по адресу из /mailbox/{provider}/start.
+      if (u.pathname === "/mock-mail/authorize") {
+        const user = users.get(u.searchParams.get("user") ?? "");
+        const provider = u.searchParams.get("provider") === "microsoft" ? "microsoft" : "google";
+        if (!user) return json(res, 400, { code: "unknown_request" });
+        user.mailbox = { provider, address: provider === "google" ? "ivan@gmail.com" : "ivan@outlook.com", state: "connected" };
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end("<p>Готово</p>");
+        return;
+      }
+      if (u.pathname.startsWith("/api/v1/me/")) {
         const s = bearer ? sessions.get(bearer) : undefined;
         const user = s ? users.get(s.userId) : undefined;
         if (!user) return json(res, 401, { code: "unauthorized" });
-        if (req.method === "GET") return json(res, 200, { email: user.email, phone: user.phone, channel: user.channel });
-        if (req.method === "PUT") {
+        const view = () => ({
+          email: user.email,
+          phone: user.phone,
+          channel: user.channel,
+          whatsappAvailable: user.phone !== null,
+          mailbox: user.mailbox ?? null,
+          mailProviders: mock.mailProviders,
+        });
+        const path = u.pathname.slice("/api/v1/me".length);
+        if (path === "/notifications" && req.method === "GET") return json(res, 200, view());
+        if (path === "/notifications" && req.method === "PUT") {
           const b = await readBody(req);
-          const phone = b.phone === null ? null : String(b.phone);
-          if (phone !== null && !/^\+[1-9]\d{7,14}$/.test(phone))
-            return json(res, 422, { code: "invalid_phone", message: "номер должен быть в формате E.164, например +375291234567" });
-          if (b.channel === "whatsapp" && phone === null) return json(res, 422, { code: "invalid_phone", message: "для WhatsApp нужен номер телефона" });
-          user.phone = phone;
-          user.channel = b.channel === "whatsapp" ? "whatsapp" : "email";
-          return json(res, 200, { email: user.email, phone: user.phone, channel: user.channel });
+          if (b.phone !== undefined && b.phone !== user.phone)
+            return json(res, 422, { code: "phone_requires_verification", message: "a new phone number must be confirmed with a code" });
+          user.channel = b.channel === "whatsapp" && user.phone ? "whatsapp" : "email";
+          return json(res, 200, view());
+        }
+        const start = /^\/mailbox\/(google|microsoft)\/start$/.exec(path);
+        if (start && req.method === "POST") {
+          if (!mock.mailProviders.includes(start[1] as "google")) return json(res, 422, { code: "provider_unavailable", message: "mail provider is not configured" });
+          return json(res, 200, { url: `${mock.url}/mock-mail/authorize?provider=${start[1]}&user=${encodeURIComponent(user.id)}` });
+        }
+        if (path === "/mailbox" && req.method === "DELETE") {
+          user.mailbox = null;
+          res.writeHead(204).end();
+          return;
+        }
+        if (path === "/phone/verification" && req.method === "POST") {
+          const b = await readBody(req);
+          const phone = String(b.phone ?? "").replace(/[\s()-]/g, "");
+          if (!/^\+[1-9]\d{6,14}$/.test(phone)) return json(res, 422, { code: "invalid_phone", message: "phone must be in E.164 format" });
+          mock.lastCode = String(Math.floor(100000 + Math.random() * 900000));
+          verification = { id: randomUUID(), phone, code: mock.lastCode, attempts: 0 };
+          return json(res, 201, { verificationId: verification.id, expiresAt: new Date(Date.now() + 600_000).toISOString() });
+        }
+        if (path === "/phone/verification/confirm" && req.method === "POST") {
+          const b = await readBody(req);
+          if (!verification || b.verificationId !== verification.id) return json(res, 422, { code: "not_found", message: "verification expired" });
+          if (b.code !== verification.code) {
+            verification.attempts += 1;
+            if (verification.attempts >= 5) {
+              verification = null;
+              return json(res, 422, { code: "too_many_attempts", message: "too many wrong codes", attemptsLeft: 0 });
+            }
+            return json(res, 422, { code: "wrong_code", message: "wrong code", attemptsLeft: 5 - verification.attempts });
+          }
+          user.phone = verification.phone;
+          verification = null;
+          return json(res, 200, view());
+        }
+        if (path === "/phone" && req.method === "DELETE") {
+          user.phone = null;
+          user.channel = "email";
+          return json(res, 200, view());
+        }
+        if (path === "/notifications/test" && req.method === "POST") {
+          mock.testNotifications += 1;
+          return json(res, 202, { queued: true });
         }
       }
       json(res, 404, { code: "not_found" });
@@ -173,6 +238,9 @@ export async function startMockCortex(): Promise<MockCortex> {
 
   const mock: MockCortex = {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    lastCode: null,
+    mailProviders: ["google"],
+    testNotifications: 0,
     users,
     devices,
     nextLogin: { userId: "user:42" },

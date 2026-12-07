@@ -235,11 +235,36 @@ const withToken = async <T>(fn: (token: string) => Promise<T>) => {
     return { ok: true as const, value: await fn(token) };
   } catch (e) {
     const err = e instanceof CortexError ? e : undefined;
-    return { ok: false as const, error: { code: err?.code ?? "failed", message: err?.message ?? "Не удалось выполнить запрос" } };
+    return {
+      ok: false as const,
+      error: {
+        code: err?.code ?? "failed",
+        message: err?.message ?? "Не удалось выполнить запрос",
+        ...(err?.attemptsLeft !== undefined ? { attemptsLeft: err.attemptsLeft } : {}),
+      },
+    };
   }
 };
 handle("settings.getNotifications", () => withToken((t) => cortex.getNotifications(t)));
-handle("settings.saveNotifications", (a) => withToken((t) => cortex.saveNotifications(t, first<{ phone: string | null; channel: "email" | "whatsapp" }>(a))));
+handle("settings.saveNotifications", (a) => withToken((t) => cortex.saveNotifications(t, first<{ channel: "email" | "whatsapp" }>(a))));
+// Мастер уведомлений: вход в ящик открывается в системном браузере, окно приложения не уходит со своего интерфейса.
+handle("settings.connectMailbox", (a) =>
+  withToken(async (t) => {
+    const p = first<{ provider: string }>(a).provider;
+    if (p !== "google" && p !== "microsoft") throw new CortexError(400, "invalid_provider", "unknown mail provider");
+    const { url } = await cortex.startMailbox(t, p);
+    if (!openExternalSafe(url)) throw new CortexError(400, "invalid_url", "cannot open the sign-in page");
+    return true;
+  }),
+);
+handle("settings.disconnectMailbox", () => withToken((t) => cortex.disconnectMailbox(t)));
+handle("settings.startPhoneVerification", (a) => withToken((t) => cortex.startPhoneVerification(t, String(first<{ phone: string }>(a).phone ?? ""))));
+handle("settings.confirmPhone", (a) => {
+  const { verificationId, code } = first<{ verificationId: string; code: string }>(a);
+  return withToken((t) => cortex.confirmPhone(t, String(verificationId ?? ""), String(code ?? "")));
+});
+handle("settings.removePhone", () => withToken((t) => cortex.removePhone(t)));
+handle("settings.testNotification", () => withToken((t) => cortex.requestTestNotification(t)));
 handle("approval.open", (a) => {
   const id = first<{ requestId: string }>(a).requestId;
   const pending = core.pendingApprovals().find((x) => x.requestId === id);

@@ -4,12 +4,17 @@ import type { OpEntry } from "../../src/main/device/oplog";
 
 export type { ApprovalView, OpEntry, UiEvent, UiSnapshot };
 
+export type MailProvider = "google" | "microsoft";
 export interface NotificationSettings {
-  email: string;
+  /** null — адреса нет: без номера WhatsApp и ящика уведомления приходят только в приложение. */
+  email: string | null;
   phone: string | null;
   channel: "email" | "whatsapp";
+  whatsappAvailable: boolean;
+  mailbox: { provider: MailProvider; address: string; state: "connected" | "reauth_required" } | null;
+  mailProviders: MailProvider[];
 }
-type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
+export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; attemptsLeft?: number } };
 export type PickResult = { kind: "added"; warnHome: boolean } | { kind: "cancelled" } | { kind: "denied"; category: string } | { kind: "policy" } | { kind: "duplicate" };
 
 export interface MegabrainApi {
@@ -24,7 +29,13 @@ export interface MegabrainApi {
   setFilesEnabled(enabled: boolean): Promise<boolean>;
   listOperations(): Promise<OpEntry[]>;
   getNotificationSettings(): Promise<Result<NotificationSettings>>;
-  saveNotificationSettings(s: { phone: string | null; channel: "email" | "whatsapp" }): Promise<Result<NotificationSettings>>;
+  saveNotificationSettings(s: { channel: "email" | "whatsapp" }): Promise<Result<NotificationSettings>>;
+  connectMailbox(provider: MailProvider): Promise<Result<true>>;
+  disconnectMailbox(): Promise<Result<NotificationSettings>>;
+  startPhoneVerification(phone: string): Promise<Result<{ verificationId: string; expiresAt: string }>>;
+  confirmPhone(verificationId: string, code: string): Promise<Result<NotificationSettings>>;
+  removePhone(): Promise<Result<NotificationSettings>>;
+  requestTestNotification(): Promise<Result<{ queued: boolean }>>;
   openApproval(requestId: string): Promise<boolean>;
   openLink(url: string): Promise<boolean>;
   onEvent(listener: (e: UiEvent) => void): () => void;

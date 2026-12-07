@@ -13,7 +13,20 @@ const TokenResponse = z.object({ access_token: z.string().min(1), refresh_token:
 const UserTokenResponse = TokenResponse.extend({ user: z.object({ id: z.string(), tenant: z.string(), email: z.string() }) });
 const RegisterResponse = z.object({ device: z.object({ deviceId: z.string(), status: z.string() }), session: TokenResponse, policy: DevicePolicy });
 const RefreshResponse = TokenResponse.extend({ policy: DevicePolicy });
-export const NotificationSettings = z.object({ email: z.string().nullable(), phone: z.string().nullable(), channel: z.enum(["email", "whatsapp"]) });
+const MailProvider = z.enum(["google", "microsoft"]);
+export const NotificationSettings = z.object({
+  email: z.string().nullable(),
+  phone: z.string().nullable(),
+  channel: z.enum(["email", "whatsapp"]),
+  whatsappAvailable: z.boolean().default(false),
+  /** Подключённый для уведомлений ящик Gmail или Outlook. */
+  mailbox: z
+    .object({ provider: MailProvider, address: z.string(), state: z.enum(["connected", "reauth_required"]) })
+    .nullable()
+    .default(null),
+  /** Провайдеры почты, настроенные в установке. */
+  mailProviders: z.array(MailProvider).default([]),
+});
 export type NotificationSettings = z.infer<typeof NotificationSettings>;
 
 export interface SessionTokens {
@@ -28,6 +41,8 @@ export class CortexError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Сколько попыток ввода кода осталось (подтверждение номера). */
+    readonly attemptsLeft?: number,
   ) {
     super(message);
   }
@@ -51,8 +66,8 @@ export class CortexApi {
     } catch (e) {
       throw new CortexError(0, "unavailable", e instanceof Error ? e.message : "cortex unavailable");
     }
-    const body = (await res.json().catch(() => ({}))) as { code?: string; error?: string; message?: string };
-    if (!res.ok) throw new CortexError(res.status, body.code ?? body.error ?? "error", body.message ?? `cortex responded ${res.status}`);
+    const body = (await res.json().catch(() => ({}))) as { code?: string; error?: string; message?: string; attemptsLeft?: number };
+    if (!res.ok) throw new CortexError(res.status, body.code ?? body.error ?? "error", body.message ?? `cortex responded ${res.status}`, body.attemptsLeft);
     return schema.parse(body);
   }
 
@@ -90,8 +105,47 @@ export class CortexApi {
     return this.call("/api/v1/me/notifications", { method: "GET", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
   }
 
-  saveNotifications(token: string, s: { phone: string | null; channel: "email" | "whatsapp" }) {
-    return this.call("/api/v1/me/notifications", { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(s) }, NotificationSettings);
+  /** Канал уведомлений; новый номер сохраняется только через подтверждение кодом. */
+  saveNotifications(token: string, s: { channel: "email" | "whatsapp" }) {
+    return this.call(
+      "/api/v1/me/notifications",
+      { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ channel: s.channel }) },
+      NotificationSettings,
+    );
+  }
+
+  /** Адрес входа в ящик у провайдера: клиент открывает его в системном браузере. */
+  startMailbox(token: string, provider: "google" | "microsoft") {
+    return this.call(`/api/v1/me/mailbox/${provider}/start`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }, z.object({ url: z.string().url() }));
+  }
+
+  async disconnectMailbox(token: string) {
+    await this.call("/api/v1/me/mailbox", { method: "DELETE", headers: { authorization: `Bearer ${token}` } }, z.unknown());
+    return this.getNotifications(token);
+  }
+
+  startPhoneVerification(token: string, phone: string) {
+    return this.call(
+      "/api/v1/me/phone/verification",
+      { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ phone }) },
+      z.object({ verificationId: z.string(), expiresAt: z.string() }),
+    );
+  }
+
+  confirmPhone(token: string, verificationId: string, code: string) {
+    return this.call(
+      "/api/v1/me/phone/verification/confirm",
+      { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ verificationId, code }) },
+      NotificationSettings,
+    );
+  }
+
+  removePhone(token: string) {
+    return this.call("/api/v1/me/phone", { method: "DELETE", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
+  }
+
+  requestTestNotification(token: string) {
+    return this.call("/api/v1/me/notifications/test", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }, z.object({ queued: z.boolean() }));
   }
 }
 

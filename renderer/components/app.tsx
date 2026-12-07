@@ -4,11 +4,13 @@ import { useEffect, useReducer, useRef, useState, type FormEvent, type ReactNode
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
 import type { AppStatus, RootView } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
-import { api, type NotificationSettings, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
+import { api, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 import { MaskedHeading, RollingText } from "@/components/ui/rolling-text";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
+import { Page } from "@/components/page";
+import { NotificationPrompt, Settings } from "@/components/notifications";
 import { cn } from "@/lib/utils";
 import {
   ArrowUp,
@@ -212,7 +214,7 @@ export function App() {
           </Banner>
         ) : null}
         <div key={screen} className="anim-fade min-h-0 flex-1">
-          {screen === "dialog" ? <Dialog dialog={s.dialog} /> : null}
+          {screen === "dialog" ? <Dialog dialog={s.dialog} onSetupNotifications={() => setScreen("settings")} /> : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
@@ -370,7 +372,7 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
 
 const SUGGESTIONS = ["Что у меня запланировано на сегодня?", "Найди в моих папках договор с «Ромашкой»", "Следи за страницей поставщика и сообщи об изменениях"];
 
-function Dialog({ dialog }: { dialog: DialogState }) {
+function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetupNotifications: () => void }) {
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
@@ -406,6 +408,7 @@ function Dialog({ dialog }: { dialog: DialogState }) {
               <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:200ms]">
                 Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.
               </p>
+              <NotificationPrompt onSetup={onSetupNotifications} />
               <div className="stagger mt-10 w-full border-t border-border">
                 {SUGGESTIONS.map((q) => (
                   <button
@@ -583,36 +586,6 @@ const DENY_TEXT: Record<string, string> = {
   system: "системный каталог",
 };
 
-function Page({
-  testId,
-  title,
-  lead,
-  children,
-  as = "div",
-  onSubmit,
-}: {
-  testId: string;
-  title: string;
-  lead: string;
-  children: ReactNode;
-  as?: "div" | "form";
-  onSubmit?: (e: FormEvent) => void;
-}) {
-  const Tag = as;
-  const { ref } = useSmoothScroll<HTMLDivElement>();
-  return (
-    <div ref={ref} className="h-full overflow-y-auto">
-      <Tag data-testid={testId} onSubmit={onSubmit} className="stagger mx-auto max-w-2xl space-y-6 px-6 py-12 [&>*]:anim-rise">
-        <div>
-          <MaskedHeading text={title} className="text-3xl font-semibold tracking-tight" />
-          <p className="mt-2 text-sm text-muted-foreground">{lead}</p>
-        </div>
-        {children}
-      </Tag>
-    </div>
-  );
-}
-
 function Toggle({ checked, onChange, testId }: { checked: boolean; onChange: (v: boolean) => void; testId: string }) {
   return (
     <label className="relative inline-flex cursor-pointer items-center">
@@ -733,90 +706,6 @@ function OpsLog() {
           </table>
         </div>
       )}
-    </Page>
-  );
-}
-
-export function Settings() {
-  const [s, setS] = useState<NotificationSettings | null>(null);
-  const [phone, setPhone] = useState("");
-  const [channel, setChannel] = useState<"email" | "whatsapp">("email");
-  const [msg, setMsg] = useState<string | null>(null);
-  useEffect(() => {
-    void api()
-      ?.getNotificationSettings()
-      .then((r) => {
-        if (r.ok) {
-          setS(r.value);
-          setPhone(r.value.phone ?? "");
-          setChannel(r.value.channel);
-        } else setMsg(r.error.message);
-      });
-  }, []);
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    const r = await api()?.saveNotificationSettings({ phone: phone.trim() === "" ? null : phone.trim(), channel });
-    if (!r) return;
-    if (r.ok) {
-      setS(r.value);
-      setMsg("Сохранено");
-    } else setMsg(r.error.message);
-  };
-  const option = (value: "email" | "whatsapp", label: string, hint: string) => (
-    <label
-      className={cn(
-        "flex cursor-pointer items-start gap-3 rounded-2xl border px-4 py-3 transition-colors duration-500",
-        channel === value ? "border-white/60 bg-white/[0.06]" : "border-border hover:border-input",
-      )}
-    >
-      <input type="radio" className="mt-1 accent-white" checked={channel === value} onChange={() => setChannel(value)} data-testid={`channel-${value}`} />
-      <span>
-        <span className="block text-sm font-medium">{label}</span>
-        <span className="block text-xs text-muted-foreground">{hint}</span>
-      </span>
-    </label>
-  );
-  return (
-    <Page as="form" onSubmit={(e) => void save(e)} testId="settings" title="Уведомления" lead="Куда присылать уведомления, когда приложение закрыто.">
-      <div className="space-y-4 rounded-2xl border border-border bg-card px-5 py-5">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">Почта</span>
-          <span>{s?.email ?? "не указана"}</span>
-        </div>
-        {s ? (
-          <p className="text-xs text-muted-foreground" data-testid="settings-current">
-            {s.phone === null && s.email === null
-              ? "Нет почты и номера: уведомления приходят только в приложение megabrain."
-              : s.phone === null
-                ? "Номер не указан: внешние уведомления идут на e-mail."
-                : `Сохранено: ${s.channel === "whatsapp" ? "WhatsApp" : "e-mail"}, номер ${s.phone}`}
-          </p>
-        ) : null}
-        <label className="underline-field block border-b border-input pt-2 text-sm" data-filled={String(phone !== "")}>
-          <span className="float-label pointer-events-none block text-muted-foreground">Номер для WhatsApp</span>
-          <input
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder={phone === "" ? "" : "+375291234567"}
-            className="block w-full bg-transparent py-2 text-[15px] outline-none"
-            data-testid="phone"
-          />
-        </label>
-        <fieldset className="grid gap-2 sm:grid-cols-2">
-          {option("email", "Почта", "Письмо на рабочий адрес")}
-          {option("whatsapp", "WhatsApp", "Сообщение на указанный номер")}
-        </fieldset>
-      </div>
-      <div className="flex items-center gap-3">
-        <Button type="submit" data-testid="settings-save">
-          Сохранить
-        </Button>
-        {msg ? (
-          <p className="text-sm text-muted-foreground" data-testid="settings-msg">
-            {msg}
-          </p>
-        ) : null}
-      </div>
     </Page>
   );
 }

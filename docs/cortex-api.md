@@ -10,8 +10,14 @@
 | Код → токен пользователя | `POST /oauth/token` `{grant_type:"authorization_code", code, code_verifier, redirect_uri, client_id}` | `{access_token, refresh_token, expires_in, user:{id, tenant, email}}` — токен без устройства |
 | Регистрация устройства | `POST /api/v1/me/devices` (Bearer токен пользователя) `{deviceId, name, platform}` | `200 {device:{deviceId, status}, session:{access_token, refresh_token, expires_in}, policy}`; `403 {code:"device_revoked"}`; `409 {code:"device_conflict"}` (чужой `deviceId`); `400` — неполные данные |
 | Обновление токена | `POST /oauth/token` `{grant_type:"refresh_token", refresh_token, device_id, client_id}` | `{access_token, refresh_token, expires_in, policy}`; `401` — сессия отозвана; `403 {code:"device_revoked"}` |
-| Профиль: каналы уведомлений | `GET /api/v1/me/notifications` | `{email: string \| null, phone: string \| null, channel: "email" \| "whatsapp"}`; `email: null` — адреса нет: без номера уведомления приходят только в клиент |
-| | `PUT /api/v1/me/notifications` `{phone, channel}` | `200` — сохранённые значения; `422 {code:"invalid_phone", message}` |
+| Профиль: каналы уведомлений | `GET /api/v1/me/notifications` | `{email: string \| null, phone: string \| null, channel, whatsappAvailable, mailbox: {provider, address, state} \| null, mailProviders: ("google" \| "microsoft")[]}`; `email: null` — адреса нет: без номера и ящика уведомления приходят только в клиент |
+| | `PUT /api/v1/me/notifications` `{channel}` | `200` — настройки; новый номер здесь не принимается: `422 {code:"phone_requires_verification"}` |
+| Мастер уведомлений (cortex change `notification-setup-wizard`) | `POST /api/v1/me/mailbox/{google\|microsoft}/start` | `{url}` — страница входа у провайдера; `422 provider_unavailable` |
+| | `DELETE /api/v1/me/mailbox` | `204` |
+| | `POST /api/v1/me/phone/verification` `{phone}` | `201 {verificationId, expiresAt}`; `422 invalid_phone`; `429 too_soon` |
+| | `POST /api/v1/me/phone/verification/confirm` `{verificationId, code}` | `200` — настройки; `422 {code:"wrong_code", attemptsLeft}` / `too_many_attempts` / `not_found` |
+| | `DELETE /api/v1/me/phone` | `200` — настройки, канал — почта |
+| | `POST /api/v1/me/notifications/test` | `202 {queued:true}`; `429 too_soon` |
 
 Политика устройства: `{allowRoots: boolean, allowWrite: boolean, uploadFileTypes: string[]}` (расширения без точки, нижний регистр; `["*"]` — любые). Приходит в ответе регистрации и обновления токена (cortex, «Выдача политики клиенту»), в токене её нет.
 
