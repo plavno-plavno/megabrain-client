@@ -110,11 +110,8 @@ export function App() {
   return (
     <div className="flex h-full bg-background text-foreground">
       <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar">
-        <div className="flex items-center gap-2 px-4 pt-4 pb-3">
-          <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-black">
-            <Brain className="h-4 w-4" />
-          </span>
-          <span className="text-lg font-semibold tracking-tight">megabrain</span>
+        <div className="flex items-center px-4 pt-4 pb-3">
+          <VideoWordmark compact />
         </div>
         <nav className="relative px-2">
           <span
@@ -210,13 +207,26 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
  * Надпись «megabrain» крупными буквами, сквозь которые видна волна. Слой с надписью — чёрный фон и
  * белые буквы в режиме multiply над видео: чёрное остаётся чёрным, в буквах проступает видео.
  */
-function VideoWordmark() {
+function VideoWordmark({ compact = false }: { compact?: boolean }) {
+  const Tag = compact ? "span" : "h1";
   return (
-    <h1 className="anim-zoom-out relative isolate w-[min(92vw,1100px)] shrink-0 overflow-hidden select-none" aria-label="megabrain">
+    <Tag
+      className={cn(
+        "relative isolate shrink-0 overflow-hidden select-none",
+        compact ? "inline-block" : "anim-zoom-out w-[min(92vw,1100px)]",
+      )}
+      aria-label="megabrain"
+    >
       {/* Постоянная подложка: буквы видны и там, где кадр волны тёмный. */}
-      <span aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(90deg,#1c1450_0%,#24145a_50%,#171246_100%)]" />
+      <span
+        aria-hidden="true"
+        className={cn(
+          "absolute inset-0",
+          compact ? "bg-[linear-gradient(90deg,#2a1d6e_0%,#34207a_50%,#241a66_100%)]" : "bg-[linear-gradient(90deg,#1c1450_0%,#24145a_50%,#171246_100%)]",
+        )}
+      />
       <video
-        className="absolute inset-0 h-full w-full scale-110 object-cover mix-blend-screen brightness-[1.2] contrast-[1.1]"
+        className={cn("absolute inset-0 h-full w-full object-cover mix-blend-screen", compact ? "brightness-[1.4] contrast-[1.1]" : "scale-110 brightness-[1.2] contrast-[1.1]")}
         src="/media/login-wave.mp4"
         autoPlay
         muted
@@ -226,11 +236,16 @@ function VideoWordmark() {
       />
       <span
         aria-hidden="true"
-        className="relative block bg-black pt-[0.05em] pb-[0.22em] text-center text-[clamp(4.5rem,15vw,11rem)] leading-[1] font-black tracking-[-0.045em] text-white mix-blend-multiply"
+        className={cn(
+          "relative block font-black text-white mix-blend-multiply",
+          compact
+            ? "bg-black px-0.5 pb-[0.12em] text-[1.6rem] leading-[1.05] tracking-[-0.04em]"
+            : "bg-black pt-[0.05em] pb-[0.22em] text-center text-[clamp(4.5rem,15vw,11rem)] leading-[1] tracking-[-0.045em]",
+        )}
       >
         megabrain
       </span>
-    </h1>
+    </Tag>
   );
 }
 
@@ -437,16 +452,16 @@ function Dialog({ dialog }: { dialog: DialogState }) {
         </div>
       </div>
       <form onSubmit={submit} className="mx-auto w-full max-w-3xl px-6 pb-5">
-        <div className="flex items-end gap-2 rounded-3xl border border-input bg-card px-5 py-3 transition-[border-color,box-shadow] duration-500 focus-within:border-white/60 focus-within:shadow-[0_0_0_4px_rgb(255_255_255/0.04)]">
+        <div className="flex items-end gap-3 rounded-3xl border border-input bg-card px-5 pt-4 pb-3 transition-[border-color,box-shadow] duration-500 focus-within:border-white/60 focus-within:shadow-[0_0_0_4px_rgb(255_255_255/0.04)]">
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) submit(e);
             }}
-            rows={1}
+            rows={4}
             placeholder="Напишите помощнику…"
-            className="max-h-48 min-h-[28px] flex-1 resize-none bg-transparent text-[15px] leading-7 outline-none placeholder:text-muted-foreground"
+            className="max-h-72 min-h-28 flex-1 resize-none self-stretch bg-transparent align-top text-[15px] leading-7 outline-none placeholder:text-muted-foreground"
             data-testid="input"
           />
           <button
