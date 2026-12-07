@@ -1,45 +1,29 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { SPRING_PATH } from "./spring-logo-path";
 
 /**
- * Логотип-спираль megabrain. Форма — маска из исходного логотипа (`/media/logo-mask.png`), раскрытием
- * управляет вторая маска — линия вдоль спирали, прорисовываемая изнутри наружу; вся спираль при этом
- * разворачивается с затухающими колебаниями (стили — globals.css, `.spring-logo`). Клик повторяет раскрытие.
+ * Логотип-спираль megabrain с той же подложкой, что у надписи: тёмно-фиолетовый градиент и видео волны,
+ * вырезанные по форме исходного логотипа (`/media/logo-mask.png`). Раскрывается как пружина: разворот
+ * с затухающими колебаниями и проявление от центра к краю (стили — globals.css, `.spring-logo`).
+ * Клик повторяет раскрытие. `compact` — светлее, для маленького размера в боковой панели.
  */
-export function SpringLogo({ className }: { className?: string }) {
-  const id = useId().replace(/:/g, "");
+export function SpringLogo({ className, compact = false }: { className?: string; compact?: boolean }) {
   const [run, setRun] = useState(0);
   return (
-    <svg
-      key={run}
-      viewBox="0 0 620 620"
-      role="img"
-      aria-label="megabrain"
-      onClick={() => setRun((n) => n + 1)}
-      className={cn("spring-logo cursor-pointer overflow-visible select-none", className)}
-    >
-      <defs>
-        <linearGradient id={`g${id}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#8b6cff" />
-          <stop offset="0.55" stopColor="#5b3fd1" />
-          <stop offset="1" stopColor="#3b25a8" />
-        </linearGradient>
-        <mask id={`shape${id}`} maskUnits="userSpaceOnUse" x="0" y="0" width="620" height="620">
-          <image href="/media/logo-mask.png" width="620" height="620" />
-        </mask>
-        <mask id={`draw${id}`} maskUnits="userSpaceOnUse" x="0" y="0" width="620" height="620">
-          <path className="reveal" d={SPRING_PATH} pathLength={1} fill="none" stroke="#fff" strokeWidth={46} strokeLinecap="round" strokeLinejoin="round" />
-        </mask>
-      </defs>
-      <g className="coil">
-        <g mask={`url(#draw${id})`}>
-          <rect width="620" height="620" fill={`url(#g${id})`} mask={`url(#shape${id})`} />
-        </g>
-      </g>
-    </svg>
+    <span key={run} role="img" aria-label="megabrain" onClick={() => setRun((n) => n + 1)} className={cn("spring-logo relative isolate inline-block shrink-0 cursor-pointer select-none", className)}>
+      <span aria-hidden="true" className={cn("absolute inset-0", compact ? "bg-[linear-gradient(90deg,#2a1d6e_0%,#34207a_50%,#241a66_100%)]" : "bg-[linear-gradient(90deg,#1c1450_0%,#24145a_50%,#171246_100%)]")} />
+      <video
+        className={cn("absolute inset-0 h-full w-full object-cover mix-blend-screen", compact ? "brightness-[1.4] contrast-[1.1]" : "brightness-[1.2] contrast-[1.1]")}
+        src="/media/login-wave.mp4"
+        autoPlay
+        muted
+        loop
+        playsInline
+        aria-hidden="true"
+      />
+    </span>
   );
 }
 

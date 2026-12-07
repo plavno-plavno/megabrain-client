@@ -569,20 +569,25 @@ html.lenis body {
   overflow: hidden;
 }
 
-/* Логотип-спираль: раскрывается как пружина — разворот с поворотом и затухающими колебаниями,
- * линия прорисовывается изнутри наружу. Кривая --spring — затухающая пружина (ζ≈0,32). */
+/* Логотип-спираль: раскрывается как пружина — разворот с затухающими колебаниями (кривая --spring,
+ * ζ≈0,32) и проявление от центра к краю: маска логотипа пересекается с растущим кругом. */
 :root {
   --spring: linear(0.0000, 0.0344, 0.1280, 0.2651, 0.4295, 0.6060, 0.7807, 0.9423, 1.0821, 1.1941, 1.2753, 1.3252, 1.3453, 1.3391, 1.3113, 1.2670, 1.2119, 1.1513, 1.0903, 1.0330, 0.9825, 0.9413, 0.9106, 0.8907, 0.8813, 0.8814, 0.8893, 0.9035, 0.9218, 0.9424, 0.9637, 0.9839, 1.0021, 1.0172, 1.0287, 1.0365, 1.0406, 1.0413, 1.0392, 1.0348, 1.0287, 1.0217, 1.0144, 1.0072, 1.0007, 0.9952, 0.9909, 0.9879, 0.9862);
 }
-.spring-logo .coil {
-  transform-box: view-box;
-  transform-origin: 310px 308px;
-  animation: mb-coil 1.7s var(--spring) both;
+@property --reveal {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
 }
-.spring-logo .reveal {
-  stroke-dasharray: 1 1;
-  stroke-dashoffset: 1;
-  animation: mb-reveal 1.25s var(--ease-out) 0.05s both;
+.spring-logo {
+  mask:
+    radial-gradient(circle at 50% 49.7%, #000 var(--reveal), transparent calc(var(--reveal) + 9%)),
+    url("/media/logo-mask.png") center / contain no-repeat;
+  mask-composite: intersect;
+  transform-origin: 50% 49.7%;
+  animation:
+    mb-coil 1.7s var(--spring) both,
+    mb-reveal 1.25s var(--ease-out) 0.05s both;
 }
 @keyframes mb-coil {
   from {
@@ -593,8 +598,11 @@ html.lenis body {
   }
 }
 @keyframes mb-reveal {
+  from {
+    --reveal: 0%;
+  }
   to {
-    stroke-dashoffset: 0;
+    --reveal: 80%;
   }
 }
 
@@ -602,7 +610,7 @@ html.lenis body {
   mask: url("/media/logo-mask.png") center / contain no-repeat;
 }
 .spiral-brand {
-  background: linear-gradient(135deg, #8b6cff, #5b3fd1 55%, #3b25a8);
+  background: linear-gradient(135deg, #5b45d6, #3a2593 55%, #2a1b74);
 }
 /* Вращение пружиной: оборот с разгоном и торможением, лёгкое «дыхание» масштаба. */
 @keyframes mb-spiral-spin {
@@ -618,6 +626,50 @@ html.lenis body {
 }
 .spiral-spin {
   animation: mb-spiral-spin 1.1s var(--ease-io) infinite;
+}
+
+/* Переход после входа: остальное на экране входа растворяется, спираль сворачивается,
+ * затем интерфейс проявляется из лёгкого размытия. */
+.login-rest {
+  transition:
+    opacity 0.5s var(--ease-out),
+    transform 0.6s var(--ease-out),
+    filter 0.5s var(--ease-out);
+}
+[data-leaving="true"] .login-rest {
+  opacity: 0;
+  transform: translateY(14px);
+  filter: blur(6px);
+}
+[data-leaving="true"] .spring-logo {
+  animation: mb-coil-out 0.85s var(--ease-io) both;
+}
+@keyframes mb-coil-out {
+  from {
+    transform: none;
+    --reveal: 80%;
+    opacity: 1;
+  }
+  to {
+    transform: rotate(320deg) scale(0.1);
+    --reveal: 0%;
+    opacity: 0;
+  }
+}
+@keyframes mb-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+    filter: blur(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+.anim-enter {
+  animation: mb-enter 0.9s var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
