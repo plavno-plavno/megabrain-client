@@ -61,15 +61,15 @@ function Tile({
       disabled={disabled}
       data-testid={testId}
       className={cn(
-        "group anim-rise flex w-full items-center gap-4 rounded-2xl border bg-card px-4 py-4 text-left transition-[border-color,transform,background-color] duration-500 [transition-timing-function:var(--ease-out)]",
-        disabled ? "cursor-not-allowed border-border opacity-45" : "border-border hover:-translate-y-0.5 hover:border-white/40 hover:bg-white/[0.04]",
+        "group anim-rise flex w-full items-center gap-4 rounded-2xl border bg-card px-4 py-4 text-left transition-[border-color,background-color] duration-700 [transition-timing-function:var(--ease-out)]",
+        disabled ? "cursor-not-allowed border-border opacity-45" : "border-border hover:border-white/25 hover:bg-white/[0.03]",
         selected && "border-white/60",
       )}
     >
       <span
         className={cn(
-          "grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-[0_8px_24px_-12px_rgba(0,0,0,.8)] transition-transform duration-500 [transition-timing-function:var(--spring)]",
-          !disabled && "group-hover:scale-110 group-hover:-rotate-6",
+          "grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-[0_8px_24px_-12px_rgba(0,0,0,.8)] transition-transform duration-700 [transition-timing-function:var(--ease-out)]",
+          !disabled && "group-hover:scale-[1.04]",
           tile,
         )}
       >
