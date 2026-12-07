@@ -67,7 +67,7 @@ export class CortexApi {
 
   async registerDevice(userToken: string, device: { deviceId: string; name: string; platform: string }) {
     try {
-      const r = await this.call("/v1/me/devices", { method: "POST", headers: { authorization: `Bearer ${userToken}` }, body: JSON.stringify(device) }, RegisterResponse);
+      const r = await this.call("/api/v1/me/devices", { method: "POST", headers: { authorization: `Bearer ${userToken}` }, body: JSON.stringify(device) }, RegisterResponse);
       return { tokens: tokens(r.session), policy: r.policy };
     } catch (e) {
       if (e instanceof CortexError && e.code === "device_revoked") throw new LoginError("device_revoked", "Это устройство отозвано администратором. Обратитесь к администратору.");
@@ -87,11 +87,11 @@ export class CortexApi {
   }
 
   getNotifications(token: string) {
-    return this.call("/v1/me/notifications", { method: "GET", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
+    return this.call("/api/v1/me/notifications", { method: "GET", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
   }
 
   saveNotifications(token: string, s: { phone: string | null; channel: "email" | "whatsapp" }) {
-    return this.call("/v1/me/notifications", { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(s) }, NotificationSettings);
+    return this.call("/api/v1/me/notifications", { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(s) }, NotificationSettings);
   }
 }
 

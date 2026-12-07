@@ -75,7 +75,7 @@ describe("сессия: вход, хранение токена, устройс�
     const closed = make({ browser: "close" });
     await expect(closed.login()).rejects.toBeInstanceOf(LoginError);
     expect(closed.snapshot()).toMatchObject({ state: "signed_out", reason: { kind: "cancelled" } });
-    expect(cortex.requests.some((r) => r.path === "/v1/me/devices")).toBe(false);
+    expect(cortex.requests.some((r) => r.path === "/api/v1/me/devices")).toBe(false);
   });
 
   it("gateway-connection: Повторный запуск — сохранённый токен, без повторного входа", async () => {

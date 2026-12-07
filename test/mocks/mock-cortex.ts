@@ -136,7 +136,7 @@ export async function startMockCortex(): Promise<MockCortex> {
         return json(res, 400, { error: "unsupported_grant_type" });
       }
 
-      if (u.pathname === "/v1/me/devices" && req.method === "POST") {
+      if (u.pathname === "/api/v1/me/devices" && req.method === "POST") {
         const userId = bearer ? userTokens.get(bearer) : undefined;
         if (!userId) return json(res, 401, { code: "unauthorized" });
         const b = await readBody(req);
@@ -150,7 +150,7 @@ export async function startMockCortex(): Promise<MockCortex> {
         return json(res, 200, { device: { deviceId: d.deviceId, status: d.status }, session: issueSession(userId, d.deviceId), policy: users.get(userId)?.policy });
       }
 
-      if (u.pathname === "/v1/me/notifications") {
+      if (u.pathname === "/api/v1/me/notifications") {
         const s = bearer ? sessions.get(bearer) : undefined;
         const user = s ? users.get(s.userId) : undefined;
         if (!user) return json(res, 401, { code: "unauthorized" });
