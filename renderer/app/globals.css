@@ -598,6 +598,28 @@ html.lenis body {
   }
 }
 
+.spiral-mark {
+  mask: url("/media/logo-mask.png") center / contain no-repeat;
+}
+.spiral-brand {
+  background: linear-gradient(135deg, #8b6cff, #5b3fd1 55%, #3b25a8);
+}
+/* Вращение пружиной: оборот с разгоном и торможением, лёгкое «дыхание» масштаба. */
+@keyframes mb-spiral-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(200deg) scale(0.86);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+.spiral-spin {
+  animation: mb-spiral-spin 1.1s var(--ease-io) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

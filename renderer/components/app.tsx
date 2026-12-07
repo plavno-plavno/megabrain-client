@@ -7,19 +7,17 @@ import { Button } from "@/components/ui/button";
 import { api, type NotificationSettings, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 import { MaskedHeading, RollingText } from "@/components/ui/rolling-text";
-import { SpringLogo } from "@/components/ui/spring-logo";
+import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { cn } from "@/lib/utils";
 import {
   ArrowUp,
   Bell,
-  Brain,
   CircleCheck,
   CircleX,
   FileText,
   FolderOpen,
   ListChecks,
-  LoaderCircle,
   LogOut,
   MessageSquare,
   Plus,
@@ -111,7 +109,8 @@ export function App() {
   return (
     <div className="flex h-full bg-background text-foreground">
       <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar">
-        <div className="flex items-center px-4 pt-4 pb-3">
+        <div className="flex items-center gap-2 px-4 pt-4 pb-3">
+          <SpringLogo className="h-7 w-7" />
           <VideoWordmark compact />
         </div>
         <nav className="relative px-2">
@@ -148,7 +147,7 @@ export function App() {
               className="row-hover anim-rise flex w-full items-center gap-2 truncate rounded-lg px-3 py-1.5 text-left text-sm text-foreground/75 hover:text-foreground"
               title={t.title}
             >
-              {t.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin opacity-70" />}
+              {t.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <SpiralMark spin className="h-3.5 w-3.5" />}
               <span className="row-title truncate">{t.title}</span>
             </button>
           ))}
@@ -240,7 +239,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
     <Tag
       className={cn(
         "relative isolate shrink-0 overflow-hidden select-none",
-        compact ? "inline-block" : "w-[min(92vw,1100px)] cursor-pointer",
+        compact ? "inline-block" : "w-fit cursor-pointer",
       )}
       aria-label="megabrain"
       onClick={compact ? undefined : (e) => void reassemble(e)}
@@ -269,7 +268,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
           "relative block font-black text-white mix-blend-multiply",
           compact
             ? "bg-black px-0.5 pb-[0.12em] text-[1.6rem] leading-[1.05] tracking-[-0.04em]"
-            : "bg-black pt-[0.05em] pb-[0.22em] text-center text-[clamp(4.5rem,15vw,11rem)] leading-[1] tracking-[-0.045em]",
+            : "bg-black px-[0.06em] pt-[0.05em] pb-[0.22em] text-center whitespace-nowrap text-[clamp(3.5rem,12.5vw,9.5rem)] leading-[1] tracking-[-0.045em]",
         )}
       >
         {compact
@@ -290,8 +289,10 @@ function Login({ status }: { status: AppStatus }) {
   return (
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
-        <SpringLogo className="mb-2 h-24 w-24" />
-        <VideoWordmark />
+        <div className="flex w-max items-center justify-center gap-[1.5vw]">
+          <SpringLogo className="h-[clamp(3.25rem,10vw,7.5rem)] w-[clamp(3.25rem,10vw,7.5rem)] shrink-0" />
+          <VideoWordmark />
+        </div>
         <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:1350ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
           <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
@@ -311,7 +312,7 @@ function Login({ status }: { status: AppStatus }) {
         >
           {busy ? (
             <>
-              <LoaderCircle className="h-4 w-4 animate-spin" /> Ожидание входа в браузере…
+              <SpiralMark spin tone="current" className="h-4 w-4" /> Ожидание входа в браузере…
             </>
           ) : (
             "Войти"
@@ -400,8 +401,8 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                 case "assistant":
                   return (
                     <div key={`a-${it.id}`} className="anim-rise flex gap-3" data-testid="msg-assistant" data-final={String(it.final)}>
-                      <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border border-input">
-                        <Brain className="h-4 w-4" />
+                      <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center">
+                        <SpiralMark spin={!it.final} className="h-6 w-6" />
                       </span>
                       <div className="min-w-0 flex-1 text-[15px] leading-relaxed">
                         <Markdown text={it.text} openLink={openLink} />
@@ -412,7 +413,7 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                   return (
                     <div key={`t-${it.id}`} className="anim-fade ml-10 flex items-center gap-2 text-xs text-muted-foreground" data-testid="tool" data-outcome={it.outcome ?? "running"}>
                       {it.outcome === undefined ? (
-                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                        <SpiralMark spin className="h-3.5 w-3.5" />
                       ) : it.outcome === "ok" ? (
                         <CircleCheck className="h-3.5 w-3.5 text-emerald-400" />
                       ) : (
@@ -429,7 +430,7 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                   return (
                     <div key={`k-${it.id}`} className="anim-rise row-hover ml-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="task" data-status={t.status}>
                       <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
-                        {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <LoaderCircle className="h-4 w-4 animate-spin text-brand" />}
+                        {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
                       </span>
                       <div className="min-w-0">
                         <p className="row-title truncate font-medium">{t.title}</p>

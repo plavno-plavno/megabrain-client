@@ -42,3 +42,11 @@ export function SpringLogo({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/**
+ * Маленькая спираль-логотип (значок помощника и индикатор загрузки). `spin` — вращение пружиной:
+ * каждый оборот с разгоном и торможением. Цвет — фиолетовый градиент, `tone="current"` — цвет текста.
+ */
+export function SpiralMark({ spin = false, tone = "brand", className }: { spin?: boolean; tone?: "brand" | "current"; className?: string }) {
+  return <span aria-hidden="true" className={cn("spiral-mark inline-block shrink-0", tone === "current" ? "bg-current" : "spiral-brand", spin && "spiral-spin", className)} />;
+}
