@@ -28,27 +28,27 @@
 }
 
 .dark {
-  /* Тёплая тёмная палитра рабочего приложения: фон, боковая панель темнее, карточки светлее. */
-  --background: oklch(0.255 0.004 85);
-  --foreground: oklch(0.93 0.006 85);
-  --sidebar: oklch(0.215 0.004 85);
-  --card: oklch(0.29 0.004 85);
-  --card-foreground: oklch(0.93 0.006 85);
-  --popover: oklch(0.29 0.004 85);
-  --popover-foreground: oklch(0.93 0.006 85);
-  --primary: oklch(0.93 0.006 85);
-  --primary-foreground: oklch(0.22 0.004 85);
-  --secondary: oklch(0.32 0.004 85);
-  --secondary-foreground: oklch(0.93 0.006 85);
-  --muted: oklch(0.3 0.004 85);
-  --muted-foreground: oklch(0.68 0.008 85);
-  --accent: oklch(0.33 0.005 85);
-  --accent-foreground: oklch(0.96 0.006 85);
-  --brand: oklch(0.72 0.13 50);
-  --destructive: oklch(0.68 0.17 25);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 13%);
-  --ring: oklch(0.72 0.13 50 / 60%);
+  /* Монохромная тёмная палитра: чистый чёрный фон, серые поверхности, белый как акцент. */
+  --background: #000000;
+  --foreground: #f5f5f5;
+  --sidebar: #0a0a0a;
+  --card: #111111;
+  --card-foreground: #f5f5f5;
+  --popover: #111111;
+  --popover-foreground: #f5f5f5;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #1a1a1a;
+  --secondary-foreground: #f5f5f5;
+  --muted: #161616;
+  --muted-foreground: #8a8a8a;
+  --accent: #1a1a1a;
+  --accent-foreground: #ffffff;
+  --brand: #ffffff;
+  --destructive: #ff6b6b;
+  --border: #242424;
+  --input: #343434;
+  --ring: #707070;
 }
 
 @theme inline {
@@ -102,4 +102,284 @@
 }
 .dark ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Движение. Кривые: --ease-out — основная (.53,.21,0,1), --ease-io — перекат букв (.76,0,.24,1),
+ * --ease-snap — смена состояний (.625,.05,0,1). Всё выключается при prefers-reduced-motion.
+ * ------------------------------------------------------------------------------------------- */
+:root {
+  --ease-out: cubic-bezier(0.53, 0.21, 0, 1);
+  --ease-io: cubic-bezier(0.76, 0, 0.24, 1);
+  --ease-snap: cubic-bezier(0.625, 0.05, 0, 1);
+}
+
+/* Перекат букв: каждая буква — окно в одну строку с двумя копиями; при наведении обе уезжают вверх. */
+.roll-char {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+  line-height: 1.25;
+  height: 1.25em;
+}
+.roll-char > span {
+  display: block;
+  transition: transform 0.45s var(--ease-io);
+}
+.roll-space {
+  display: inline-block;
+  width: 0.28em;
+}
+.roll:hover .roll-char > span,
+.roll:focus-visible .roll-char > span,
+.roll[aria-current="page"] .roll-char > span {
+  transform: translateY(-100%);
+}
+.roll-char:nth-child(2) > span { transition-delay: 25ms; }
+.roll-char:nth-child(3) > span { transition-delay: 50ms; }
+.roll-char:nth-child(4) > span { transition-delay: 75ms; }
+.roll-char:nth-child(5) > span { transition-delay: 100ms; }
+.roll-char:nth-child(6) > span { transition-delay: 125ms; }
+.roll-char:nth-child(7) > span { transition-delay: 150ms; }
+.roll-char:nth-child(8) > span { transition-delay: 175ms; }
+.roll-char:nth-child(9) > span { transition-delay: 200ms; }
+.roll-char:nth-child(10) > span { transition-delay: 225ms; }
+.roll-char:nth-child(11) > span { transition-delay: 250ms; }
+.roll-char:nth-child(12) > span { transition-delay: 275ms; }
+.roll-char:nth-child(13) > span { transition-delay: 300ms; }
+.roll-char:nth-child(14) > span { transition-delay: 325ms; }
+.roll-char:nth-child(15) > span { transition-delay: 350ms; }
+.roll-char:nth-child(16) > span { transition-delay: 375ms; }
+.roll-char:nth-child(17) > span { transition-delay: 400ms; }
+.roll-char:nth-child(18) > span { transition-delay: 425ms; }
+.roll-char:nth-child(19) > span { transition-delay: 450ms; }
+.roll-char:nth-child(20) > span { transition-delay: 475ms; }
+.roll-char:nth-child(21) > span { transition-delay: 500ms; }
+.roll-char:nth-child(22) > span { transition-delay: 525ms; }
+.roll-char:nth-child(23) > span { transition-delay: 550ms; }
+.roll-char:nth-child(24) > span { transition-delay: 575ms; }
+.roll-char:nth-child(25) > span { transition-delay: 600ms; }
+.roll-char:nth-child(26) > span { transition-delay: 625ms; }
+.roll-char:nth-child(27) > span { transition-delay: 650ms; }
+.roll-char:nth-child(28) > span { transition-delay: 675ms; }
+.roll-char:nth-child(29) > span { transition-delay: 700ms; }
+.roll-char:nth-child(30) > span { transition-delay: 725ms; }
+.roll-char:nth-child(31) > span { transition-delay: 750ms; }
+.roll-char:nth-child(32) > span { transition-delay: 775ms; }
+.roll-char:nth-child(33) > span { transition-delay: 800ms; }
+.roll-char:nth-child(34) > span { transition-delay: 825ms; }
+.roll-char:nth-child(35) > span { transition-delay: 850ms; }
+.roll-char:nth-child(36) > span { transition-delay: 875ms; }
+.roll-char:nth-child(37) > span { transition-delay: 900ms; }
+.roll-char:nth-child(38) > span { transition-delay: 925ms; }
+.roll-char:nth-child(39) > span { transition-delay: 950ms; }
+.roll-char:nth-child(40) > span { transition-delay: 975ms; }
+
+/* Заливка из центра: фон кнопки вырастает кругом, текст инвертируется. */
+.fill-hover {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition: color 0.5s var(--ease-out), border-color 0.5s var(--ease-out);
+}
+.fill-hover::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 160%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: var(--fill, #fff);
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.5s var(--ease-out);
+  z-index: -1;
+}
+.fill-hover:hover:not(:disabled)::before,
+.fill-hover:focus-visible::before {
+  transform: translate(-50%, -50%) scale(1);
+}
+.fill-hover:hover:not(:disabled) {
+  color: var(--fill-fg, #000);
+  border-color: var(--fill, #fff);
+}
+
+/* Строки списков: при наведении заголовок сдвигается, значок чуть растёт. */
+.row-hover .row-title {
+  transition: transform 0.5s var(--ease-out);
+}
+.row-hover .row-thumb {
+  transition: transform 0.6s var(--ease-out), background-color 0.5s var(--ease-out);
+}
+.row-hover:hover .row-title {
+  transform: translateX(8px);
+}
+.row-hover:hover .row-thumb {
+  transform: scale(1.08);
+}
+.row-hover .row-arrow {
+  opacity: 0;
+  transform: translateX(-8px);
+  transition: opacity 0.4s var(--ease-out), transform 0.5s var(--ease-out);
+}
+.row-hover:hover .row-arrow {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Подчёркивание поля: растёт слева направо при фокусе. */
+.underline-field {
+  position: relative;
+}
+.underline-field::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: #fff;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.6s var(--ease-out);
+}
+.underline-field:focus-within::after {
+  transform: scaleX(1);
+}
+.float-label {
+  transform: translateY(1.9rem);
+  transition: color 0.4s var(--ease-out), transform 0.3s var(--ease-out), font-size 0.3s var(--ease-out);
+}
+.underline-field:focus-within .float-label,
+.underline-field[data-filled="true"] .float-label {
+  transform: translateY(0);
+  font-size: 0.75rem;
+  color: #8a8a8a;
+}
+
+/* Появление: подъём с проявлением; заголовки — из-под маски по словам. */
+@keyframes mb-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+@keyframes mb-mask-up {
+  from {
+    transform: translateY(105%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes mb-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes mb-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes mb-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgb(255 255 255 / 35%);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgb(255 255 255 / 0%);
+  }
+}
+.anim-rise {
+  animation: mb-rise 0.7s var(--ease-out) both;
+}
+.anim-fade {
+  animation: mb-fade 0.6s var(--ease-out) both;
+}
+.anim-scale {
+  animation: mb-scale-in 0.6s var(--ease-out) both;
+}
+.anim-pulse {
+  animation: mb-pulse-ring 1.6s var(--ease-out) infinite;
+}
+.mask-line {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding-bottom: 0.08em;
+}
+.mask-line > span {
+  display: inline-block;
+  animation: mb-mask-up 0.9s var(--ease-io) both;
+}
+.mask-line:nth-child(2) > span { animation-delay: 70ms; }
+.mask-line:nth-child(3) > span { animation-delay: 140ms; }
+.mask-line:nth-child(4) > span { animation-delay: 210ms; }
+.mask-line:nth-child(5) > span { animation-delay: 280ms; }
+.mask-line:nth-child(6) > span { animation-delay: 350ms; }
+.mask-line:nth-child(7) > span { animation-delay: 420ms; }
+.mask-line:nth-child(8) > span { animation-delay: 490ms; }
+.mask-line:nth-child(9) > span { animation-delay: 560ms; }
+.mask-line:nth-child(10) > span { animation-delay: 630ms; }
+.mask-line:nth-child(11) > span { animation-delay: 700ms; }
+.mask-line:nth-child(12) > span { animation-delay: 770ms; }
+.stagger > :nth-child(1) { animation-delay: 120ms; }
+.stagger > :nth-child(2) { animation-delay: 190ms; }
+.stagger > :nth-child(3) { animation-delay: 260ms; }
+.stagger > :nth-child(4) { animation-delay: 330ms; }
+.stagger > :nth-child(5) { animation-delay: 400ms; }
+.stagger > :nth-child(6) { animation-delay: 470ms; }
+.stagger > :nth-child(7) { animation-delay: 540ms; }
+.stagger > :nth-child(8) { animation-delay: 610ms; }
+.stagger > :nth-child(9) { animation-delay: 680ms; }
+.stagger > :nth-child(10) { animation-delay: 750ms; }
+
+/* Индикатор активного раздела скользит между пунктами меню. */
+.nav-indicator {
+  transition: transform 0.55s var(--ease-snap), height 0.55s var(--ease-snap);
+}
+.nav-indicator[data-index="0"] { transform: translateY(0%); }
+.nav-indicator[data-index="1"] { transform: translateY(100%); }
+.nav-indicator[data-index="2"] { transform: translateY(200%); }
+.nav-indicator[data-index="3"] { transform: translateY(300%); }
+.nav-indicator[data-index="4"] { transform: translateY(400%); }
+.nav-indicator[data-index="5"] { transform: translateY(500%); }
+.nav-indicator[data-index="6"] { transform: translateY(600%); }
+.nav-indicator[data-index="7"] { transform: translateY(700%); }
+
+/* Плавная прокрутка Lenis. */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
 }

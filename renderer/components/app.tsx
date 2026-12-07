@@ -6,6 +6,8 @@ import type { AppStatus, RootView } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
 import { api, type NotificationSettings, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
+import { MaskedHeading, RollingText } from "@/components/ui/rolling-text";
+import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { cn } from "@/lib/utils";
 import {
   ArrowUp,
@@ -24,6 +26,7 @@ import {
   ScrollText,
   ShieldCheck,
   Sparkles,
+  ArrowUpRight,
   Square,
   TriangleAlert,
   X,
@@ -108,12 +111,17 @@ export function App() {
     <div className="flex h-full bg-background text-foreground">
       <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar">
         <div className="flex items-center gap-2 px-4 pt-4 pb-3">
-          <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand/15 text-brand">
+          <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-black">
             <Brain className="h-4 w-4" />
           </span>
-          <span className="font-serif text-lg tracking-tight">megabrain</span>
+          <span className="text-lg font-semibold tracking-tight">megabrain</span>
         </div>
-        <nav className="space-y-0.5 px-2">
+        <nav className="relative px-2">
+          <span
+            aria-hidden="true"
+            data-index={NAV.findIndex((n) => n.key === screen)}
+            className="nav-indicator pointer-events-none absolute top-0 right-2 left-2 h-9 rounded-lg bg-accent"
+          />
           {NAV.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
@@ -122,12 +130,12 @@ export function App() {
               data-testid={`nav-${key}`}
               aria-current={screen === key ? "page" : undefined}
               className={cn(
-                "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors",
-                screen === key ? "bg-accent text-accent-foreground" : "text-foreground/85 hover:bg-accent/60",
+                "roll relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors duration-500",
+                screen === key ? "text-white" : "text-foreground/60 hover:text-foreground",
               )}
             >
-              <Icon className="h-4 w-4 opacity-80" />
-              {label}
+              <Icon className={cn("h-4 w-4 transition-transform duration-500", screen === key && "scale-110")} />
+              <RollingText text={label} />
             </button>
           ))}
         </nav>
@@ -139,11 +147,11 @@ export function App() {
               key={t.taskId}
               type="button"
               onClick={() => setScreen("dialog")}
-              className="flex w-full items-center gap-2 truncate rounded-lg px-3 py-1.5 text-left text-sm text-foreground/85 hover:bg-accent/60"
+              className="row-hover anim-rise flex w-full items-center gap-2 truncate rounded-lg px-3 py-1.5 text-left text-sm text-foreground/75 hover:text-foreground"
               title={t.title}
             >
               {t.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin opacity-70" />}
-              <span className="truncate">{t.title}</span>
+              <span className="row-title truncate">{t.title}</span>
             </button>
           ))}
         </div>
@@ -152,12 +160,12 @@ export function App() {
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm">{email}</p>
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="connection" data-state={s.status.connection}>
-              <span className={cn("h-1.5 w-1.5 rounded-full", conn.tone)} />
+              <span className={cn("h-1.5 w-1.5 rounded-full", conn.tone, s.status.connection === "online" && "anim-pulse")} />
               {conn.text}
             </p>
           </div>
-          <button type="button" onClick={() => void api()?.logout()} data-testid="logout" title="Выйти" aria-label="Выйти" className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground">
-            <LogOut className="h-4 w-4" />
+          <button type="button" onClick={() => void api()?.logout()} data-testid="logout" title="Выйти" aria-label="Выйти" className="group rounded-full p-2 text-muted-foreground transition-colors duration-500 hover:bg-white hover:text-black">
+            <LogOut className="h-4 w-4 transition-transform duration-500 group-hover:translate-x-0.5" />
           </button>
         </div>
       </aside>
@@ -170,7 +178,7 @@ export function App() {
             {s.error}
           </Banner>
         ) : null}
-        <div className="min-h-0 flex-1">
+        <div key={screen} className="anim-fade min-h-0 flex-1">
           {screen === "dialog" ? <Dialog dialog={s.dialog} /> : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
           {screen === "log" ? <OpsLog /> : null}
@@ -204,18 +212,18 @@ function Login({ status }: { status: AppStatus }) {
   return (
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
-        <span className="mb-6 grid h-14 w-14 place-items-center rounded-2xl bg-brand/15 text-brand">
+        <span className="anim-scale mb-8 grid h-16 w-16 place-items-center rounded-full border border-input">
           <Brain className="h-7 w-7" />
         </span>
-        <h1 className="font-serif text-3xl tracking-tight">megabrain</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
+        <MaskedHeading as="h1" text="megabrain" className="text-5xl font-semibold tracking-tight" />
+        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:250ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
           <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
             {reason.message}
           </p>
         ) : null}
         <Button
-          className="mt-8 h-11 w-full rounded-xl text-[15px]"
+          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:400ms]"
           disabled={busy}
           data-testid="login-button"
           onClick={() => {
@@ -233,7 +241,7 @@ function Login({ status }: { status: AppStatus }) {
             "Войти"
           )}
         </Button>
-        <p className="mt-4 text-xs text-muted-foreground/80">Откроется браузер со страницей входа вашей организации.</p>
+        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:600ms]">Откроется браузер со страницей входа вашей организации.</p>
       </div>
     </main>
   );
@@ -244,10 +252,12 @@ const SUGGESTIONS = ["Что у меня запланировано на сег�
 function Dialog({ dialog }: { dialog: DialogState }) {
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
+  const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
   const openLink = (url: string) => void api()?.openLink(url);
   useEffect(() => {
     // В новых Chromium scrollIntoView возвращает Promise; эффект не должен возвращать его React.
-    void end.current?.scrollIntoView?.({ block: "end" });
+    if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
+    else void end.current?.scrollIntoView?.({ block: "end" });
   }, [dialog.items.length]);
 
   const send = (t: string) => {
@@ -264,24 +274,28 @@ function Dialog({ dialog }: { dialog: DialogState }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto" data-testid="feed">
+      <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
+        <div className="min-h-full">
         {empty ? (
           <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center">
-            <span className="mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-brand/15 text-brand">
-              <Sparkles className="h-6 w-6" />
+            <span className="anim-scale mb-6 grid h-12 w-12 place-items-center rounded-full border border-input">
+              <Sparkles className="h-5 w-5" />
             </span>
-            <h2 className="font-serif text-3xl tracking-tight">Чем помочь?</h2>
-            <p className="mt-2 text-sm text-muted-foreground">Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.</p>
-            <div className="mt-8 grid w-full gap-2">
+            <MaskedHeading text="Чем помочь?" className="text-4xl font-semibold tracking-tight" />
+            <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:200ms]">Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.</p>
+            <div className="stagger mt-10 w-full border-t border-border">
               {SUGGESTIONS.map((q) => (
                 <button
                   key={q}
                   type="button"
                   onClick={() => send(q)}
-                  className="flex items-center gap-3 rounded-2xl border border-border bg-card/60 px-4 py-3 text-left text-sm text-foreground/90 transition-colors hover:bg-card"
+                  className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-4 text-left text-[15px] text-foreground/80 transition-colors duration-500 hover:text-white"
                 >
-                  <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  {q}
+                  <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
+                    <MessageSquare className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="row-title flex-1">{q}</span>
+                  <ArrowUpRight className="row-arrow h-4 w-4" />
                 </button>
               ))}
             </div>
@@ -292,8 +306,8 @@ function Dialog({ dialog }: { dialog: DialogState }) {
               switch (it.kind) {
                 case "user":
                   return (
-                    <div key={`u-${it.id}`} className="flex justify-end">
-                      <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-[15px] leading-relaxed" data-testid="msg-user" data-status={it.status}>
+                    <div key={`u-${it.id}`} className="anim-rise flex justify-end">
+                      <div className="max-w-[80%] rounded-3xl bg-secondary px-5 py-2.5 text-[15px] leading-relaxed" data-testid="msg-user" data-status={it.status}>
                         <p className="whitespace-pre-wrap">{it.text}</p>
                         {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">Отправка…</p> : null}
                         {it.status === "failed" ? (
@@ -309,8 +323,8 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                   );
                 case "assistant":
                   return (
-                    <div key={`a-${it.id}`} className="flex gap-3" data-testid="msg-assistant" data-final={String(it.final)}>
-                      <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand/15 text-brand">
+                    <div key={`a-${it.id}`} className="anim-rise flex gap-3" data-testid="msg-assistant" data-final={String(it.final)}>
+                      <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border border-input">
                         <Brain className="h-4 w-4" />
                       </span>
                       <div className="min-w-0 flex-1 text-[15px] leading-relaxed">
@@ -320,7 +334,7 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                   );
                 case "tool":
                   return (
-                    <div key={`t-${it.id}`} className="ml-10 flex items-center gap-2 text-xs text-muted-foreground" data-testid="tool" data-outcome={it.outcome ?? "running"}>
+                    <div key={`t-${it.id}`} className="anim-fade ml-10 flex items-center gap-2 text-xs text-muted-foreground" data-testid="tool" data-outcome={it.outcome ?? "running"}>
                       {it.outcome === undefined ? (
                         <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                       ) : it.outcome === "ok" ? (
@@ -337,12 +351,12 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                   if (!t) return null;
                   const done = FINAL.has(t.status);
                   return (
-                    <div key={`k-${it.id}`} className="ml-10 flex items-center gap-3 rounded-2xl border border-border bg-card/70 px-4 py-3 text-sm" data-testid="task" data-status={t.status}>
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent">
+                    <div key={`k-${it.id}`} className="anim-rise row-hover ml-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="task" data-status={t.status}>
+                      <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
                         {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <LoaderCircle className="h-4 w-4 animate-spin text-brand" />}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{t.title}</p>
+                        <p className="row-title truncate font-medium">{t.title}</p>
                         <p className="text-xs text-muted-foreground">{TASK_STATUS[t.status] ?? t.status}</p>
                       </div>
                       {!done ? (
@@ -355,7 +369,7 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                 }
                 case "notification":
                   return (
-                    <div key={`n-${it.id}`} className="ml-10 flex gap-3 rounded-2xl border border-brand/25 bg-brand/10 px-4 py-3 text-sm" data-testid="notification">
+                    <div key={`n-${it.id}`} className="anim-rise ml-10 flex gap-3 rounded-2xl border border-input bg-card px-4 py-3 text-sm" data-testid="notification">
                       <Bell className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
                       <div>
                         <p className="font-medium">{it.title}</p>
@@ -370,8 +384,8 @@ function Dialog({ dialog }: { dialog: DialogState }) {
                     <div
                       key={`p-${it.id}`}
                       className={cn(
-                        "ml-10 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
-                        a.outcome === undefined ? "border-brand/40 bg-brand/10" : "border-border bg-card/70",
+                        "anim-rise ml-10 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
+                        a.outcome === undefined ? "border-white/40 bg-white/[0.06]" : "border-border bg-card",
                       )}
                       data-testid="approval-item"
                       data-outcome={a.outcome ?? "pending"}
@@ -395,9 +409,10 @@ function Dialog({ dialog }: { dialog: DialogState }) {
             <div ref={end} />
           </div>
         )}
+        </div>
       </div>
       <form onSubmit={submit} className="mx-auto w-full max-w-3xl px-6 pb-5">
-        <div className="flex items-end gap-2 rounded-2xl border border-input bg-card px-4 py-3 shadow-lg shadow-black/10 focus-within:border-ring">
+        <div className="flex items-end gap-2 rounded-3xl border border-input bg-card px-5 py-3 transition-[border-color,box-shadow] duration-500 focus-within:border-white/60 focus-within:shadow-[0_0_0_4px_rgb(255_255_255/0.04)]">
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -414,9 +429,9 @@ function Dialog({ dialog }: { dialog: DialogState }) {
             data-testid="send"
             aria-label="Отправить"
             disabled={text.trim() === ""}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand text-white transition-opacity disabled:opacity-35"
+            className="group grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-black transition-[transform,opacity] duration-500 [transition-timing-function:var(--ease-out)] hover:scale-110 active:scale-95 disabled:scale-90 disabled:opacity-25"
           >
-            <ArrowUp className="h-4 w-4" />
+            <ArrowUp className="h-4 w-4 transition-transform duration-500 group-hover:-translate-y-0.5" />
           </button>
         </div>
         <p className="mt-2 text-center text-xs text-muted-foreground/70">Enter — отправить, Shift+Enter — новая строка</p>
@@ -435,12 +450,13 @@ const DENY_TEXT: Record<string, string> = {
 
 function Page({ testId, title, lead, children, as = "div", onSubmit }: { testId: string; title: string; lead: string; children: ReactNode; as?: "div" | "form"; onSubmit?: (e: FormEvent) => void }) {
   const Tag = as;
+  const { ref } = useSmoothScroll<HTMLDivElement>();
   return (
-    <div className="h-full overflow-y-auto">
-      <Tag data-testid={testId} onSubmit={onSubmit} className="mx-auto max-w-2xl space-y-5 px-6 py-10">
+    <div ref={ref} className="h-full overflow-y-auto">
+      <Tag data-testid={testId} onSubmit={onSubmit} className="stagger mx-auto max-w-2xl space-y-6 px-6 py-12 [&>*]:anim-rise">
         <div>
-          <h2 className="font-serif text-2xl tracking-tight">{title}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{lead}</p>
+          <MaskedHeading text={title} className="text-3xl font-semibold tracking-tight" />
+          <p className="mt-2 text-sm text-muted-foreground">{lead}</p>
         </div>
         {children}
       </Tag>
@@ -452,8 +468,8 @@ function Toggle({ checked, onChange, testId }: { checked: boolean; onChange: (v:
   return (
     <label className="relative inline-flex cursor-pointer items-center">
       <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
-      <span className="h-5 w-9 rounded-full bg-secondary transition-colors peer-checked:bg-brand" />
-      <span className="absolute left-0.5 h-4 w-4 rounded-full bg-foreground transition-transform peer-checked:translate-x-4" />
+      <span className="h-5 w-9 rounded-full bg-secondary transition-colors duration-500 peer-checked:bg-white" />
+      <span className="absolute left-0.5 h-4 w-4 rounded-full bg-foreground transition-[transform,background-color] duration-500 [transition-timing-function:var(--ease-snap)] peer-checked:translate-x-4 peer-checked:bg-black" />
     </label>
   );
 }
@@ -480,21 +496,21 @@ function Folders({ roots, filesEnabled, allowRoots }: { roots: readonly RootView
       {!allowRoots ? (
         <p className="rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm text-muted-foreground">Политика устройства не разрешает открывать папки. Обратитесь к администратору.</p>
       ) : null}
-      <div className="flex items-center gap-4 rounded-2xl border border-border bg-card/60 px-5 py-4">
+      <div className="flex items-center gap-4 rounded-2xl border border-border bg-card px-5 py-4">
         <div className="flex-1">
           <p className="text-sm font-medium">Доступ к файлам</p>
           <p className="text-xs text-muted-foreground">Выключите, чтобы временно закрыть помощнику все папки.</p>
         </div>
         <Toggle checked={filesEnabled} onChange={(v) => void api()?.setFilesEnabled(v)} testId="files-enabled" />
       </div>
-      <ul className="overflow-hidden rounded-2xl border border-border bg-card/60">
+      <ul className="overflow-hidden rounded-2xl border border-border bg-card">
         {roots.length === 0 ? <li className="px-5 py-6 text-center text-sm text-muted-foreground">Открытых папок нет.</li> : null}
         {roots.map((r) => (
-          <li key={r.id} className="flex items-center gap-4 border-b border-border px-5 py-3 last:border-b-0" data-testid="root" data-available={String(r.available)}>
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-accent">
+          <li key={r.id} className="row-hover flex items-center gap-4 border-b border-border px-5 py-3 last:border-b-0" data-testid="root" data-available={String(r.available)}>
+            <span className="row-thumb grid h-9 w-9 shrink-0 place-items-center rounded-full bg-accent">
               <FolderOpen className="h-4 w-4 text-muted-foreground" />
             </span>
-            <div className="min-w-0 flex-1">
+            <div className="row-title min-w-0 flex-1">
               <p className="text-sm font-medium">
                 {r.name}
                 {!r.available ? <span className="ml-2 text-xs font-normal text-red-300">недоступна</span> : null}
@@ -503,7 +519,7 @@ function Folders({ roots, filesEnabled, allowRoots }: { roots: readonly RootView
                 {r.path}
               </p>
             </div>
-            <button type="button" onClick={() => void api()?.closeFolder(r.id)} data-testid="root-close" title="Закрыть папку" aria-label="Закрыть папку" className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground">
+            <button type="button" onClick={() => void api()?.closeFolder(r.id)} data-testid="root-close" title="Закрыть папку" aria-label="Закрыть папку" className="rounded-full p-2 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-white hover:text-black">
               <X className="h-4 w-4" />
             </button>
           </li>
@@ -529,12 +545,12 @@ function OpsLog() {
   return (
     <Page testId="opslog" title="Журнал локальных операций" lead="Что помощник делал с файлами на этом компьютере. Журнал хранится только здесь.">
       {items.length === 0 ? (
-        <div className="flex flex-col items-center rounded-2xl border border-border bg-card/60 px-5 py-10 text-center">
+        <div className="flex flex-col items-center rounded-2xl border border-border bg-card px-5 py-10 text-center">
           <FileText className="mb-3 h-6 w-6 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">Операций пока не было.</p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-border bg-card/60">
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
           <table className="w-full text-left text-xs">
             <thead className="bg-muted/40 text-muted-foreground">
               <tr>
@@ -589,8 +605,8 @@ export function Settings() {
     } else setMsg(r.error.message);
   };
   const option = (value: "email" | "whatsapp", label: string, hint: string) => (
-    <label className={cn("flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 transition-colors", channel === value ? "border-brand/50 bg-brand/10" : "border-border hover:bg-accent/40")}>
-      <input type="radio" className="mt-1 accent-[var(--brand)]" checked={channel === value} onChange={() => setChannel(value)} data-testid={`channel-${value}`} />
+    <label className={cn("flex cursor-pointer items-start gap-3 rounded-2xl border px-4 py-3 transition-colors duration-500", channel === value ? "border-white/60 bg-white/[0.06]" : "border-border hover:border-input")}>
+      <input type="radio" className="mt-1 accent-white" checked={channel === value} onChange={() => setChannel(value)} data-testid={`channel-${value}`} />
       <span>
         <span className="block text-sm font-medium">{label}</span>
         <span className="block text-xs text-muted-foreground">{hint}</span>
@@ -599,7 +615,7 @@ export function Settings() {
   );
   return (
     <Page as="form" onSubmit={(e) => void save(e)} testId="settings" title="Уведомления" lead="Куда присылать уведомления, когда приложение закрыто.">
-      <div className="space-y-4 rounded-2xl border border-border bg-card/60 px-5 py-5">
+      <div className="space-y-4 rounded-2xl border border-border bg-card px-5 py-5">
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Почта</span>
           <span>{s?.email ?? "—"}</span>
@@ -609,13 +625,13 @@ export function Settings() {
             {s.phone === null ? "Номер не указан: внешние уведомления идут на e-mail." : `Сохранено: ${s.channel === "whatsapp" ? "WhatsApp" : "e-mail"}, номер ${s.phone}`}
           </p>
         ) : null}
-        <label className="block text-sm">
-          <span className="text-muted-foreground">Номер для WhatsApp</span>
+        <label className="underline-field block border-b border-input pt-2 text-sm" data-filled={String(phone !== "")}>
+          <span className="float-label pointer-events-none block text-muted-foreground">Номер для WhatsApp</span>
           <input
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="+375291234567"
-            className="mt-1.5 block w-full rounded-xl border border-input bg-background/60 px-3 py-2 outline-none focus:border-ring"
+            placeholder={phone === "" ? "" : "+375291234567"}
+            className="block w-full bg-transparent py-2 text-[15px] outline-none"
             data-testid="phone"
           />
         </label>
