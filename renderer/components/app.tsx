@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { api, type NotificationSettings, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 import { MaskedHeading, RollingText } from "@/components/ui/rolling-text";
+import { SpringLogo } from "@/components/ui/spring-logo";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { cn } from "@/lib/utils";
 import {
@@ -289,6 +290,7 @@ function Login({ status }: { status: AppStatus }) {
   return (
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
+        <SpringLogo className="mb-2 h-24 w-24" />
         <VideoWordmark />
         <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:1350ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
