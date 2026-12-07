@@ -241,14 +241,14 @@ function Login({ status }: { status: AppStatus }) {
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
         <VideoWordmark />
-        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:2200ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
+        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:1100ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
           <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
             {reason.message}
           </p>
         ) : null}
         <Button
-          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:2350ms]"
+          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:1200ms]"
           disabled={busy}
           data-testid="login-button"
           onClick={() => {
@@ -266,7 +266,7 @@ function Login({ status }: { status: AppStatus }) {
             "Войти"
           )}
         </Button>
-        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:2550ms]">Откроется браузер со страницей входа вашей организации.</p>
+        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:1350ms]">Откроется браузер со страницей входа вашей организации.</p>
       </div>
     </main>
   );

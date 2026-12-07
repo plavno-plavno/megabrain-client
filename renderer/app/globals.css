@@ -323,7 +323,7 @@
   }
 }
 .anim-zoom-out {
-  animation: mb-zoom-out 2.6s var(--ease-io) both;
+  animation: mb-zoom-out 1.3s var(--ease-io) both;
   transform-origin: 50% 50%;
   will-change: transform;
 }
