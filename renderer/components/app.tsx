@@ -212,11 +212,11 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
  */
 function VideoWordmark() {
   return (
-    <h1 className="anim-scale relative isolate w-[min(92vw,1100px)] shrink-0 overflow-hidden select-none" aria-label="megabrain">
+    <h1 className="anim-zoom-out relative isolate w-[min(92vw,1100px)] shrink-0 overflow-hidden select-none" aria-label="megabrain">
       {/* Постоянная подложка: буквы видны и там, где кадр волны тёмный. */}
-      <span aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(90deg,#2b1d70_0%,#3a1f78_50%,#22195e_100%)]" />
+      <span aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(90deg,#1c1450_0%,#24145a_50%,#171246_100%)]" />
       <video
-        className="absolute inset-0 h-full w-full scale-110 object-cover mix-blend-screen brightness-[1.7] contrast-[1.35] saturate-[1.3]"
+        className="absolute inset-0 h-full w-full scale-110 object-cover mix-blend-screen brightness-[1.2] contrast-[1.1]"
         src="/media/login-wave.mp4"
         autoPlay
         muted
@@ -241,14 +241,14 @@ function Login({ status }: { status: AppStatus }) {
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
         <VideoWordmark />
-        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:250ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
+        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:2200ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
           <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
             {reason.message}
           </p>
         ) : null}
         <Button
-          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:400ms]"
+          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:2350ms]"
           disabled={busy}
           data-testid="login-button"
           onClick={() => {
@@ -266,7 +266,7 @@ function Login({ status }: { status: AppStatus }) {
             "Войти"
           )}
         </Button>
-        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:600ms]">Откроется браузер со страницей входа вашей организации.</p>
+        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:2550ms]">Откроется браузер со страницей входа вашей организации.</p>
       </div>
     </main>
   );
