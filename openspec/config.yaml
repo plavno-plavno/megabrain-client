@@ -1,4 +1,4 @@
-schema: spec-driven
+schema: megabrain
 
 context: |
   megabrain-client — десктоп-клиент megabrain2 на Electron: тонкий клиент (диалог, согласования,
