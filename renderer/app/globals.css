@@ -705,3 +705,23 @@ html.lenis body {
 @keyframes mb-spin-slow { to { transform: rotate(360deg); } }
 .spin-slow { animation: mb-spin-slow 14s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .spin-slow { animation: none; } }
+
+/* Tailwind 4 оставляет у кнопок курсор-стрелку: всё кликабельное показывает руку, недоступное — запрет. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  summary,
+  select:not(:disabled),
+  label:has(> input:not(:disabled)[type="radio"]),
+  label:has(> input:not(:disabled)[type="checkbox"]),
+  input:not(:disabled):is([type="radio"], [type="checkbox"], [type="file"], [type="submit"], [type="button"]) {
+    cursor: pointer;
+  }
+  button:disabled,
+  select:disabled,
+  input:disabled:is([type="radio"], [type="checkbox"], [type="submit"], [type="button"]),
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}
