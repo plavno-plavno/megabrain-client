@@ -501,13 +501,13 @@
   animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .anim-rise {
-  animation: mb-rise 0.7s var(--ease-out) both;
+  animation: mb-rise 0.7s var(--ease-out) var(--delay, 0ms) both;
 }
 .anim-fade {
-  animation: mb-fade 0.6s var(--ease-out) both;
+  animation: mb-fade 0.6s var(--ease-out) var(--delay, 0ms) both;
 }
 .anim-scale {
-  animation: mb-scale-in 0.6s var(--ease-out) both;
+  animation: mb-scale-in 0.6s var(--ease-out) var(--delay, 0ms) both;
 }
 .anim-pulse {
   animation: mb-pulse-ring 1.6s var(--ease-out) infinite;

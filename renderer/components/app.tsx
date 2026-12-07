@@ -209,13 +209,33 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
  */
 function VideoWordmark({ compact = false }: { compact?: boolean }) {
   const Tag = compact ? "span" : "h1";
+  const busy = useRef(false);
+  // Пересборка по клику: анимации букв проигрываются назад (буквы разлетаются), затем снова вперёд.
+  const reassemble = async (e: React.MouseEvent<HTMLElement>) => {
+    if (busy.current) return;
+    const anims = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(".fly-letter")).flatMap((el) => el.getAnimations());
+    if (anims.length === 0) return;
+    busy.current = true;
+    try {
+      for (const a of anims) a.reverse();
+      await Promise.all(anims.map((a) => a.finished));
+      for (const a of anims) a.reverse();
+      await Promise.all(anims.map((a) => a.finished));
+    } catch {
+      // анимацию отменили (экран сменился) — ничего не делаем
+    } finally {
+      busy.current = false;
+    }
+  };
   return (
     <Tag
       className={cn(
         "relative isolate shrink-0 overflow-hidden select-none",
-        compact ? "inline-block" : "w-[min(92vw,1100px)]",
+        compact ? "inline-block" : "w-[min(92vw,1100px)] cursor-pointer",
       )}
       aria-label="megabrain"
+      onClick={compact ? undefined : (e) => void reassemble(e)}
+      data-testid={compact ? undefined : "wordmark"}
     >
       {/* Постоянная подложка: буквы видны и там, где кадр волны тёмный. */}
       <span
@@ -262,14 +282,14 @@ function Login({ status }: { status: AppStatus }) {
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
         <VideoWordmark />
-        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:1350ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
+        <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:1350ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
           <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
             {reason.message}
           </p>
         ) : null}
         <Button
-          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:1450ms] [--fill:#4a2fb8] [--fill-fg:#fff]"
+          className="anim-rise mt-10 h-12 w-full text-[15px] [--delay:1450ms] [--fill:#4a2fb8] [--fill-fg:#fff]"
           disabled={busy}
           data-testid="login-button"
           onClick={() => {
@@ -287,7 +307,7 @@ function Login({ status }: { status: AppStatus }) {
             "Войти"
           )}
         </Button>
-        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:1600ms]">Откроется браузер со страницей входа вашей организации.</p>
+        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [--delay:1600ms]">Откроется браузер со страницей входа вашей организации.</p>
       </div>
     </main>
   );
@@ -328,7 +348,7 @@ function Dialog({ dialog }: { dialog: DialogState }) {
               <Sparkles className="h-5 w-5" />
             </span>
             <MaskedHeading text="Чем помочь?" className="text-4xl font-semibold tracking-tight" />
-            <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:200ms]">Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.</p>
+            <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:200ms]">Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.</p>
             <div className="stagger mt-10 w-full border-t border-border">
               {SUGGESTIONS.map((q) => (
                 <button
