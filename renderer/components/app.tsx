@@ -263,7 +263,7 @@ function Login({ status }: { status: AppStatus }) {
           </p>
         ) : null}
         <Button
-          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:1200ms]"
+          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:1200ms] [--fill:#4a2fb8] [--fill-fg:#fff]"
           disabled={busy}
           data-testid="login-button"
           onClick={() => {
