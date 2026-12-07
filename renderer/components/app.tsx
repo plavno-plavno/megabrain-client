@@ -26,7 +26,6 @@ import {
   RotateCw,
   ScrollText,
   ShieldCheck,
-  Sparkles,
   ArrowUpRight,
   Square,
   TriangleAlert,
@@ -402,8 +401,9 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
           {empty ? (
             // my-auto центрирует блок по высоте, а py-8 держит его на расстоянии от плашек сверху, если места мало.
             <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center px-6 py-8 text-center">
-              <span className="anim-scale mb-4 grid h-10 w-10 place-items-center rounded-full border border-input">
-                <Sparkles className="h-4 w-4" />
+              {/* Пружина раскрывается при появлении и дальше медленно вращается; видео — как в надписи. */}
+              <span className="spin-slow mb-4 inline-block">
+                <SpringLogo className="h-16 w-16" />
               </span>
               <MaskedHeading text="Чем помочь?" className="text-4xl font-semibold tracking-tight" />
               <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:200ms]">

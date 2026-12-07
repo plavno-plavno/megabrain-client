@@ -700,3 +700,8 @@ html.lenis body {
 @media (prefers-reduced-motion: reduce) {
   .otp-shake, .done-pop { animation: none; }
 }
+
+/* Медленное непрерывное вращение пружины на главной. */
+@keyframes mb-spin-slow { to { transform: rotate(360deg); } }
+.spin-slow { animation: mb-spin-slow 14s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin-slow { animation: none; } }
