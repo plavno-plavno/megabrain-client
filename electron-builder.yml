@@ -1,0 +1,20 @@
+# Сборки этапа 1 — для внутреннего пилота, без подписи и автообновления (design, Non-Goals).
+appId: ai.plavno.megabrain
+productName: megabrain
+directories:
+  output: release
+files:
+  - dist/**
+  - renderer/out/**
+  - package.json
+  - "!**/*.map"
+asar: true
+publish: null
+linux:
+  target: [AppImage, deb]
+  category: Office
+mac:
+  target: [dmg]
+  identity: null
+win:
+  target: [nsis]

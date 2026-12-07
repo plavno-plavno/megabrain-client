@@ -1,0 +1,64 @@
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize, sep } from "node:path";
+import { buildCsp } from "./csp.js";
+
+/** Схема, по которой main отдаёт статический экспорт renderer'а — не `file://` и не локальный HTTP-порт (design, решение 10). */
+export const APP_SCHEME = "app";
+export const APP_HOST = "ui";
+export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+};
+
+export interface StaticSite {
+  /** Ответ на запрос `app://ui/...`; null — файла нет. */
+  serve(url: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer | string }>;
+}
+
+/** Раздаёт файлы только из каталога сборки; выход за его пределы и чужой хост — 404. */
+export async function staticSite(root: string): Promise<StaticSite> {
+  const hashes = JSON.parse(await readFile(join(root, "csp.json"), "utf8").catch(() => "{}")) as Record<string, string[]>;
+  const all = [...new Set(Object.values(hashes).flat())];
+  const base = normalize(root + sep);
+  const notFound = { status: 404, headers: { "content-type": "text/plain" }, body: "not found" };
+
+  const candidates = (pathname: string): string[] => {
+    const p = decodeURIComponent(pathname).replace(/^\/+/, "");
+    if (p === "") return ["index.html"];
+    if (extname(p)) return [p];
+    return [`${p}.html`, `${p}/index.html`];
+  };
+
+  return {
+    async serve(url) {
+      const u = new URL(url);
+      if (u.protocol !== `${APP_SCHEME}:` || u.host !== APP_HOST) return notFound;
+      for (const rel of candidates(u.pathname)) {
+        const file = normalize(join(root, rel));
+        if (!file.startsWith(base)) return notFound;
+        const body = await readFile(file).catch(() => null);
+        if (!body) continue;
+        const headers: Record<string, string> = {
+          "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+          "x-content-type-options": "nosniff",
+          "cache-control": "no-store",
+        };
+        if (file.endsWith(".html")) {
+          const key = file.slice(base.length).split(sep).join("/");
+          headers["content-security-policy"] = buildCsp(hashes[key] ?? all);
+        }
+        return { status: 200, headers, body };
+      }
+      return notFound;
+    },
+  };
+}

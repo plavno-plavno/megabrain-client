@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+renderer/.next/
+renderer/out/
+test-results/
+playwright-report/
+coverage/
+*.log
+.env*
