@@ -21,3 +21,16 @@ pnpm add https://github.com/plavno-plavno/megabrain-core/releases/download/contr
 - В `device.result` для `fs.upload` — только `size` и `sha256`; загрузку в Space подтверждает core.
 - На устаревший курсор `stream.resume` шлюз отвечает `stream.snapshot`; после него поток продолжается с курсора из снимка.
 - Частичный ответ отменяется сообщением `assistant.reset` с тем же `responseId`.
+
+## Сроки моста локальных инструментов
+
+Согласовано с megabrain-core (их `docs/protocol.md`, раздел «Сроки моста»):
+
+| Значение | Величина |
+|---|---|
+| Срок ответа на `device.call` (поле `deadline`) | 25 с |
+| Таймаут activity очереди `device` на сервере | 30 с, без повторов |
+| Сколько клиент хранит результат по `callId` для повторной отправки | Не меньше 120 с |
+| Предел размера `device.result` | 512 КБ; больше — сервер отвечает модели ошибкой `too_large` |
+
+Идентификатор вызова имеет вид `harness/{tenant}/{user}#{toolCallId}`; клиент его не разбирает.
