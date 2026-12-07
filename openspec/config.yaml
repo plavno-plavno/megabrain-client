@@ -14,6 +14,7 @@ context: |
   Сервер считается потенциально скомпрометированным: каждый локальный вызов клиент проверяет сам.
   Артефакты пишутся на русском; ключевые слова формата OpenSpec (Requirement, Scenario,
   SHALL/MUST, WHEN/THEN/AND) остаются на английском.
+  Стек интерфейса (решение заказчика): Next.js + shadcn/ui + Tailwind CSS v4; в Electron — статический экспорт Next.js.
 
 rules:
   specs:
