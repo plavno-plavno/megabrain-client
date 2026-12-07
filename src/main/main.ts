@@ -287,7 +287,10 @@ function registerIpc(): void {
 
 /** Ссылка возврата из SSO. */
 function handleDeepLink(url: string | undefined): void {
-  if (url?.startsWith("megabrain://auth/callback")) oidc.deliver(url);
+  if (!url?.startsWith("megabrain://auth/callback")) return;
+  const accepted = oidc.deliver(url);
+  // Диагностика входа без значений кода и state.
+  if (!app.isPackaged) console.log(`[deeplink] callback received, accepted=${accepted}, pending=${oidc.inProgress}`);
 }
 app.on("open-url", (e, url) => {
   e.preventDefault();
