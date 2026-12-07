@@ -692,11 +692,11 @@ export function Settings() {
       <div className="space-y-4 rounded-2xl border border-border bg-card px-5 py-5">
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Почта</span>
-          <span>{s?.email ?? "—"}</span>
+          <span>{s?.email ?? "не указана"}</span>
         </div>
         {s ? (
           <p className="text-xs text-muted-foreground" data-testid="settings-current">
-            {s.phone === null ? "Номер не указан: внешние уведомления идут на e-mail." : `Сохранено: ${s.channel === "whatsapp" ? "WhatsApp" : "e-mail"}, номер ${s.phone}`}
+            {s.phone === null && s.email === null ? "Нет почты и номера: уведомления приходят только в приложение megabrain." : s.phone === null ? "Номер не указан: внешние уведомления идут на e-mail." : `Сохранено: ${s.channel === "whatsapp" ? "WhatsApp" : "e-mail"}, номер ${s.phone}`}
           </p>
         ) : null}
         <label className="underline-field block border-b border-input pt-2 text-sm" data-filled={String(phone !== "")}>

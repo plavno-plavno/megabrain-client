@@ -13,7 +13,7 @@ const TokenResponse = z.object({ access_token: z.string().min(1), refresh_token:
 const UserTokenResponse = TokenResponse.extend({ user: z.object({ id: z.string(), tenant: z.string(), email: z.string() }) });
 const RegisterResponse = z.object({ device: z.object({ deviceId: z.string(), status: z.string() }), session: TokenResponse, policy: DevicePolicy });
 const RefreshResponse = TokenResponse.extend({ policy: DevicePolicy });
-export const NotificationSettings = z.object({ email: z.string(), phone: z.string().nullable(), channel: z.enum(["email", "whatsapp"]) });
+export const NotificationSettings = z.object({ email: z.string().nullable(), phone: z.string().nullable(), channel: z.enum(["email", "whatsapp"]) });
 export type NotificationSettings = z.infer<typeof NotificationSettings>;
 
 export interface SessionTokens {
