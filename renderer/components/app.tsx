@@ -398,24 +398,25 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
   return (
     <div className="flex h-full flex-col">
       <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
-        <div className="min-h-full">
+        <div className="flex min-h-full flex-col">
           {empty ? (
-            <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center">
-              <span className="anim-scale mb-6 grid h-12 w-12 place-items-center rounded-full border border-input">
-                <Sparkles className="h-5 w-5" />
+            // my-auto центрирует блок по высоте, а py-8 держит его на расстоянии от плашек сверху, если места мало.
+            <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center px-6 py-8 text-center">
+              <span className="anim-scale mb-4 grid h-10 w-10 place-items-center rounded-full border border-input">
+                <Sparkles className="h-4 w-4" />
               </span>
               <MaskedHeading text="Чем помочь?" className="text-4xl font-semibold tracking-tight" />
               <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:200ms]">
                 Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.
               </p>
               <NotificationPrompt onSetup={onSetupNotifications} />
-              <div className="stagger mt-10 w-full border-t border-border">
+              <div className="stagger mt-6 w-full border-t border-border">
                 {SUGGESTIONS.map((q) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => send(q)}
-                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 last:border-b-0 py-4 text-left text-[15px] text-foreground/80 transition-colors duration-500 hover:text-white"
+                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-left text-[15px] text-foreground/80 transition-colors duration-500 hover:text-white"
                   >
                     <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
                       <MessageSquare className="h-3.5 w-3.5" />

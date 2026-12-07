@@ -537,7 +537,7 @@ export function NotificationPrompt({ onSetup }: { onSetup: () => void }) {
   }, []);
   if (!show) return null;
   return (
-    <div className="anim-rise mt-8 flex w-full items-center gap-4 rounded-2xl border border-border bg-card px-4 py-4 text-left [--delay:350ms]" data-testid="notify-prompt">
+    <div className="anim-rise mt-6 flex w-full items-center gap-4 rounded-2xl border border-border bg-card px-4 py-4 text-left [--delay:350ms]" data-testid="notify-prompt">
       <span className="flex -space-x-2">
         <span className={cn("grid h-9 w-9 place-items-center rounded-xl text-white ring-2 ring-card", WHATSAPP_TILE)}>
           <MessageCircle className="h-4 w-4" />
