@@ -9,6 +9,8 @@ export function buildCsp(scriptHashes: readonly string[]): string {
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
+    // Фоновое видео экрана входа — только из сборки приложения.
+    "media-src 'self'",
     "connect-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",

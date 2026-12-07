@@ -206,16 +206,41 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
   );
 }
 
+/**
+ * Надпись «megabrain» крупными буквами, сквозь которые видна волна. Слой с надписью — чёрный фон и
+ * белые буквы в режиме multiply над видео: чёрное остаётся чёрным, в буквах проступает видео.
+ */
+function VideoWordmark() {
+  return (
+    <h1 className="anim-scale relative isolate w-[min(92vw,1100px)] shrink-0 overflow-hidden select-none" aria-label="megabrain">
+      {/* Постоянная подложка: буквы видны и там, где кадр волны тёмный. */}
+      <span aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(90deg,#2b1d70_0%,#3a1f78_50%,#22195e_100%)]" />
+      <video
+        className="absolute inset-0 h-full w-full scale-110 object-cover mix-blend-screen brightness-[1.7] contrast-[1.35] saturate-[1.3]"
+        src="/media/login-wave.mp4"
+        autoPlay
+        muted
+        loop
+        playsInline
+        aria-hidden="true"
+      />
+      <span
+        aria-hidden="true"
+        className="relative block bg-black pt-[0.05em] pb-[0.22em] text-center text-[clamp(4.5rem,15vw,11rem)] leading-[1] font-black tracking-[-0.045em] text-white mix-blend-multiply"
+      >
+        megabrain
+      </span>
+    </h1>
+  );
+}
+
 function Login({ status }: { status: AppStatus }) {
   const [busy, setBusy] = useState(status.session.state === "signing_in");
   const reason = status.session.reason;
   return (
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
-        <span className="anim-scale mb-8 grid h-16 w-16 place-items-center rounded-full border border-input">
-          <Brain className="h-7 w-7" />
-        </span>
-        <MaskedHeading as="h1" text="megabrain" className="text-5xl font-semibold tracking-tight" />
+        <VideoWordmark />
         <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:250ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
           <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">

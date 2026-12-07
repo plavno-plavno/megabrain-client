@@ -25,7 +25,7 @@ const E2E = process.env.MB_E2E === "1";
 // Один экземпляр: ссылка возврата из SSO (`megabrain://auth/callback`) приходит в уже запущенное приложение.
 if (!E2E && !app.requestSingleInstanceLock()) app.exit(0);
 
-protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
 const root = app.getAppPath();
 const profile = app.getPath("userData");
