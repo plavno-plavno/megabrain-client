@@ -177,6 +177,24 @@ test("local-access-security: Пользователь проверяет, что
   await expect(t.page.getByTestId("opslog")).toContainText("отказ: denied_by_user");
 });
 
+test("approvals: Запрос пришёл при свёрнутом окне (5.4) — системное уведомление ОС о запросе", async () => {
+  await t.app.evaluate(({ BrowserWindow, Notification }) => {
+    const shown: string[] = [];
+    (globalThis as unknown as { __notes: string[] }).__notes = shown;
+    Notification.prototype.show = function (this: Notification) {
+      shown.push(this.title);
+    };
+    BrowserWindow.getAllWindows()[0]?.hide();
+  });
+  const winP = t.app.waitForEvent("window");
+  gw.publish(USER, { type: "approval.request", requestId: "q5", tool: "mcp_erp_po_create", args: { supplier: "Ромашка" }, runId: "run/acme/po-3", scope: "call" });
+  const w = await winP;
+  await expect.poll(() => t.app.evaluate(() => (globalThis as unknown as { __notes: string[] }).__notes)).toEqual(["Нужно согласование"]);
+  await w.getByTestId("approval-reject").click();
+  await gw.waitFor("approval.decision", (m) => m.requestId === "q5");
+  await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.show());
+});
+
 test("3.6: сессия отозвана на шлюзе — экран входа с причиной, повторных подключений нет", async () => {
   await t.page.getByTestId("nav-dialog").click();
   const token = [...cortex.sessions.keys()].at(-1) as string;
