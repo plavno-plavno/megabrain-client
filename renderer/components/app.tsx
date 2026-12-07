@@ -415,7 +415,7 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
                     key={q}
                     type="button"
                     onClick={() => send(q)}
-                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-4 text-left text-[15px] text-foreground/80 transition-colors duration-500 hover:text-white"
+                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 last:border-b-0 py-4 text-left text-[15px] text-foreground/80 transition-colors duration-500 hover:text-white"
                   >
                     <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
                       <MessageSquare className="h-3.5 w-3.5" />
