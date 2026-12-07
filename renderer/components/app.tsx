@@ -213,7 +213,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
     <Tag
       className={cn(
         "relative isolate shrink-0 overflow-hidden select-none",
-        compact ? "inline-block" : "anim-zoom-out w-[min(92vw,1100px)]",
+        compact ? "inline-block" : "w-[min(92vw,1100px)]",
       )}
       aria-label="megabrain"
     >
@@ -243,7 +243,13 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
             : "bg-black pt-[0.05em] pb-[0.22em] text-center text-[clamp(4.5rem,15vw,11rem)] leading-[1] tracking-[-0.045em]",
         )}
       >
-        megabrain
+        {compact
+          ? "megabrain"
+          : Array.from("megabrain").map((ch, i) => (
+              <span key={i} className="fly-letter">
+                {ch}
+              </span>
+            ))}
       </span>
     </Tag>
   );
@@ -256,14 +262,14 @@ function Login({ status }: { status: AppStatus }) {
     <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
         <VideoWordmark />
-        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:1100ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
+        <p className="anim-rise mt-3 text-sm text-muted-foreground [animation-delay:1350ms]">Ваш рабочий помощник. Вход — через учётную запись организации.</p>
         {reason ? (
           <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
             {reason.message}
           </p>
         ) : null}
         <Button
-          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:1200ms] [--fill:#4a2fb8] [--fill-fg:#fff]"
+          className="anim-rise mt-10 h-12 w-full text-[15px] [animation-delay:1450ms] [--fill:#4a2fb8] [--fill-fg:#fff]"
           disabled={busy}
           data-testid="login-button"
           onClick={() => {
@@ -281,7 +287,7 @@ function Login({ status }: { status: AppStatus }) {
             "Войти"
           )}
         </Button>
-        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:1350ms]">Откроется браузер со страницей входа вашей организации.</p>
+        <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [animation-delay:1600ms]">Откроется браузер со страницей входа вашей организации.</p>
       </div>
     </main>
   );
