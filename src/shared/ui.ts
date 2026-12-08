@@ -1,5 +1,6 @@
 /** События main → renderer и состояние для интерфейса. Токена и путей открытых папок за пределами экрана папок здесь нет. */
 import type { DialogEvent, DialogState } from "./dialog.js";
+import type { Language } from "./i18n.js";
 
 export type SessionView = {
   readonly state: "signed_out" | "signing_in" | "signed_in";
@@ -22,7 +23,14 @@ export type UiEvent =
   | { readonly kind: "dialog"; readonly event: DialogEvent }
   | { readonly kind: "dialog.reset" }
   | { readonly kind: "roots"; readonly roots: readonly RootView[]; readonly filesEnabled: boolean }
-  | { readonly kind: "error"; readonly code: string; readonly message: string };
+  | { readonly kind: "error"; readonly code: string; readonly message: string }
+  | { readonly kind: "language"; readonly language: Language; readonly rtl: boolean };
+
+/** Язык интерфейса для окна. */
+export interface LanguageView {
+  readonly language: Language;
+  readonly rtl: boolean;
+}
 
 export interface RootView {
   readonly id: string;

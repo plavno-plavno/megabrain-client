@@ -1,8 +1,8 @@
 /** Доступ к API preload. Типы — из общих модулей; вызовов Node.js здесь нет. */
-import type { ApprovalView, UiEvent, UiSnapshot } from "../../src/shared/ui";
+import type { ApprovalView, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
 import type { OpEntry } from "../../src/main/device/oplog";
 
-export type { ApprovalView, OpEntry, UiEvent, UiSnapshot };
+export type { ApprovalView, LanguageView, OpEntry, UiEvent, UiSnapshot };
 
 export type MailProvider = "google" | "microsoft";
 export interface NotificationSettings {
@@ -36,6 +36,7 @@ export interface MegabrainApi {
   confirmPhone(verificationId: string, code: string): Promise<Result<NotificationSettings>>;
   removePhone(): Promise<Result<NotificationSettings>>;
   requestTestNotification(): Promise<Result<{ queued: boolean }>>;
+  getLanguage(): Promise<LanguageView>;
   openApproval(requestId: string): Promise<boolean>;
   openLink(url: string): Promise<boolean>;
   onEvent(listener: (e: UiEvent) => void): () => void;
@@ -44,6 +45,7 @@ export interface MegabrainApi {
 export interface ApprovalApi {
   current(): Promise<ApprovalView | null>;
   decide(decision: "approve" | "reject"): Promise<boolean>;
+  language(): Promise<string>;
   onChange(listener: () => void): () => void;
 }
 

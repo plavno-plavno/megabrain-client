@@ -10,6 +10,8 @@ import { ClientCore } from "./core.js";
 import { fileOpLog } from "./device/oplog.js";
 import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
+import { tr } from "./i18n.js";
+import { LanguageService } from "./language.js";
 import { fileCursorStore } from "./gateway/cursor-store.js";
 import { RootsManager } from "./roots.js";
 import { CortexApi, CortexError } from "./session/cortex-api.js";
@@ -54,6 +56,7 @@ function secretStore(): SecretStore {
 const cortex = new CortexApi(CONFIG.cortexUrl);
 const oidc: OidcLogin = new OidcLogin({
   cortexUrl: CONFIG.cortexUrl,
+  uiLocale: () => language.language,
   openBrowser: async (url) => {
     if (E2E && process.env.MB_E2E_BROWSER === "follow") {
       // Тестовый «системный браузер»: проходит вход у тестового провайдера и возвращает ссылку в приложение.
@@ -64,6 +67,30 @@ const oidc: OidcLogin = new OidcLogin({
     await shell.openExternal(url);
   },
 });
+
+// Язык интерфейса: профиль в cortex, до входа — последний известный, иначе язык ОС. Смена — событием окнам.
+const language = new LanguageService({
+  file: join(profile, "language.json"),
+  osLocale: () => app.getLocale(),
+  fetchProfile: () => {
+    const token = session.token;
+    return token ? cortex.getSettings(token).then((r) => r.language) : undefined;
+  },
+  onChange: () => {
+    emit({ kind: "language", ...language.view() });
+    if (approvalWindow && !approvalWindow.isDestroyed()) {
+      approvalWindow.setTitle(tr("Согласование — megabrain"));
+      approvalWindow.webContents.send("approval.changed");
+    }
+  },
+});
+let languageCheckedAt = 0;
+/** Язык мог смениться в профиле (веб-консоль, другое устройство): проверка при возврате в окно, не чаще раза в минуту. */
+const refreshLanguage = (force = false) => {
+  if (!force && Date.now() - languageCheckedAt < 60_000) return;
+  languageCheckedAt = Date.now();
+  void language.refresh();
+};
 
 let lastPolicy = "";
 const secrets = secretStore();
@@ -96,11 +123,11 @@ const roots = new RootsManager({
   confirmHome: async (path) => {
     const opts = {
       type: "warning" as const,
-      buttons: ["Открыть", "Отмена"],
+      buttons: [tr("Открыть"), tr("Отмена")],
       defaultId: 1,
       cancelId: 1,
-      message: "Открыть домашнюю папку целиком?",
-      detail: `${path}\n\nАгент сможет искать и читать файлы во всей домашней папке (кроме закрытого списка). Лучше открыть отдельную папку с рабочими документами.`,
+      message: tr("Открыть домашнюю папку целиком?"),
+      detail: `${path}\n\n${tr("Агент сможет искать и читать файлы во всей домашней папке (кроме закрытого списка). Лучше открыть отдельную папку с рабочими документами.")}`,
     };
     if (E2E) return true;
     const r = mainWindow ? await dialog.showMessageBox(mainWindow, opts) : await dialog.showMessageBox(opts);
@@ -126,7 +153,7 @@ const approvals = new ApprovalQueue(
         url: `${APP_SCHEME}://${APP_HOST}/approval`,
         width: 560,
         height: 600,
-        title: "Согласование — megabrain",
+        title: tr("Согласование — megabrain"),
         ...(mainWindow ? { parent: mainWindow } : {}),
       });
       approvalWindow.on("closed", () => {
@@ -183,6 +210,7 @@ async function onSignedIn(): Promise<void> {
   const s = session.snapshot();
   roots.setAccount(s.account);
   pipeline.reopen();
+  refreshLanguage(true);
   await core.connect();
 }
 
@@ -265,6 +293,7 @@ handle("settings.confirmPhone", (a) => {
 });
 handle("settings.removePhone", () => withToken((t) => cortex.removePhone(t)));
 handle("settings.testNotification", () => withToken((t) => cortex.requestTestNotification(t)));
+handle("settings.getLanguage", () => language.view());
 handle("approval.open", (a) => {
   const id = first<{ requestId: string }>(a).requestId;
   const pending = core.pendingApprovals().find((x) => x.requestId === id);
@@ -277,6 +306,7 @@ handle("link.open", (a) => openExternalSafe(first<{ url: string }>(a).url));
 const approvalHandlers: Record<ApprovalChannel, (args: unknown) => unknown> = {
   "approval.current": () => approvals.current(),
   "approval.decide": (a) => approvals.decide(first<{ decision: "approve" | "reject" }>(a).decision),
+  "approval.language": () => language.language,
 };
 
 /** Страница приложения: `app://ui/...` (у нестандартной для Node схемы `origin` равен "null", поэтому сверяются схема и хост). */
@@ -331,6 +361,9 @@ app.on("second-instance", (_e, argv) => {
 
 function openMain(): void {
   mainWindow = createSecureWindow({ preload: join(root, "dist", "preload", "preload.cjs"), url: `${APP_SCHEME}://${APP_HOST}/` });
+  mainWindow.on("focus", () => {
+    if (session.token) refreshLanguage();
+  });
   mainWindow.on("closed", () => {
     mainWindow = undefined;
   });

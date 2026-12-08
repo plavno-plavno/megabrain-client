@@ -18,6 +18,7 @@
 | | `POST /api/v1/me/phone/verification/confirm` `{verificationId, code}` | `200` — настройки; `422 {code:"wrong_code", attemptsLeft}` / `too_many_attempts` / `not_found` |
 | | `DELETE /api/v1/me/phone` | `200` — настройки, канал — почта |
 | | `POST /api/v1/me/notifications/test` | `202 {queued:true}`; `429 too_soon` |
+| Профиль: язык интерфейса | `GET /api/v1/me/settings` | `{language, languages, rtl}` — код языка (`ru`, `en`, `de`, `es`, `sv`, `fi`, `pl`, `ar`, `ur`); переводы — на клиенте |
 
 Политика устройства: `{allowRoots: boolean, allowWrite: boolean, uploadFileTypes: string[]}` (расширения без точки, нижний регистр; `["*"]` — любые). Приходит в ответе регистрации и обновления токена (cortex, «Выдача политики клиенту»), в токене её нет.
 

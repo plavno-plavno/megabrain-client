@@ -4,7 +4,8 @@ import { contextBridge, ipcRenderer } from "electron";
 const api = {
   current: () => ipcRenderer.invoke("approval.current"),
   decide: (decision: "approve" | "reject") => ipcRenderer.invoke("approval.decide", { decision }),
-  /** Очередь изменилась (новый запрос или снятие текущего). */
+  language: () => ipcRenderer.invoke("approval.language"),
+  /** Очередь изменилась (новый запрос или снятие текущего) или сменился язык. */
   onChange: (listener: () => void): (() => void) => {
     const h = () => listener();
     ipcRenderer.on("approval.changed", h);

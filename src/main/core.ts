@@ -5,6 +5,7 @@ import type { AppStatus, UiEvent } from "../shared/ui.js";
 import { GatewayConnection, type ConnectionStatus } from "./gateway/connection.js";
 import type { CursorStore } from "./gateway/cursor-store.js";
 import type { SessionManager } from "./session/session-manager.js";
+import { tr } from "./i18n.js";
 
 /** Файловые инструменты этапа 1 (спека `local-fs-tools`). */
 export const STAGE1_TOOLS: readonly LocalToolName[] = ["fs.list", "fs.stat", "fs.search", "fs.read", "fs.upload"];
@@ -207,7 +208,7 @@ export class ClientCore {
       case "approval.request":
         if (!before.approvals[e.requestId]) {
           p.showApproval(this.dialog.approvals[e.requestId] as Approval);
-          if (!p.isFocused()) p.notify("Нужно согласование", `${e.tool}: требуется ваше решение`);
+          if (!p.isFocused()) p.notify(tr("Нужно согласование"), tr("{tool}: требуется ваше решение", { tool: e.tool }));
         }
         return;
       case "approval.resolved":

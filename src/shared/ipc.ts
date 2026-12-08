@@ -35,6 +35,8 @@ export const MAIN_INVOKE = {
   "settings.confirmPhone": z.tuple([z.object({ verificationId: z.string().uuid(), code: z.string().regex(/^\d{6}$/) }).strict()]),
   "settings.removePhone": z.tuple([]),
   "settings.testNotification": z.tuple([]),
+  /** Язык интерфейса: из профиля в cortex, до входа — последний известный или язык ОС. Смена приходит событием `language`. */
+  "settings.getLanguage": z.tuple([]),
   /** Открыть ожидающий запрос согласования в окне согласования. */
   "approval.open": z.tuple([z.object({ requestId: z.string().min(1).max(600) }).strict()]),
   /** Открыть ссылку из диалога во внешнем браузере (только http/https). */
@@ -45,6 +47,8 @@ export const MAIN_INVOKE = {
 export const APPROVAL_INVOKE = {
   "approval.current": z.tuple([]),
   "approval.decide": z.tuple([z.object({ decision: z.enum(["approve", "reject"]) }).strict()]),
+  /** Язык интерфейса (тот же, что у главного окна). */
+  "approval.language": z.tuple([]),
 } as const;
 
 export type MainChannel = keyof typeof MAIN_INVOKE;

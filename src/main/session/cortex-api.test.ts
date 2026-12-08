@@ -60,4 +60,10 @@ describe("CortexApi: мастер уведомлений", () => {
     expect(await cortex.requestTestNotification("t")).toEqual({ queued: true });
     expect(calls.map((c) => c.url)).toEqual(["/api/v1/me/phone/verification", "/api/v1/me/notifications/test"]);
   });
+
+  it("язык интерфейса: код из профиля пользователя", async () => {
+    const { cortex, calls } = api(() => ({ status: 200, body: { language: "ar", languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] } }));
+    expect((await cortex.getSettings("t")).language).toBe("ar");
+    expect(calls[0]).toMatchObject({ url: "/api/v1/me/settings", method: "GET", auth: "Bearer t" });
+  });
 });

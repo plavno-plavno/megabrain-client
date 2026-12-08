@@ -12,7 +12,8 @@ export interface LaunchedApp {
 /** Запуск собранного приложения (`pnpm build`) с отдельным профилем. */
 export async function launchApp(env: Record<string, string> = {}, userData = mkdtempSync(join(tmpdir(), "mb-e2e-"))): Promise<LaunchedApp> {
   const app = await electron.launch({
-    args: ["."],
+    // Язык ОС — русский: до входа клиент берёт язык ОС, а тесты сверяют русские строки.
+    args: [".", "--lang=ru"],
     env: {
       ...process.env,
       MB_E2E: "1",

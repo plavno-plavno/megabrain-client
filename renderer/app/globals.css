@@ -226,6 +226,16 @@
   opacity: 1;
   transform: translateX(0);
 }
+/* Справа налево (арабский, урду) сдвиги зеркальны. */
+[dir="rtl"] .row-hover:hover .row-title {
+  transform: translateX(-8px);
+}
+[dir="rtl"] .row-hover .row-arrow {
+  transform: translateX(8px);
+}
+[dir="rtl"] .row-hover:hover .row-arrow {
+  transform: translateX(0);
+}
 
 /* Подчёркивание поля: растёт слева направо при фокусе. */
 .underline-field {
@@ -242,6 +252,9 @@
   transform: scaleX(0);
   transform-origin: left;
   transition: transform 0.6s var(--ease-out);
+}
+[dir="rtl"] .underline-field::after {
+  transform-origin: right;
 }
 .underline-field:focus-within::after {
   transform: scaleX(1);

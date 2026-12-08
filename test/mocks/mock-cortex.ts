@@ -181,6 +181,9 @@ export async function startMockCortex(): Promise<MockCortex> {
         });
         const path = u.pathname.slice("/api/v1/me".length);
         if (path === "/notifications" && req.method === "GET") return json(res, 200, view());
+        // Язык интерфейса (переводы — на клиенте): тестовые пользователи — на русском.
+        if (path === "/settings" && req.method === "GET")
+          return json(res, 200, { language: "ru", languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] });
         if (path === "/notifications" && req.method === "PUT") {
           const b = await readBody(req);
           if (b.phone !== undefined && b.phone !== user.phone)

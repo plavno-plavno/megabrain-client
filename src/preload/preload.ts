@@ -23,6 +23,7 @@ const api = {
   confirmPhone: (verificationId: string, code: string) => invoke("settings.confirmPhone", { verificationId, code }),
   removePhone: () => invoke("settings.removePhone"),
   requestTestNotification: () => invoke("settings.testNotification"),
+  getLanguage: () => invoke("settings.getLanguage"),
   openApproval: (requestId: string) => invoke("approval.open", { requestId }),
   openLink: (url: string) => invoke("link.open", { url }),
   onEvent: (listener: (event: unknown) => void): (() => void) => {

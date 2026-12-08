@@ -23,6 +23,15 @@ describe("IPC: фиксированный набор и проверка выз�
     expect(validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "привет" }])).toEqual([{ text: "привет" }]);
   });
 
+  it("язык интерфейса: только чтение, без аргументов, в обоих окнах — свой канал", () => {
+    expect(validateInvoke(MAIN_INVOKE, "settings.getLanguage", [])).toEqual([]);
+    expect(() => validateInvoke(MAIN_INVOKE, "settings.getLanguage", [{ language: "ar" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "approval.language", [])).toThrow(IpcValidationError);
+    expect(validateInvoke(APPROVAL_INVOKE, "approval.language", [])).toEqual([]);
+    expect(() => validateInvoke(APPROVAL_INVOKE, "approval.language", ["ru"])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(APPROVAL_INVOKE, "settings.getLanguage", [])).toThrow(IpcValidationError);
+  });
+
   it("в API нет методов чтения файлов, токена и произвольной отправки в шлюз", () => {
     for (const ch of [...Object.keys(MAIN_INVOKE), ...Object.keys(APPROVAL_INVOKE)]) {
       expect(ch).not.toMatch(/token|fs\.|file\.read|readFile|gateway|raw|exec/i);

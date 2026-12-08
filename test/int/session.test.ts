@@ -35,6 +35,7 @@ describe("сессия: вход, хранение токена, устройс�
     const oidc: OidcLogin = new OidcLogin({
       cortexUrl: cortex.url,
       timeoutMs: 1_000,
+      uiLocale: () => "ar",
       // Системный браузер: проходит SSO и возвращает ссылку megabrain://auth/callback в приложение.
       openBrowser: async (url) => {
         browserOpened.push(url);
@@ -61,6 +62,8 @@ describe("сессия: вход, хранение токена, устройс�
     await s.login();
     expect(browserOpened[0]).toMatch(/\/oauth\/authorize\?.*code_challenge_method=S256/);
     expect(browserOpened[0]).toContain("redirect_uri=megabrain%3A%2F%2Fauth%2Fcallback");
+    // Страница входа cortex — на языке приложения.
+    expect(browserOpened[0]).toContain("ui_locales=ar");
     expect(s.snapshot()).toMatchObject({ state: "signed_in", account: { userId: "user:42", tenant: "acme" } });
     expect(s.token).toMatch(/^sess-/);
   });

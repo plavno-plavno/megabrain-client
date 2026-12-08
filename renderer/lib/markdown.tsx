@@ -98,7 +98,7 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
       while (i < lines.length && /^\s*([-*]|\d+[.)])\s+/.test(lines[i] as string)) items.push((lines[i++] as string).replace(/^\s*([-*]|\d+[.)])\s+/, ""));
       const Tag = ordered ? "ol" : "ul";
       blocks.push(
-        <Tag key={b} className={`my-1 pl-6 ${ordered ? "list-decimal" : "list-disc"}`}>
+        <Tag key={b} className={`my-1 ps-6 ${ordered ? "list-decimal" : "list-disc"}`}>
           {items.map((it, j) => (
             <li key={j}>{renderInline(it, openLink, `l${b}-${j}`)}</li>
           ))}

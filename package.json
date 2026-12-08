@@ -23,6 +23,7 @@
     "test:int": "vitest run --project integration",
     "e2e": "pnpm build && playwright test",
     "coverage:scenarios": "node scripts/scenario-coverage.mjs",
+    "i18n:keys": "node scripts/i18n-keys.mjs",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm coverage:scenarios"
   },
   "pnpm": {

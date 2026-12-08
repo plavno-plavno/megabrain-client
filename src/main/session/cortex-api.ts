@@ -28,6 +28,8 @@ export const NotificationSettings = z.object({
   mailProviders: z.array(MailProvider).default([]),
 });
 export type NotificationSettings = z.infer<typeof NotificationSettings>;
+/** Настройки пользователя: язык интерфейса, список языков установки и языки с письмом справа налево. */
+export const UserSettings = z.object({ language: z.string(), languages: z.array(z.string()).default([]), rtl: z.array(z.string()).default([]) });
 
 export interface SessionTokens {
   readonly accessToken: string;
@@ -142,6 +144,11 @@ export class CortexApi {
 
   removePhone(token: string) {
     return this.call("/api/v1/me/phone", { method: "DELETE", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
+  }
+
+  /** Язык интерфейса из профиля пользователя (переводы — на клиенте, cortex хранит код). */
+  getSettings(token: string) {
+    return this.call("/api/v1/me/settings", { method: "GET", headers: { authorization: `Bearer ${token}` } }, UserSettings);
   }
 
   requestTestNotification(token: string) {

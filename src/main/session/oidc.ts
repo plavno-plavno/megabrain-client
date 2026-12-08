@@ -26,6 +26,8 @@ export interface OidcLoginOptions {
   /** Открыть адрес в системном браузере (встроенный webview для входа не используется, design, решение 5). */
   readonly openBrowser: (url: string) => Promise<void>;
   readonly timeoutMs?: number;
+  /** Язык страницы входа cortex (OIDC `ui_locales`) — текущий язык приложения. */
+  readonly uiLocale?: () => string | undefined;
 }
 
 /**
@@ -55,6 +57,8 @@ export class OidcLogin {
       code_challenge: challenge,
       code_challenge_method: "S256",
     }).toString();
+    const lang = this.o.uiLocale?.();
+    if (lang) url.searchParams.set("ui_locales", lang);
     const code = new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => this.finish(new LoginError("cancelled", "Вход не завершён: окно входа закрыто или время ожидания истекло")), this.o.timeoutMs ?? 300_000);
       this.pending = { state, verifier, resolve, reject, timer };
