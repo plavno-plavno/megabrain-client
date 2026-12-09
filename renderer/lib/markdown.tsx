@@ -61,7 +61,19 @@ export function renderInline(text: string, openLink: OpenLink, key = "i"): React
   return out;
 }
 
-/** Блоки: код в ```, заголовки, списки, абзацы. */
+/** Ячейки строки таблицы `| a | b |`: крайние вертикальные черты необязательны, `\|` — черта внутри ячейки. */
+export function tableCells(line: string): string[] {
+  const t = line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/(?<!\\)\|$/, "");
+  return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+}
+const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const isTableStart = (lines: string[], i: number) => (lines[i] as string).includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1] as string);
+const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
+
+/** Блоки: код в ```, заголовки, таблицы, цитаты, разделители, списки, абзацы. */
 export function Markdown({ text, openLink }: { text: string; openLink: OpenLink }) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
@@ -92,6 +104,68 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
       i += 1;
       continue;
     }
+    if (isTableStart(lines, i)) {
+      const head = tableCells(line);
+      const align = tableCells(lines[i + 1] as string).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "left"));
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && (lines[i] as string).includes("|") && (lines[i] as string).trim() !== "") rows.push(tableCells(lines[i++] as string));
+      const cell = (c: string, j: number, k: string) => ({ key: k, style: { textAlign: align[j] ?? "left" } as const, children: renderInline(c, openLink, k) });
+      blocks.push(
+        <div key={b} className="my-2 overflow-x-auto" data-testid="md-table">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                {head.map((c, j) => {
+                  const x = cell(c, j, `t${b}-h${j}`);
+                  return (
+                    <th key={x.key} style={x.style} className="border-b border-border px-2 py-1 font-semibold">
+                      {x.children}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => (
+                <tr key={ri} className="border-b border-border/50 last:border-0">
+                  {head.map((_, j) => {
+                    const x = cell(r[j] ?? "", j, `t${b}-${ri}-${j}`);
+                    return (
+                      <td key={x.key} style={x.style} className="px-2 py-1 align-top">
+                        {x.children}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      b += 1;
+      continue;
+    }
+    if (HR.test(line)) {
+      blocks.push(<hr key={b++} className="my-3 border-border" />);
+      i += 1;
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const quote: string[] = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i] as string)) quote.push((lines[i++] as string).replace(/^\s*>\s?/, ""));
+      blocks.push(
+        <blockquote key={b} className="my-2 border-s-2 border-border ps-3 text-muted-foreground">
+          {quote.map((q, j) => (
+            <p key={j} className="my-0.5">
+              {renderInline(q, openLink, `q${b}-${j}`)}
+            </p>
+          ))}
+        </blockquote>,
+      );
+      b += 1;
+      continue;
+    }
     if (/^\s*([-*]|\d+[.)])\s+/.test(line)) {
       const ordered = /^\s*\d+[.)]\s+/.test(line);
       const items: string[] = [];
@@ -117,7 +191,10 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
       (lines[i] as string).trim() !== "" &&
       !(lines[i] as string).startsWith("```") &&
       !/^(#{1,4})\s/.test(lines[i] as string) &&
-      !/^\s*([-*]|\d+[.)])\s+/.test(lines[i] as string)
+      !/^\s*([-*]|\d+[.)])\s+/.test(lines[i] as string) &&
+      !isTableStart(lines, i) &&
+      !HR.test(lines[i] as string) &&
+      !/^\s*>\s?/.test(lines[i] as string)
     )
       para.push(lines[i++] as string);
     blocks.push(

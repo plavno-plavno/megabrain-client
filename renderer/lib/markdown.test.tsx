@@ -20,16 +20,13 @@ const XSS = [
 ];
 
 describe("conversation: В ответе есть активная разметка; local-access-security: Вредоносный текст в ответе модели — безопасное отображение вывода модели (4.3)", () => {
-  it.each(XSS)(
-    "строка не исполняется и не создаёт HTML-элементов: %s",
-    (s) => {
-      const { container } = render(<Markdown text={s} openLink={() => {}} />);
-      expect(container.querySelector("script, img, iframe, svg, style, b")).toBeNull();
-      for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^https?:/);
-      for (const el of container.querySelectorAll("*")) for (const attr of el.getAttributeNames()) expect(attr.startsWith("on")).toBe(false);
-      expect((window as { __pwned?: number }).__pwned).toBeUndefined();
-    },
-  );
+  it.each(XSS)("строка не исполняется и не создаёт HTML-элементов: %s", (s) => {
+    const { container } = render(<Markdown text={s} openLink={() => {}} />);
+    expect(container.querySelector("script, img, iframe, svg, style, b")).toBeNull();
+    for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^https?:/);
+    for (const el of container.querySelectorAll("*")) for (const attr of el.getAttributeNames()) expect(attr.startsWith("on")).toBe(false);
+    expect((window as { __pwned?: number }).__pwned).toBeUndefined();
+  });
 
   it("conversation: В ответе есть ссылка — разметка: жирный, курсив, код, списки, ссылка http(s) открывается через main", () => {
     const open = vi.fn();
@@ -45,5 +42,40 @@ describe("conversation: В ответе есть активная разметк
     expect(isSafeUrl("https://a.example/x")).toBe(true);
     expect(isSafeUrl("javascript:alert(1)")).toBe(false);
     expect(isSafeUrl("file:///etc/passwd")).toBe(false);
+  });
+});
+
+describe("conversation: В ответе есть таблица — таблицы, цитаты и разделители", () => {
+  const ANSWER = "Всего 57 шт (P-1001):\n\n| Склад | Кол-во |\n|---|---:|\n| Москва | **42** |\n| Санкт-Петербург | 15 |\n| Екатеринбург | 0 |";
+  it("таблица GFM — элемент table с заголовком, строками и выравниванием", () => {
+    const { container } = render(<Markdown text={ANSWER} openLink={() => {}} />);
+    const table = container.querySelector("table");
+    expect(table).not.toBeNull();
+    expect([...container.querySelectorAll("th")].map((x) => x.textContent)).toEqual(["Склад", "Кол-во"]);
+    const rows = [...container.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((x) => x.textContent));
+    expect(rows).toEqual([
+      ["Москва", "42"],
+      ["Санкт-Петербург", "15"],
+      ["Екатеринбург", "0"],
+    ]);
+    expect(container.querySelector("tbody td strong")?.textContent).toBe("42");
+    expect((container.querySelectorAll("td")[1] as HTMLElement).style.textAlign).toBe("right");
+    expect(container.textContent).not.toContain("|---|");
+  });
+  it("разметка в ячейке не исполняется", () => {
+    const { container } = render(<Markdown text={"| a | b |\n|---|---|\n| <img src=x onerror=alert(1)> | [x](javascript:alert(1)) |"} openLink={() => {}} />);
+    expect(container.querySelector("img, script")).toBeNull();
+    expect(container.querySelector("a")).toBeNull();
+  });
+  it("строка с | без строки-разделителя — обычный абзац", () => {
+    const { container } = render(<Markdown text={"a | b"} openLink={() => {}} />);
+    expect(container.querySelector("table")).toBeNull();
+    expect(container.textContent).toBe("a | b");
+  });
+  it("цитата и разделитель", () => {
+    const { container } = render(<Markdown text={"> Важно: данных нет\n\n---\n\nДальше"} openLink={() => {}} />);
+    expect(container.querySelector("blockquote")?.textContent).toBe("Важно: данных нет");
+    expect(container.querySelector("hr")).not.toBeNull();
+    expect(container.textContent).not.toContain("---");
   });
 });
