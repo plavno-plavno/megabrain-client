@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 import { ServerMessage, StreamEvent, type ClientHello, type ClientMessage } from "@megabrain/contracts";
+import { withExtensions } from "../../shared/space-files.js";
 import { backoffDelay } from "./backoff.js";
 import type { CursorStore } from "./cursor-store.js";
 
@@ -21,6 +22,8 @@ export interface GatewayConnectionOptions {
   readonly cursor: CursorStore;
   /** Обработка сообщения шлюза. Курсор события сохраняется после успешной обработки. */
   readonly onMessage: (m: ServerMessage) => void | Promise<void>;
+  /** Сообщение вне потока диалога (ответы `files.*`): true — обработано, дальше не идёт. */
+  readonly onRaw?: (raw: unknown) => boolean;
   readonly onStatus?: (s: ConnectionStatus) => void;
   /** Шлюз отклонил токен: переподключение прекращено (спека «Реакция на недействительную сессию»). */
   readonly onSessionInvalid?: (reason: SessionInvalidReason) => void;
@@ -129,7 +132,9 @@ export class GatewayConnection {
       let raw: unknown;
       try {
         raw = JSON.parse(data.toString());
-        parsed = ServerMessage.parse(raw);
+        // Ответы `files.*` — в обработчик файлов; поля расширения возвращаются в разобранное сообщение.
+        if (this.o.onRaw?.(raw)) return;
+        parsed = withExtensions(ServerMessage.parse(raw), raw);
       } catch {
         // Сообщение вне контракта не обрабатывается. Исключение — `device.call` с неизвестным инструментом
         // (например, `fs.write`): сервер получает отказ «инструмент не поддерживается», а не ждёт таймаута.

@@ -26,6 +26,11 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `getState` | `state.get` | Состояние для интерфейса: сессия, связь, папки, признаки политики |
 | `sendMessage` | `dialog.send` | Отправить реплику (`user.message`) |
 | `retryMessage` | `dialog.retry` | Повторить неотправленную реплику по действию пользователя |
+| `listSpace` | `space.list` | Файлы раздела пространства на платформе (`inbox/`, `docs/`, `artifacts/`); `.derived/` не виден |
+| `attachFiles` | `space.attachPick` | Приложить файлы: системный диалог выбора открывает main, ход загрузки — событиями `attachment` |
+| `attachDropped` | `space.attachPaths` | Приложить перетащенные файлы: путь preload берёт из объекта `File` события drop (`webUtils.getPathForFile`), renderer пути не задаёт |
+| `openSpaceFile` | `space.open` | Скачать файл пространства во временный каталог и открыть; исполняемые типы только сохраняются |
+| `saveSpaceFile` | `space.save` | Сохранить файл пространства в место, выбранное в системном диалоге |
 | `cancelTask` | `task.cancel` | Остановить задачу (`task.cancel`) |
 | `pickFolder` | `roots.pick` | Открыть папку: системный диалог открывает main, путь строкой не принимается |
 | `closeFolder` | `roots.close` | Закрыть открытую папку |

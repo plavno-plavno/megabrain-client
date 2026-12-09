@@ -1,0 +1,187 @@
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
+import { applyDialogEvent, emptyDialog, type DialogEvent } from "../shared/dialog.js";
+import { MAIN_INVOKE, IpcValidationError, validateInvoke } from "../shared/ipc.js";
+import { withExtensions } from "../shared/space-files.js";
+import type { UiEvent } from "../shared/ui.js";
+import { canOpen, safeName, SpaceActions } from "./space-actions.js";
+import { SpaceFiles, SpaceFilesError } from "./space-files.js";
+
+const file = { path: "inbox/offer.pdf", size: 3, mediaType: "application/pdf", createdAt: "2026-12-09T10:00:00.000Z", author: { user: "user:2" } };
+
+/** Шлюз-заглушка: отвечает на `files.*` по типу запроса. */
+function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; executor?: (m: Omit<RunRequest, "id">) => ExecutorResponse } = {}) {
+  const sent: Record<string, unknown>[] = [];
+  const runs: Omit<RunRequest, "id">[] = [];
+  const reply =
+    opts.reply ??
+    ((m) => {
+      const id = m.requestId;
+      if (m.type === "files.list") return { type: "files.listing", requestId: id, files: [file] };
+      if (m.type === "files.upload")
+        return {
+          type: "files.upload.ready",
+          requestId: id,
+          uploadId: "u1",
+          url: "http://127.0.0.1:18333/put",
+          targetPath: "inbox/offer.pdf",
+          expiresAt: "2099-01-01T00:00:00.000Z",
+          maxBytes: 100,
+        };
+      if (m.type === "files.upload.confirm") return { type: "files.uploaded", requestId: id, file };
+      if (m.type === "files.download") return { type: "files.download.ready", requestId: id, url: "http://127.0.0.1:18333/get", expiresAt: "x" };
+      return undefined;
+    });
+  const sf: SpaceFiles = new SpaceFiles({
+    send: (m) => {
+      sent.push(m);
+      const r = reply(m);
+      if (r) queueMicrotask(() => ((r as { type: string }).type === "error" ? sf.onError(r as { code: string; message: string; ref?: string }) : sf.onRaw(r)));
+      return true;
+    },
+    executor: {
+      request: async (m) => {
+        runs.push(m);
+        if (opts.executor) return opts.executor(m);
+        if (m.tool === "fs.upload") return { kind: "result", id: "x", ok: true, result: { size: 3, sha256: "a".repeat(64) } };
+        const offset = (m.args as { offset: number }).offset;
+        return { kind: "result", id: "x", ok: true, result: offset === 0 ? { text: "Коммерческое ", truncated: true } : { text: "предложение", truncated: false } };
+      },
+    },
+    uploadFileTypes: () => ["pdf", "txt"],
+    timeoutMs: 500,
+  });
+  return { sf, sent, runs };
+}
+
+describe("conversation: Файлы и вложения", () => {
+  it("conversation: Пользователь прикладывает файл — ссылка, отправка исполнителем, текст документа, подтверждение", async () => {
+    const { sf, sent, runs } = harness();
+    const f = await sf.upload("/home/u/Документы/offer.pdf", 3);
+    expect(f.path).toBe("inbox/offer.pdf");
+    expect(sent.map((m) => m.type)).toEqual(["files.upload", "files.upload.confirm"]);
+    expect(sent[0]).toMatchObject({ name: "offer.pdf", size: 3 });
+    // Файл читает исполнитель: корень — папка файла, проверка типов по политике устройства.
+    expect(runs[0]).toMatchObject({ tool: "fs.upload", roots: [{ id: "attach", path: "/home/u/Документы" }], uploadFileTypes: ["pdf", "txt"] });
+    expect(runs[0]?.args).toMatchObject({ root: "attach", path: "offer.pdf", uploadUrl: "http://127.0.0.1:18333/put", targetPath: "inbox/offer.pdf" });
+    // Текст документа собран из частей fs.read и ушёл вместе с подтверждением размера и хэша.
+    expect(sent[1]).toMatchObject({ uploadId: "u1", size: 3, sha256: "a".repeat(64), text: "Коммерческое предложение" });
+  });
+
+  it("conversation: Файл не прошёл проверку исполнителя — загрузка не подтверждается", async () => {
+    const { sf, sent } = harness({ executor: () => ({ kind: "result", id: "x", ok: false, error: { code: "denied_by_policy", message: "file type is not allowed" } }) });
+    await expect(sf.upload("/tmp/a.exe", 3)).rejects.toMatchObject({ code: "denied_by_policy" });
+    expect(sent.map((m) => m.type)).toEqual(["files.upload"]);
+  });
+
+  it("текстовый файл отправляется без извлечения текста", async () => {
+    const { sf, sent, runs } = harness();
+    await sf.upload("/tmp/notes.txt", 3);
+    expect(runs.map((r) => r.tool)).toEqual(["fs.upload"]);
+    expect(sent[1]).not.toHaveProperty("text");
+  });
+
+  it("ошибка шлюза с ref запроса и нет связи — ошибка с кодом", async () => {
+    const { sf } = harness({ reply: (m) => ({ type: "error", code: "not_found", message: "file not found", ref: m.requestId }) });
+    await expect(sf.downloadUrl("inbox/none")).rejects.toEqual(new SpaceFilesError("not_found", "file not found"));
+    const offline = new SpaceFiles({ send: () => false, executor: { request: vi.fn() }, uploadFileTypes: () => undefined });
+    await expect(offline.list()).rejects.toMatchObject({ code: "offline" });
+  });
+
+  it("чужие сообщения не перехватываются, ответ без ожидающего запроса поглощается", () => {
+    const { sf } = harness();
+    expect(sf.onRaw({ type: "assistant.message" })).toBe(false);
+    expect(sf.onRaw({ type: "files.listing", requestId: "unknown", files: [] })).toBe(true);
+    expect(sf.onError({ code: "internal", message: "x", ref: "user.message" })).toBe(false);
+  });
+
+  it("разрыв связи завершает ожидающие запросы", async () => {
+    const { sf } = harness({ reply: () => undefined });
+    const p = sf.list();
+    sf.abortAll("connection lost");
+    await expect(p).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("conversation: Агент сохранил результат — карточка артефакта в ленте; вложения реплики в снимке", () => {
+    const finished = withExtensions({ type: "tool.finished", cursor: "1-0", toolCallId: "c1", tool: "space.save_artifact@1", outcome: "ok" } satisfies DialogEvent as DialogEvent, {
+      artifact: { path: "artifacts/harness/r/report.md", title: "Сводка", mediaType: "text/markdown" },
+    });
+    let s = applyDialogEvent(emptyDialog(), finished);
+    expect(s.items[0]).toMatchObject({ kind: "tool", artifact: { path: "artifacts/harness/r/report.md", title: "Сводка" } });
+    // Поле вне схемы не переносится.
+    expect(withExtensions({ type: "tool.finished" }, { artifact: { path: 1 } })).toEqual({ type: "tool.finished" });
+
+    const snap = withExtensions(
+      { type: "stream.snapshot", cursor: "1", messages: [{ role: "user", id: "0", text: "что в файле?" }], pendingApprovals: [], tasks: [] } as DialogEvent,
+      { messages: [{ id: "0", attachments: ["inbox/offer.pdf"] }] },
+    );
+    s = applyDialogEvent(s, snap);
+    expect(s.items[0]).toMatchObject({ kind: "user", text: "что в файле?", attachments: ["inbox/offer.pdf"] });
+  });
+
+  it("IPC: вложения — только пути пространства, раздел .derived/ и выход за пределы отклоняются", () => {
+    expect(() => validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "x", attachments: ["inbox/a.pdf"] }])).not.toThrow();
+    expect(() => validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "x", attachments: ["/etc/passwd"] }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "space.open", [{ path: ".derived/inbox/a.pdf.txt" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "space.save", [{ path: "inbox/../../x" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "space.list", [{ prefix: ".derived/" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "space.attachPaths", [{ paths: Array.from({ length: 11 }, () => "/tmp/a") }])).toThrow(IpcValidationError);
+  });
+});
+
+describe("SpaceActions", () => {
+  const deps = (over: Partial<ConstructorParameters<typeof SpaceActions>[0]> = {}) => {
+    const events: UiEvent[] = [];
+    const opened: string[] = [];
+    const a = new SpaceActions({
+      files: { upload: async () => file, downloadUrl: async () => "http://127.0.0.1:18333/get" },
+      emit: (e) => events.push(e),
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async (p) => (opened.push(p), ""),
+      fetch: (async () => new Response("данные")) as unknown as typeof fetch,
+      ...over,
+    });
+    return { a, events, opened };
+  };
+
+  it("conversation: Пользователь прикладывает файл — состояние вложения приходит событиями", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mb-attach-"));
+    await writeFile(join(dir, "offer.pdf"), "pdf");
+    const { a, events } = deps();
+    const ids = await a.attachPaths([join(dir, "offer.pdf"), join(dir, "нет.pdf")]);
+    expect(ids).toHaveLength(2);
+    await vi.waitFor(() => expect(events.filter((e) => e.kind === "attachment" && e.state === "ready")).toHaveLength(1));
+    expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", name: "offer.pdf", state: "uploading" }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", name: "offer.pdf", state: "ready", path: "inbox/offer.pdf" }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", name: "нет.pdf", state: "failed", error: "not_found" }));
+  });
+
+  it("conversation: Открыть результат — безопасный тип скачивается и открывается, исполняемый только сохраняется", async () => {
+    const { a, opened } = deps();
+    await a.open("artifacts/harness/r/report.md");
+    expect(opened).toHaveLength(1);
+    expect(await readFile(opened[0] as string, "utf8")).toBe("данные");
+    await expect(a.open("artifacts/harness/r/run.sh")).rejects.toMatchObject({ code: "unsupported" });
+    expect(canOpen("x/setup.exe")).toBe(false);
+    expect(canOpen("x/Отчёт.XLSX")).toBe(true);
+  });
+
+  it("сохранение — в выбранный путь; отмена диалога ничего не пишет", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mb-save-"));
+    const target = join(dir, "out.md");
+    expect(await deps({ pickSavePath: async () => target }).a.save("artifacts/a/b/report.md")).toBe(true);
+    expect(await readFile(target, "utf8")).toBe("данные");
+    expect(await deps().a.save("artifacts/a/b/report.md")).toBe(false);
+  });
+
+  it("safeName убирает разделители пути и ведущие точки", () => {
+    expect(safeName("../etc/passwd")).toBe("__etc_passwd");
+    expect(safeName(".bashrc")).toBe("_bashrc");
+  });
+});

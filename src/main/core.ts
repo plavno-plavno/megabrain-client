@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { PROTOCOL_VERSION, type ClientHello, type LocalToolName, type ServerMessage } from "@megabrain/contracts";
+import { PROTOCOL_VERSION, type ClientHello, type ClientMessage, type LocalToolName, type ServerMessage } from "@megabrain/contracts";
 import { applyDialogEvent, emptyDialog, pendingApprovals, type Approval, type DialogEvent, type DialogState } from "../shared/dialog.js";
 import type { AppStatus, UiEvent } from "../shared/ui.js";
 import { GatewayConnection, type ConnectionStatus } from "./gateway/connection.js";
@@ -46,6 +46,12 @@ export interface ClientCoreOptions {
   readonly roots: RootsProvider;
   readonly device: DeviceCallHandler;
   readonly backoff?: { readonly baseMs?: number; readonly maxMs?: number };
+  /** Ответы и ошибки файловых запросов (`files.*`). */
+  readonly files?: {
+    onRaw(raw: unknown): boolean;
+    onError(e: { code: string; message: string; ref?: string }): boolean;
+    abortAll(reason: string): void;
+  };
 }
 
 /**
@@ -57,7 +63,7 @@ export class ClientCore {
   private dialog: DialogState = emptyDialog();
   private connection: ConnectionStatus = { state: "idle", attempt: 0 };
   /** Неотправленные реплики: повтор — только по действию пользователя. */
-  private readonly unsent = new Map<string, string>();
+  private readonly unsent = new Map<string, { text: string; attachments?: readonly string[] }>();
   /** Отправленные решения: `approval.decision` уходит ровно один раз. */
   private readonly decided = new Set<string>();
 
@@ -90,7 +96,9 @@ export class ClientCore {
       hello: () => this.hello(deviceId),
       cursor: this.o.cursorFor(s.account),
       onMessage: (m) => this.onServerMessage(m),
+      ...(this.o.files ? { onRaw: (raw: unknown) => this.o.files?.onRaw(raw) ?? false } : {}),
       onStatus: (st) => {
+        if (st.state !== "online") this.o.files?.abortAll("connection lost");
         this.connection = st;
         this.emitStatus();
       },
@@ -113,24 +121,31 @@ export class ClientCore {
     this.emitStatus();
   }
 
-  sendMessage(text: string): { clientMessageId: string; sent: boolean } {
+  sendMessage(text: string, attachments?: readonly string[]): { clientMessageId: string; sent: boolean } {
     const id = `m-${randomUUID()}`;
-    this.applyLocal({ type: "local.user", id, text, status: "sending" });
-    return { clientMessageId: id, sent: this.trySend(id, text) };
+    const att = attachments?.length ? attachments : undefined;
+    this.applyLocal({ type: "local.user", id, text, status: "sending", ...(att ? { attachments: att } : {}) });
+    return { clientMessageId: id, sent: this.trySend(id, { text, ...(att ? { attachments: att } : {}) }) };
+  }
+
+  /** Файловый запрос в шлюз (`files.*`); false — нет связи. */
+  sendFiles(m: Record<string, unknown>): boolean {
+    return this.conn?.send(m as unknown as ClientMessage) ?? false;
   }
 
   /** Ручной повтор неотправленной реплики с тем же идентификатором (повтор не создаёт второй реплики на сервере). */
   retryMessage(clientMessageId: string): boolean {
-    const text = this.unsent.get(clientMessageId);
-    if (text === undefined) return false;
+    const msg = this.unsent.get(clientMessageId);
+    if (msg === undefined) return false;
     this.applyLocal({ type: "local.status", id: clientMessageId, status: "sending" });
-    return this.trySend(clientMessageId, text);
+    return this.trySend(clientMessageId, msg);
   }
 
-  private trySend(id: string, text: string): boolean {
-    const sent = this.conn?.send({ type: "user.message", clientMessageId: id, text }) ?? false;
+  private trySend(id: string, msg: { text: string; attachments?: readonly string[] }): boolean {
+    // `attachments` — поле протокола шлюза (contracts 0.2); выпуск 0.1 его не описывает.
+    const sent = this.conn?.send({ type: "user.message", clientMessageId: id, ...msg } as ClientMessage) ?? false;
     if (sent) this.unsent.delete(id);
-    else this.unsent.set(id, text);
+    else this.unsent.set(id, msg);
     this.applyLocal({ type: "local.status", id, status: sent ? "sent" : "failed" });
     return sent;
   }
@@ -156,6 +171,7 @@ export class ClientCore {
   /** Выход пользователя: локальные вызовы прекращаются, соединение закрывается, токен удаляется. */
   async logout(): Promise<void> {
     this.o.device.abortAll("signed out");
+    this.o.files?.abortAll("signed out");
     this.conn?.stop();
     this.conn = undefined;
     await this.o.session.logout();
@@ -192,6 +208,7 @@ export class ClientCore {
         this.o.device.handle(m, (r) => this.conn?.send(r) ?? false);
         return;
       case "error":
+        if (this.o.files?.onError(m)) return;
         this.o.platform.emit({ kind: "error", code: m.code, message: m.message });
         return;
       default:

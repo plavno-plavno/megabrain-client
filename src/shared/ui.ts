@@ -24,7 +24,19 @@ export type UiEvent =
   | { readonly kind: "dialog.reset" }
   | { readonly kind: "roots"; readonly roots: readonly RootView[]; readonly filesEnabled: boolean }
   | { readonly kind: "error"; readonly code: string; readonly message: string }
-  | { readonly kind: "language"; readonly language: Language; readonly rtl: boolean };
+  | { readonly kind: "language"; readonly language: Language; readonly rtl: boolean }
+  | AttachmentEvent;
+
+/** Ход загрузки вложения: путь в пространстве появляется, когда файл принят. */
+export interface AttachmentEvent {
+  readonly kind: "attachment";
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly state: "uploading" | "ready" | "failed";
+  readonly path?: string;
+  readonly error?: string;
+}
 
 /** Язык интерфейса для окна. */
 export interface LanguageView {

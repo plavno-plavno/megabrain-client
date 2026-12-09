@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 
 // Фиксированный набор методов для renderer'а (design, решение 2). Каналы — только из этого файла;
 // main дополнительно проверяет каждый вызов по схеме (src/shared/ipc.ts).
@@ -8,7 +8,16 @@ const api = {
   login: () => invoke("session.login"),
   logout: () => invoke("session.logout"),
   getState: () => invoke("state.get"),
-  sendMessage: (text: string) => invoke("dialog.send", { text }),
+  sendMessage: (text: string, attachments?: string[]) => invoke("dialog.send", attachments?.length ? { text, attachments } : { text }),
+  listSpace: (prefix?: "inbox/" | "docs/" | "artifacts/") => invoke("space.list", prefix ? { prefix } : {}),
+  attachFiles: () => invoke("space.attachPick"),
+  /** Перетащенные файлы: путь берётся из самого объекта File (у созданного в странице File пути нет). */
+  attachDropped: (files: File[]) => {
+    const paths = files.map((f) => webUtils.getPathForFile(f)).filter((p) => p.length > 0);
+    return paths.length > 0 ? invoke("space.attachPaths", { paths: paths.slice(0, 10) }) : Promise.resolve([]);
+  },
+  openSpaceFile: (path: string) => invoke("space.open", { path }),
+  saveSpaceFile: (path: string) => invoke("space.save", { path }),
   retryMessage: (clientMessageId: string) => invoke("dialog.retry", { clientMessageId }),
   cancelTask: (taskId: string) => invoke("task.cancel", { taskId }),
   pickFolder: () => invoke("roots.pick"),

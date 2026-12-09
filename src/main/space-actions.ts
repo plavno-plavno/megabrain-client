@@ -1,0 +1,103 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { fileName } from "../shared/space-files.js";
+import type { UiEvent } from "../shared/ui.js";
+import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
+
+/** Вложений в одной реплике — не больше, чем принимает шлюз. */
+export const MAX_ATTACHMENTS = 10;
+/** Предел скачивания файла пространства, байт. */
+const MAX_DOWNLOAD = 200 * 1024 * 1024;
+/**
+ * Что можно открыть системной программой сразу после скачивания. Исполняемые и скриптовые файлы (их может
+ * сохранить агент) только сохраняются: открытие запустило бы их.
+ */
+const OPENABLE = /\.(pdf|txt|md|csv|json|xml|html?|docx?|xlsx?|pptx?|odt|ods|odp|rtf|png|jpe?g|gif|webp|svg)$/i;
+
+export const canOpen = (path: string): boolean => OPENABLE.test(path);
+
+export interface SpaceActionsDeps {
+  readonly files: Pick<SpaceFiles, "upload" | "downloadUrl">;
+  readonly emit: (e: UiEvent) => void;
+  /** Каталог для открываемых файлов (временный). */
+  readonly tempDir: () => string;
+  /** Папка «Загрузки» пользователя — путь по умолчанию в диалоге сохранения. */
+  readonly downloadsDir: () => string;
+  readonly pickFiles: () => Promise<string[]>;
+  readonly pickSavePath: (defaultPath: string) => Promise<string | undefined>;
+  readonly openPath: (path: string) => Promise<string>;
+  readonly fetch?: typeof fetch;
+}
+
+/** Действия пользователя с файлами пространства: приложить, открыть, сохранить. */
+export class SpaceActions {
+  constructor(private readonly d: SpaceActionsDeps) {}
+
+  /** Файлы из системного диалога выбора. Возвращает идентификаторы вложений; ход загрузки — событиями `attachment`. */
+  async attachPicked(): Promise<string[]> {
+    return this.attachPaths(await this.d.pickFiles());
+  }
+
+  /** Загрузка каждого файла в `inbox/`: состояние вложения приходит событиями, ошибка одного не мешает другим. */
+  async attachPaths(paths: readonly string[]): Promise<string[]> {
+    const ids: string[] = [];
+    for (const p of paths.slice(0, MAX_ATTACHMENTS)) {
+      const id = `a-${randomUUID()}`;
+      ids.push(id);
+      const name = basename(p);
+      let size = 0;
+      try {
+        const st = await stat(p);
+        if (!st.isFile()) throw new SpaceFilesError("invalid_args", "not a file");
+        size = st.size;
+      } catch (e) {
+        this.d.emit({ kind: "attachment", id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "not_found" });
+        continue;
+      }
+      this.d.emit({ kind: "attachment", id, name, size, state: "uploading" });
+      void this.d.files.upload(p, size).then(
+        (f) => this.d.emit({ kind: "attachment", id, name, size: f.size, state: "ready", path: f.path }),
+        (e: unknown) => this.d.emit({ kind: "attachment", id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" }),
+      );
+    }
+    return ids;
+  }
+
+  private async download(path: string): Promise<Uint8Array> {
+    const url = await this.d.files.downloadUrl(path);
+    if (!/^https?:\/\//i.test(url)) throw new SpaceFilesError("failed", "unexpected download link");
+    const res = await (this.d.fetch ?? fetch)(url, { signal: AbortSignal.timeout(5 * 60_000) });
+    if (!res.ok) throw new SpaceFilesError("failed", `download failed (${res.status})`);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > MAX_DOWNLOAD) throw new SpaceFilesError("too_large", "file is too large");
+    return buf;
+  }
+
+  /** Скачать во временный каталог и открыть программой по умолчанию — только для безопасных типов. */
+  async open(path: string): Promise<void> {
+    if (!canOpen(path)) throw new SpaceFilesError("unsupported", "this file type can only be saved");
+    const data = await this.download(path);
+    const dir = join(this.d.tempDir(), "megabrain-files", randomUUID());
+    await mkdir(dir, { recursive: true });
+    const target = join(dir, safeName(fileName(path)));
+    await writeFile(target, data);
+    const err = await this.d.openPath(target);
+    if (err) throw new SpaceFilesError("failed", err);
+  }
+
+  /** Сохранить туда, куда укажет пользователь (по умолчанию — «Загрузки»). false — пользователь отменил. */
+  async save(path: string): Promise<boolean> {
+    const target = await this.d.pickSavePath(join(this.d.downloadsDir(), safeName(fileName(path))));
+    if (!target) return false;
+    await writeFile(target, await this.download(path));
+    return true;
+  }
+}
+
+/** Имя файла без разделителей пути и управляющих символов. */
+export function safeName(name: string): string {
+  // eslint-disable-next-line no-control-regex -- управляющие символы убираются из имени намеренно
+  const n = name.replace(/[\\/\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "_");
+  return n.slice(0, 200) || "file";
+}

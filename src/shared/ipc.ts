@@ -4,6 +4,14 @@ import { z } from "zod";
  * Поверхность IPC (design, решение 2; задача 2.3). Renderer получает только эти методы; каждый вызов main
  * проверяет по схеме. Методов чтения файлов, получения токена и произвольной отправки в шлюз нет.
  */
+/** Путь в пространстве пользователя (без служебного раздела). */
+const spacePath = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^(inbox|docs|artifacts)\//)
+  .refine((p) => !p.split("/").some((s) => s === ".." || s === "."));
+
 export const MAIN_INVOKE = {
   /** Начать вход через SSO в системном браузере. */
   "session.login": z.tuple([]),
@@ -12,7 +20,7 @@ export const MAIN_INVOKE = {
   /** Текущее состояние для интерфейса: сессия, связь, папки, признаки политики. */
   "state.get": z.tuple([]),
   /** Отправить реплику. */
-  "dialog.send": z.tuple([z.object({ text: z.string().min(1).max(32_000) }).strict()]),
+  "dialog.send": z.tuple([z.object({ text: z.string().min(1).max(32_000), attachments: z.array(spacePath).max(10).optional() }).strict()]),
   /** Повторить неотправленную реплику (только по действию пользователя). */
   "dialog.retry": z.tuple([z.object({ clientMessageId: z.string().min(1).max(200) }).strict()]),
   /** Остановить задачу. */
@@ -39,6 +47,13 @@ export const MAIN_INVOKE = {
   "settings.getLanguage": z.tuple([]),
   /** Открыть ожидающий запрос согласования в окне согласования. */
   "approval.open": z.tuple([z.object({ requestId: z.string().min(1).max(600) }).strict()]),
+  /** Файлы пространства: список раздела, приложить файл (системный диалог или перетаскивание), открыть, сохранить. */
+  "space.list": z.tuple([z.object({ prefix: z.enum(["inbox/", "docs/", "artifacts/"]).optional() }).strict()]),
+  "space.attachPick": z.tuple([]),
+  /** Пути перетащенных файлов: их вычисляет preload из объектов File события drop, renderer пути не задаёт. */
+  "space.attachPaths": z.tuple([z.object({ paths: z.array(z.string().min(1).max(4096)).min(1).max(10) }).strict()]),
+  "space.open": z.tuple([z.object({ path: spacePath }).strict()]),
+  "space.save": z.tuple([z.object({ path: spacePath }).strict()]),
   /** Открыть ссылку из диалога во внешнем браузере (только http/https). */
   "link.open": z.tuple([z.object({ url: z.string().url().max(4096) }).strict()]),
 } as const;

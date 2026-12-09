@@ -10,6 +10,8 @@ import { ClientCore } from "./core.js";
 import { fileOpLog } from "./device/oplog.js";
 import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
+import { SpaceActions } from "./space-actions.js";
+import { SpaceFiles, SpaceFilesError } from "./space-files.js";
 import { tr } from "./i18n.js";
 import { LanguageService } from "./language.js";
 import { fileCursorStore } from "./gateway/cursor-store.js";
@@ -181,7 +183,32 @@ const pipeline = new DevicePipeline({
   confirmUpload: (c, signal) => approvals.askUpload(c, signal),
 });
 
+// Файлы пространства: запросы идут по соединению со шлюзом, сам файл читает исполнитель.
+const spaceFiles = new SpaceFiles({
+  send: (m) => core.sendFiles(m),
+  executor: { request: (m) => executor.request(m) },
+  uploadFileTypes: () => session.snapshot().policy?.uploadFileTypes,
+});
+const spaceActions = new SpaceActions({
+  files: spaceFiles,
+  emit,
+  tempDir: () => app.getPath("temp"),
+  downloadsDir: () => app.getPath("downloads"),
+  pickFiles: async () => {
+    const r = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, { title: tr("Приложить файлы"), properties: ["openFile", "multiSelections"] })
+      : await dialog.showOpenDialog({ title: tr("Приложить файлы"), properties: ["openFile", "multiSelections"] });
+    return r.canceled ? [] : r.filePaths;
+  },
+  pickSavePath: async (defaultPath) => {
+    const r = mainWindow ? await dialog.showSaveDialog(mainWindow, { defaultPath }) : await dialog.showSaveDialog({ defaultPath });
+    return r.canceled ? undefined : r.filePath;
+  },
+  openPath: (p) => shell.openPath(p),
+});
+
 const core: ClientCore = new ClientCore({
+  files: spaceFiles,
   gatewayUrl: CONFIG.gatewayUrl,
   ...(CONFIG.gatewayCa ? { gatewayCa: CONFIG.gatewayCa } : {}),
   session,
@@ -240,7 +267,23 @@ handle("session.logout", async () => {
   return { ok: true };
 });
 handle("state.get", () => snapshot());
-handle("dialog.send", (a) => core.sendMessage(first<{ text: string }>(a).text));
+handle("dialog.send", (a) => {
+  const m = first<{ text: string; attachments?: string[] }>(a);
+  return core.sendMessage(m.text, m.attachments);
+});
+/** Файловая операция для интерфейса: результат или код ошибки (без исключения в renderer). */
+const fileResult = async <T>(fn: () => Promise<T>) => {
+  try {
+    return { ok: true as const, value: await fn() };
+  } catch (e) {
+    return { ok: false as const, error: { code: e instanceof SpaceFilesError ? e.code : "failed", message: e instanceof Error ? e.message : "failed" } };
+  }
+};
+handle("space.list", (a) => fileResult(() => spaceFiles.list(first<{ prefix?: string }>(a).prefix)));
+handle("space.attachPick", () => spaceActions.attachPicked());
+handle("space.attachPaths", (a) => spaceActions.attachPaths(first<{ paths: string[] }>(a).paths));
+handle("space.open", (a) => fileResult(() => spaceActions.open(first<{ path: string }>(a).path)));
+handle("space.save", (a) => fileResult(() => spaceActions.save(first<{ path: string }>(a).path)));
 handle("dialog.retry", (a) => core.retryMessage(first<{ clientMessageId: string }>(a).clientMessageId));
 handle("task.cancel", (a) => core.cancelTask(first<{ taskId: string }>(a).taskId));
 handle("roots.pick", () => roots.pick());

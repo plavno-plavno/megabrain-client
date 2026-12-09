@@ -4,13 +4,22 @@
  * отправки собственных реплик.
  */
 import type { ApprovalRequest, StreamEvent, StreamSnapshot, TaskUpdate } from "@megabrain/contracts";
+import type { Artifact } from "./space-files.js";
 
 export type UserMessageStatus = "sending" | "sent" | "failed";
 
 export type DialogItem =
-  | { readonly kind: "user"; readonly id: string; readonly text: string; readonly status: UserMessageStatus }
+  | { readonly kind: "user"; readonly id: string; readonly text: string; readonly status: UserMessageStatus; readonly attachments?: readonly string[] }
   | { readonly kind: "assistant"; readonly id: string; readonly text: string; readonly final: boolean }
-  | { readonly kind: "tool"; readonly id: string; readonly tool: string; readonly summary?: string; readonly outcome?: "ok" | "failed" | "denied" | "rejected" | "cancelled" }
+  | {
+      readonly kind: "tool";
+      readonly id: string;
+      readonly tool: string;
+      readonly summary?: string;
+      readonly outcome?: "ok" | "failed" | "denied" | "rejected" | "cancelled";
+      /** Сохранённый агентом артефакт: карточка в ленте. */
+      readonly artifact?: Artifact;
+    }
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "notification"; readonly id: string; readonly title: string; readonly body: string; readonly link?: string }
   | { readonly kind: "approval"; readonly id: string };
@@ -28,7 +37,7 @@ export interface DialogState {
 export type DialogEvent =
   | StreamEvent
   | StreamSnapshot
-  | { readonly type: "local.user"; readonly id: string; readonly text: string; readonly status: UserMessageStatus }
+  | { readonly type: "local.user"; readonly id: string; readonly text: string; readonly status: UserMessageStatus; readonly attachments?: readonly string[] }
   | { readonly type: "local.status"; readonly id: string; readonly status: UserMessageStatus };
 
 export const emptyDialog = (): DialogState => ({ items: [], tasks: {}, approvals: {} });
@@ -46,7 +55,10 @@ function upsert(items: readonly DialogItem[], kind: DialogItem["kind"], id: stri
 export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
   switch (e.type) {
     case "local.user":
-      return { ...s, items: upsert(s.items, "user", e.id, () => ({ kind: "user", id: e.id, text: e.text, status: e.status })) };
+      return {
+        ...s,
+        items: upsert(s.items, "user", e.id, () => ({ kind: "user", id: e.id, text: e.text, status: e.status, ...(e.attachments?.length ? { attachments: e.attachments } : {}) })),
+      };
     case "local.status":
       return { ...s, items: s.items.map((x) => (x.kind === "user" && x.id === e.id ? { ...x, status: e.status } : x)) };
     case "assistant.delta":
@@ -66,14 +78,17 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
       return { ...s, items: upsert(s.items, "assistant", e.responseId, () => ({ kind: "assistant", id: e.responseId, text: e.text, final: true })) };
     case "tool.started":
       return { ...s, items: upsert(s.items, "tool", e.toolCallId, () => ({ kind: "tool", id: e.toolCallId, tool: e.tool, ...(e.summary ? { summary: e.summary } : {}) })) };
-    case "tool.finished":
+    case "tool.finished": {
+      const artifact = (e as { artifact?: Artifact }).artifact;
       return {
         ...s,
         items: upsert(s.items, "tool", e.toolCallId, (p) => ({
           ...((p as Extract<DialogItem, { kind: "tool" }>) ?? { kind: "tool", id: e.toolCallId, tool: e.tool }),
           outcome: e.outcome,
+          ...(artifact ? { artifact } : {}),
         })),
       };
+    }
     case "approval.request": {
       const { type: _t, cursor: _c, ...a } = e;
       return { ...s, approvals: { ...s.approvals, [e.requestId]: a }, items: upsert(s.items, "approval", e.requestId, () => ({ kind: "approval", id: e.requestId })) };
@@ -102,7 +117,15 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
     case "stream.snapshot": {
       // Снимок заменяет показанный диалог, ожидающие согласования и статусы задач (спека «Получен снимок диалога»).
       const items: DialogItem[] = e.messages.map((m) =>
-        m.role === "user" ? { kind: "user", id: m.id, text: m.text, status: "sent" } : { kind: "assistant", id: m.id, text: m.text, final: true },
+        m.role === "user"
+          ? {
+              kind: "user",
+              id: m.id,
+              text: m.text,
+              status: "sent",
+              ...((m as { attachments?: string[] }).attachments ? { attachments: (m as { attachments?: string[] }).attachments } : {}),
+            }
+          : { kind: "assistant", id: m.id, text: m.text, final: true },
       );
       const approvals: Record<string, Approval> = {};
       for (const a of e.pendingApprovals) {

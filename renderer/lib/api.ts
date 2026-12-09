@@ -1,8 +1,10 @@
 /** Доступ к API preload. Типы — из общих модулей; вызовов Node.js здесь нет. */
-import type { ApprovalView, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
+import type { ApprovalView, AttachmentEvent, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
+import type { SpaceFile } from "../../src/shared/space-files";
 import type { OpEntry } from "../../src/main/device/oplog";
 
-export type { ApprovalView, LanguageView, OpEntry, UiEvent, UiSnapshot };
+export type { ApprovalView, AttachmentEvent, LanguageView, OpEntry, UiEvent, UiSnapshot };
+export type SpaceFileView = SpaceFile;
 
 export type MailProvider = "google" | "microsoft";
 export interface NotificationSettings {
@@ -21,7 +23,14 @@ export interface MegabrainApi {
   login(): Promise<{ ok: boolean; reason?: { kind: string; message: string } }>;
   logout(): Promise<unknown>;
   getState(): Promise<UiSnapshot>;
-  sendMessage(text: string): Promise<{ clientMessageId: string; sent: boolean }>;
+  sendMessage(text: string, attachments?: string[]): Promise<{ clientMessageId: string; sent: boolean }>;
+  listSpace(prefix?: "inbox/" | "docs/" | "artifacts/"): Promise<Result<SpaceFile[]>>;
+  /** Системный диалог выбора файлов; ход загрузки — событиями `attachment`. */
+  attachFiles(): Promise<string[]>;
+  /** Перетащенные в окно файлы. */
+  attachDropped(files: File[]): Promise<string[]>;
+  openSpaceFile(path: string): Promise<Result<void>>;
+  saveSpaceFile(path: string): Promise<Result<boolean>>;
   retryMessage(id: string): Promise<boolean>;
   cancelTask(taskId: string): Promise<boolean>;
   pickFolder(): Promise<PickResult>;

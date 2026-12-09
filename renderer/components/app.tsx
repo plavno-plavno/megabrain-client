@@ -2,7 +2,8 @@
 
 import { useEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
-import type { AppStatus, RootView } from "../../src/shared/ui";
+import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
+import { ArtifactCard, AttachmentChip, SentAttachments, SpaceFilesPage, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
 import { api, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
@@ -20,8 +21,10 @@ import {
   CircleX,
   FileText,
   FolderOpen,
+  HardDrive,
   ListChecks,
   LogOut,
+  Paperclip,
   MessageSquare,
   Plus,
   RotateCw,
@@ -39,9 +42,11 @@ interface State {
   roots: readonly RootView[];
   filesEnabled: boolean;
   error: string | null;
+  /** Вложения в поле ввода, ещё не отправленные. */
+  attachments: readonly AttachmentEvent[];
 }
 
-type Action = { kind: "snapshot"; s: UiSnapshot } | UiEvent;
+type Action = { kind: "snapshot"; s: UiSnapshot } | UiEvent | { kind: "attachments.remove"; id: string } | { kind: "attachments.clear" };
 
 function reduce(s: State, a: Action): State {
   switch (a.kind) {
@@ -59,6 +64,18 @@ function reduce(s: State, a: Action): State {
       return { ...s, error: a.message };
     case "language":
       return s;
+    case "attachment": {
+      // Событие о вложении, уже убранном пользователем, его не возвращает.
+      const i = s.attachments.findIndex((x) => x.id === a.id);
+      if (i === -1) return a.state === "uploading" || a.state === "failed" ? { ...s, attachments: [...s.attachments, a] } : s;
+      const next = [...s.attachments];
+      next[i] = a;
+      return { ...s, attachments: next };
+    }
+    case "attachments.remove":
+      return { ...s, attachments: s.attachments.filter((x) => x.id !== a.id) };
+    case "attachments.clear":
+      return { ...s, attachments: [] };
   }
 }
 
@@ -82,17 +99,18 @@ const TASK_STATUS: Record<string, string> = {
 };
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 
-type Screen = "dialog" | "folders" | "log" | "settings";
+type Screen = "dialog" | "files" | "folders" | "log" | "settings";
 
 const NAV: readonly { key: Screen; label: string; icon: typeof MessageSquare }[] = [
   { key: "dialog", label: "Диалог", icon: MessageSquare },
+  { key: "files", label: "Файлы", icon: HardDrive },
   { key: "folders", label: "Папки", icon: FolderOpen },
   { key: "log", label: "Журнал", icon: ScrollText },
   { key: "settings", label: "Уведомления", icon: Bell },
 ];
 
 export function App() {
-  const [s, dispatch] = useReducer(reduce, { status: null, dialog: emptyDialog(), roots: [], filesEnabled: true, error: null });
+  const [s, dispatch] = useReducer(reduce, { status: null, dialog: emptyDialog(), roots: [], filesEnabled: true, error: null, attachments: [] });
   const t = useT();
   const [screen, setScreen] = useState<Screen>("dialog");
   // Переход после входа: экран входа «разлетается» (leaving), затем интерфейс проявляется (entered).
@@ -217,7 +235,17 @@ export function App() {
           </Banner>
         ) : null}
         <div key={screen} className="anim-fade min-h-0 flex-1">
-          {screen === "dialog" ? <Dialog dialog={s.dialog} onSetupNotifications={() => setScreen("settings")} /> : null}
+          {screen === "dialog" ? (
+            <Dialog
+              dialog={s.dialog}
+              attachments={s.attachments}
+              online={s.status.connection === "online"}
+              onRemoveAttachment={(id) => dispatch({ kind: "attachments.remove", id })}
+              onSent={() => dispatch({ kind: "attachments.clear" })}
+              onSetupNotifications={() => setScreen("settings")}
+            />
+          ) : null}
+          {screen === "files" ? <SpaceFilesPage online={s.status.connection === "online"} /> : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
@@ -376,9 +404,28 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
 
 const SUGGESTIONS = ["Что у меня запланировано на сегодня?", "Найди в моих папках договор с «Ромашкой»", "Следи за страницей поставщика и сообщи об изменениях"];
 
-function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetupNotifications: () => void }) {
+function Dialog({
+  dialog,
+  attachments,
+  online,
+  onRemoveAttachment,
+  onSent,
+  onSetupNotifications,
+}: {
+  dialog: DialogState;
+  attachments: readonly AttachmentEvent[];
+  online: boolean;
+  onRemoveAttachment: (id: string) => void;
+  onSent: () => void;
+  onSetupNotifications: () => void;
+}) {
   const t = useT();
   const [text, setText] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const files = useSpaceFileActions(setFileMsg);
+  const uploading = attachments.some((a) => a.state === "uploading");
+  const ready = attachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
   const end = useRef<HTMLDivElement>(null);
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
   const openLink = (url: string) => void api()?.openLink(url);
@@ -389,10 +436,17 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
   }, [dialog.items.length]);
 
   const send = (q: string) => {
-    const v = q.trim();
-    if (!v) return;
+    const v = q.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
+    if (!v || uploading) return;
     setText("");
-    void api()?.sendMessage(v);
+    void api()?.sendMessage(v, ready.length > 0 ? ready : undefined);
+    if (attachments.length > 0) onSent();
+  };
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const list = Array.from(e.dataTransfer.files);
+    if (list.length > 0 && online) void api()?.attachDropped(list);
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -442,6 +496,7 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
                       <div key={`u-${it.id}`} className="anim-rise flex justify-end">
                         <div className="max-w-[80%] rounded-3xl bg-secondary px-5 py-2.5 text-[15px] leading-relaxed" data-testid="msg-user" data-status={it.status}>
                           <p className="whitespace-pre-wrap">{it.text}</p>
+                          {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={files.open} /> : null}
                           {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
                           {it.status === "failed" ? (
                             <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
@@ -466,6 +521,10 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
                       </div>
                     );
                   case "tool":
+                    if (it.artifact && it.outcome === "ok") {
+                      const path = it.artifact.path;
+                      return <ArtifactCard key={`t-${it.id}`} title={it.artifact.title} path={path} onOpen={() => files.open(path)} onSave={() => files.save(path)} />;
+                    }
                     return (
                       <div
                         key={`t-${it.id}`}
@@ -556,8 +615,48 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
           )}
         </div>
       </div>
-      <form onSubmit={submit} className="mx-auto w-full max-w-3xl px-6 pb-5">
-        <div className="flex items-end gap-3 rounded-3xl border border-input bg-card px-5 pt-4 pb-3 transition-[border-color,box-shadow] duration-500 focus-within:border-white/60 focus-within:shadow-[0_0_0_4px_rgb(255_255_255/0.04)]">
+      <form
+        onSubmit={submit}
+        className="mx-auto w-full max-w-3xl px-6 pb-5"
+        onDragOver={(e) => {
+          if (Array.from(e.dataTransfer.types).includes("Files")) {
+            e.preventDefault();
+            setDragging(true);
+          }
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={onDrop}
+        data-testid="composer"
+      >
+        {fileMsg ? (
+          <p className="mb-2 text-xs text-red-300" data-testid="file-msg">
+            {fileMsg}
+          </p>
+        ) : null}
+        {attachments.length > 0 ? (
+          <div className="mb-2 flex flex-wrap gap-2" data-testid="attachments">
+            {attachments.map((a) => (
+              <AttachmentChip key={a.id} a={a} onRemove={() => onRemoveAttachment(a.id)} />
+            ))}
+          </div>
+        ) : null}
+        <div
+          className={cn(
+            "flex items-end gap-3 rounded-3xl border border-input bg-card px-5 pt-4 pb-3 transition-[border-color,box-shadow] duration-500 focus-within:border-white/60 focus-within:shadow-[0_0_0_4px_rgb(255_255_255/0.04)]",
+            dragging && "border-white/70 shadow-[0_0_0_4px_rgb(255_255_255/0.08)]",
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => void api()?.attachFiles()}
+            disabled={!online || attachments.length >= 10}
+            data-testid="attach"
+            title={t("Приложить файлы")}
+            aria-label={t("Приложить файлы")}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-500 hover:bg-white hover:text-black disabled:opacity-30"
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -565,7 +664,7 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
               if (e.key === "Enter" && !e.shiftKey) submit(e);
             }}
             rows={4}
-            placeholder={t("Напишите помощнику…")}
+            placeholder={dragging ? t("Отпустите, чтобы приложить файлы") : t("Напишите помощнику…")}
             className="max-h-72 min-h-28 flex-1 resize-none self-stretch bg-transparent align-top text-[15px] leading-7 outline-none placeholder:text-muted-foreground"
             data-testid="input"
           />
@@ -573,13 +672,13 @@ function Dialog({ dialog, onSetupNotifications }: { dialog: DialogState; onSetup
             type="submit"
             data-testid="send"
             aria-label={t("Отправить")}
-            disabled={text.trim() === ""}
+            disabled={uploading || (text.trim() === "" && ready.length === 0)}
             className="group grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-black transition-[transform,opacity] duration-500 [transition-timing-function:var(--ease-out)] hover:scale-110 active:scale-95 disabled:scale-90 disabled:opacity-25"
           >
             <ArrowUp className="h-4 w-4 transition-transform duration-500 group-hover:-translate-y-0.5" />
           </button>
         </div>
-        <p className="mt-2 text-center text-xs text-muted-foreground/70">{t("Enter — отправить, Shift+Enter — новая строка")}</p>
+        <p className="mt-2 text-center text-xs text-muted-foreground/70">{t("Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.")}</p>
       </form>
     </div>
   );
