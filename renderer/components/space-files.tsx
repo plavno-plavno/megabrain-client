@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, ExternalLink, FileText, Inbox, Paperclip, RotateCw, Sparkles, Upload, X } from "lucide-react";
+import { Download, ExternalLink, FileImage, FileSpreadsheet, FileText, Inbox, Paperclip, Presentation, RotateCw, Sparkles, Upload, X } from "lucide-react";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -114,6 +114,15 @@ export function ArtifactCard({ title, path, onOpen, onSave }: { title: string; p
   );
 }
 
+/** Значок по типу файла. */
+function fileIcon(f: SpaceFileView): typeof FileText {
+  if (f.author.agent) return Sparkles;
+  if (/spreadsheet|excel|csv/.test(f.mediaType) || /\.(xlsx?|csv)$/i.test(f.path)) return FileSpreadsheet;
+  if (f.mediaType.startsWith("image/")) return FileImage;
+  if (/presentation|powerpoint/.test(f.mediaType) || /\.pptx?$/i.test(f.path)) return Presentation;
+  return FileText;
+}
+
 const SECTIONS: readonly { prefix: "inbox/" | "docs/" | "artifacts/"; label: string; icon: typeof Inbox }[] = [
   { prefix: "inbox/", label: "Входящие", icon: Inbox },
   { prefix: "artifacts/", label: "Результаты агентов", icon: Sparkles },
@@ -154,37 +163,39 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
 
   return (
     <Page testId="space-files" title={t("Файлы")} lead={t("Ваше пространство на платформе: загруженные файлы и результаты работы агентов.")}>
-      <div className="flex flex-wrap items-center gap-2">
-        {SECTIONS.map(({ prefix, label, icon: Icon }) => (
-          <button
-            key={prefix}
-            type="button"
-            onClick={() => setSection(prefix)}
-            data-testid={`space-section-${prefix.slice(0, -1)}`}
-            aria-pressed={section === prefix}
-            className={cn(
-              "inline-flex h-9 items-center gap-2 rounded-full border px-4 text-sm transition-colors duration-500",
-              section === prefix ? "border-white bg-white text-black" : "border-input text-foreground/70 hover:text-foreground",
-            )}
-          >
-            <Icon className="h-4 w-4" /> {t(label)}
-          </button>
-        ))}
-        <span className="ms-auto flex gap-2">
-          <Button variant="outline" onClick={load} disabled={!online} data-testid="space-refresh" aria-label={t("Обновить")}>
-            <RotateCw className="h-3.5 w-3.5" />
-          </Button>
-          <Button onClick={() => void api()?.attachFiles()} disabled={!online} data-testid="space-upload">
-            <Upload className="h-4 w-4" /> {t("Загрузить")}
-          </Button>
-        </span>
+      <div className="flex items-center gap-2">
+        <div role="tablist" className="flex min-w-0 flex-1 flex-wrap gap-1">
+          {SECTIONS.map(({ prefix, label, icon: Icon }) => (
+            <button
+              key={prefix}
+              type="button"
+              role="tab"
+              onClick={() => setSection(prefix)}
+              data-testid={`space-section-${prefix.slice(0, -1)}`}
+              aria-pressed={section === prefix}
+              aria-selected={section === prefix}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors duration-500",
+                section === prefix ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" /> {t(label)}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={load}
+          disabled={!online}
+          data-testid="space-refresh"
+          title={t("Обновить")}
+          aria-label={t("Обновить")}
+          className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-180 hover:bg-white hover:text-black disabled:pointer-events-none disabled:opacity-40"
+        >
+          <RotateCw className="h-4 w-4" />
+        </button>
       </div>
       {!online ? <p className="text-sm text-muted-foreground">{t("Нет связи с сервером: файлы недоступны.")}</p> : null}
-      {msg ? (
-        <p className="text-sm text-red-300" data-testid="space-msg">
-          {msg}
-        </p>
-      ) : null}
       <ul className="overflow-hidden rounded-2xl border border-border bg-card">
         {files === null && online ? (
           <li className="flex justify-center px-5 py-6">
@@ -196,29 +207,52 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
             {t("Здесь пока пусто.")}
           </li>
         ) : null}
-        {files?.map((f) => (
-          <li key={f.path} className="row-hover flex items-center gap-4 border-b border-border px-5 py-3 last:border-b-0" data-testid="space-file">
-            <span className="row-thumb grid h-9 w-9 shrink-0 place-items-center rounded-full bg-accent">
-              <FileText className="h-4 w-4 text-muted-foreground" />
-            </span>
-            <div className="row-title min-w-0 flex-1">
-              <p className="truncate text-sm font-medium" title={f.path}>
-                {fileName(f.path)}
-              </p>
-              <p className="truncate text-xs text-muted-foreground">
-                {formatSize(f.size, t)} · {new Date(f.createdAt).toLocaleString(locale)}
-                {f.author.agent ? ` · ${t("агент {agent}", { agent: f.author.agent })}` : ""}
-              </p>
-            </div>
-            <Button variant="outline" onClick={() => actions.open(f.path)} data-testid="space-open">
-              <ExternalLink className="h-3.5 w-3.5" /> {t("Открыть")}
-            </Button>
-            <Button variant="outline" onClick={() => actions.save(f.path)} data-testid="space-save">
-              <Download className="h-3.5 w-3.5" /> {t("Сохранить")}
-            </Button>
-          </li>
-        ))}
+        {files?.map((f) => {
+          const Icon = fileIcon(f);
+          return (
+            <li key={f.path} className="row-hover flex items-center gap-2 border-b border-border pe-3 last:border-b-0" data-testid="space-file">
+              <button
+                type="button"
+                onClick={() => actions.open(f.path)}
+                data-testid="space-open"
+                title={t("Открыть")}
+                className="flex min-w-0 flex-1 items-center gap-4 py-3 ps-5 text-start"
+              >
+                <span className={cn("row-thumb grid h-9 w-9 shrink-0 place-items-center rounded-full", f.author.agent ? "bg-brand/20" : "bg-accent")}>
+                  <Icon className={cn("h-4 w-4", f.author.agent ? "text-brand" : "text-muted-foreground")} />
+                </span>
+                <span className="row-title min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium" title={f.path}>
+                    {fileName(f.path)}
+                  </span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {formatSize(f.size, t)} · {new Date(f.createdAt).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
+                    {f.author.agent ? ` · ${t("агент {agent}", { agent: f.author.agent })}` : ""}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => actions.save(f.path)}
+                data-testid="space-save"
+                title={t("Сохранить")}
+                aria-label={t("Сохранить")}
+                className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-white hover:text-black"
+              >
+                <Download className="h-4 w-4" />
+              </button>
+            </li>
+          );
+        })}
       </ul>
+      {msg ? (
+        <p className="text-sm text-red-300" data-testid="space-msg">
+          {msg}
+        </p>
+      ) : null}
+      <Button onClick={() => void api()?.attachFiles()} disabled={!online} data-testid="space-upload">
+        <Upload className="h-4 w-4" /> {t("Загрузить")}
+      </Button>
     </Page>
   );
 }
