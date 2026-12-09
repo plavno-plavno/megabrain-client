@@ -25,6 +25,9 @@ import { createSecureWindow, openExternalSafe } from "./window.js";
 
 if (process.env.MB_USER_DATA) app.setPath("userData", process.env.MB_USER_DATA);
 app.enableSandbox();
+// Linux: системный диалог выбора файлов — GTK, а не портал XDG. Портал GNOME зависает на выборе файла
+// (журнал: xdg-desktop-portal-gnome убит, «Request cancelled by user»), и приложить файл нельзя.
+if (process.platform === "linux") app.commandLine.appendSwitch("xdg-portal-required-version", "999");
 
 const E2E = process.env.MB_E2E === "1";
 // Один экземпляр: ссылка возврата из SSO (`megabrain://auth/callback`) приходит в уже запущенное приложение.
