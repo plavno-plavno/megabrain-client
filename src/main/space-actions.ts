@@ -58,7 +58,11 @@ export class SpaceActions {
       this.d.emit({ kind: "attachment", id, name, size, state: "uploading" });
       void this.d.files.upload(p, size).then(
         (f) => this.d.emit({ kind: "attachment", id, name, size: f.size, state: "ready", path: f.path }),
-        (e: unknown) => this.d.emit({ kind: "attachment", id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" }),
+        (e: unknown) => {
+          // В журнал — только код и сообщение сервера или исполнителя: ни пути, ни содержимого файла.
+          console.warn(`[attach] upload failed: ${e instanceof SpaceFilesError ? e.code : "failed"}: ${e instanceof Error ? e.message : String(e)}`);
+          this.d.emit({ kind: "attachment", id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" });
+        },
       );
     }
     return ids;
