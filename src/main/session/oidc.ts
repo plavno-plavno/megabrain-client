@@ -28,14 +28,18 @@ export interface OidcLoginOptions {
   readonly timeoutMs?: number;
   /** Язык страницы входа cortex (OIDC `ui_locales`) — текущий язык приложения. */
   readonly uiLocale?: () => string | undefined;
+  /** Как часто спрашивать cortex о результате входа (`/oauth/handoff`), мс; 0 — не спрашивать. */
+  readonly pollMs?: number;
+  readonly fetch?: typeof fetch;
 }
 
 /**
  * Authorization Code + PKCE через системный браузер. Возврат приходит в main как ссылка `megabrain://auth/callback`
- * (`open-url` или аргументы второго экземпляра) и передаётся в `deliver`.
+ * (`open-url` или аргументы второго экземпляра) и передаётся в `deliver`, а если браузер приложение не открыл —
+ * опросом `/oauth/handoff`: что придёт первым.
  */
 export class OidcLogin {
-  private pending: { state: string; verifier: string; resolve: (code: string) => void; reject: (e: LoginError) => void; timer: NodeJS.Timeout } | undefined;
+  private pending: { state: string; verifier: string; resolve: (code: string) => void; reject: (e: LoginError) => void; timer: NodeJS.Timeout; poll?: NodeJS.Timeout } | undefined;
 
   constructor(private readonly o: OidcLoginOptions) {}
 
@@ -64,7 +68,39 @@ export class OidcLogin {
       this.pending = { state, verifier, resolve, reject, timer };
     });
     await this.o.openBrowser(url.toString());
+    this.schedulePoll(state);
     return { code: await code, verifier };
+  }
+
+  /**
+   * Результат входа без ссылки `megabrain://`: браузер не всегда открывает приложение по схеме (Chrome
+   * молча блокирует переход). Cortex отдаёт код один раз по `state`; без PKCE-верификатора код бесполезен.
+   * Слушающих портов у приложения при этом нет.
+   */
+  private schedulePoll(state: string): void {
+    const every = this.o.pollMs ?? 1000;
+    const p = this.pending;
+    if (every <= 0 || !p || p.state !== state) return;
+    p.poll = setTimeout(() => void this.pollOnce(state).finally(() => this.schedulePoll(state)), every);
+  }
+
+  private async pollOnce(state: string): Promise<void> {
+    let body: { code?: string; state?: string; error?: string; error_description?: string };
+    try {
+      const res = await (this.o.fetch ?? fetch)(new URL("/oauth/handoff", this.o.cortexUrl), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client_id: OIDC_CLIENT_ID, state }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return; // вход не завершён или cortex без передачи — ждём ссылку возврата
+      body = (await res.json()) as typeof body;
+    } catch {
+      return;
+    }
+    if (this.pending?.state !== state || body.state !== state) return;
+    if (body.error) this.finish(new LoginError(body.error === "access_denied" ? "denied" : "failed", body.error_description || "Вход отклонён службой SSO"));
+    else if (body.code) this.finish(body.code);
   }
 
   /** Ссылка возврата из браузера; false — не наша или не ожидалась. */
@@ -98,6 +134,7 @@ export class OidcLogin {
     if (!p) return;
     this.pending = undefined;
     clearTimeout(p.timer);
+    clearTimeout(p.poll);
     if (typeof r === "string") p.resolve(r);
     else p.reject(r);
   }
