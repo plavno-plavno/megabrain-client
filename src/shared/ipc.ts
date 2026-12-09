@@ -56,6 +56,7 @@ export const MAIN_INVOKE = {
   "conversations.list": z.tuple([]),
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
   "space.save": z.tuple([z.object({ path: spacePath }).strict()]),
+  "space.delete": z.tuple([z.object({ path: spacePath }).strict()]),
   /** Открыть ссылку из диалога во внешнем браузере (только http/https). */
   "link.open": z.tuple([z.object({ url: z.string().url().max(4096) }).strict()]),
 } as const;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, ExternalLink, FileImage, FileSpreadsheet, FileText, Inbox, Paperclip, Presentation, RotateCw, Sparkles, Upload, X } from "lucide-react";
+import { Download, ExternalLink, FileImage, FileSpreadsheet, FileText, Inbox, Paperclip, Presentation, RotateCw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -136,6 +136,21 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
   const [files, setFiles] = useState<SpaceFileView[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const actions = useSpaceFileActions(setMsg);
+  /** Файл, удаление которого ждёт подтверждения в его строке, и файл, который удаляется сейчас. */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const remove = (path: string) => {
+    setDeleting(path);
+    setMsg(null);
+    void api()
+      ?.deleteSpaceFile(path)
+      .then((r) => {
+        setDeleting(null);
+        setConfirming(null);
+        if (r.ok) setFiles((prev) => prev?.filter((x) => x.path !== path) ?? prev);
+        else setMsg(t("Не удалось удалить файл."));
+      });
+  };
   const load = useCallback(() => {
     setFiles(null);
     setMsg(null);
@@ -160,6 +175,7 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
       }),
     [load, section],
   );
+  useEffect(() => setConfirming(null), [section]);
 
   return (
     <Page testId="space-files" title={t("Файлы")} lead={t("Ваше пространство на платформе: загруженные файлы и результаты работы агентов.")}>
@@ -231,16 +247,41 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
                   </span>
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => actions.save(f.path)}
-                data-testid="space-save"
-                title={t("Сохранить")}
-                aria-label={t("Сохранить")}
-                className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-white hover:text-black"
-              >
-                <Download className="h-4 w-4" />
-              </button>
+              {confirming === f.path ? (
+                <span className="anim-rise flex shrink-0 items-center gap-2" data-testid="space-delete-confirm">
+                  <span className="text-xs text-muted-foreground">{t("Удалить файл?")}</span>
+                  <Button variant="destructive" onClick={() => remove(f.path)} disabled={deleting !== null} data-testid="space-delete-yes">
+                    {deleting === f.path ? <SpiralMark spin className="h-3.5 w-3.5" /> : t("Удалить")}
+                  </Button>
+                  <Button variant="ghost" onClick={() => setConfirming(null)} disabled={deleting !== null} data-testid="space-delete-no">
+                    {t("Отмена")}
+                  </Button>
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => actions.save(f.path)}
+                    data-testid="space-save"
+                    title={t("Сохранить")}
+                    aria-label={t("Сохранить")}
+                    className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-white hover:text-black"
+                  >
+                    <Download className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirming(f.path)}
+                    disabled={!online}
+                    data-testid="space-delete"
+                    title={t("Удалить")}
+                    aria-label={t("Удалить")}
+                    className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-red-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </>
+              )}
             </li>
           );
         })}

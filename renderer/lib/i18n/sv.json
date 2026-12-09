@@ -195,5 +195,8 @@
   "Диалоги": "Samtal",
   "Новый диалог": "Nytt samtal",
   "Дождитесь ответа помощника, затем переключайтесь.": "Vänta på assistentens svar och byt sedan.",
-  "Не удалось переключить диалог.": "Det gick inte att byta samtal."
+  "Не удалось переключить диалог.": "Det gick inte att byta samtal.",
+  "Удалить": "Ta bort",
+  "Удалить файл?": "Ta bort filen?",
+  "Не удалось удалить файл.": "Det gick inte att ta bort filen."
 }

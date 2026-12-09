@@ -58,6 +58,20 @@ function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; execut
 }
 
 describe("conversation: Файлы и вложения", () => {
+  it("conversation: Пользователь удаляет файл — files.delete по requestId, ошибка шлюза доходит с кодом, путь проверяет IPC", async () => {
+    const { sf, sent } = harness({
+      reply: (m) =>
+        m.path === "inbox/gone.pdf"
+          ? { type: "error", code: "not_found", message: "file not found", ref: m.requestId }
+          : { type: "files.deleted", requestId: m.requestId, path: m.path },
+    });
+    await sf.delete("inbox/offer.pdf");
+    expect(sent[0]).toMatchObject({ type: "files.delete", path: "inbox/offer.pdf" });
+    await expect(sf.delete("inbox/gone.pdf")).rejects.toMatchObject({ code: "not_found" });
+    expect(() => validateInvoke(MAIN_INVOKE, "space.delete", [{ path: "inbox/offer.pdf" }])).not.toThrow();
+    expect(() => validateInvoke(MAIN_INVOKE, "space.delete", [{ path: ".derived/inbox/offer.pdf.txt" }])).toThrow(IpcValidationError);
+  });
+
   it("conversation: Пользователь прикладывает файл — ссылка, отправка исполнителем, текст документа, подтверждение", async () => {
     const { sf, sent, runs } = harness();
     const f = await sf.upload("/home/u/Документы/offer.pdf", 3);

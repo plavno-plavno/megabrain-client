@@ -313,6 +313,7 @@ handle("space.attachPick", () => spaceActions.attachPicked());
 handle("space.attachPaths", (a) => spaceActions.attachPaths(first<{ paths: string[] }>(a).paths));
 handle("space.open", (a) => fileResult(() => spaceActions.open(first<{ path: string }>(a).path)));
 handle("space.save", (a) => fileResult(() => spaceActions.save(first<{ path: string }>(a).path)));
+handle("space.delete", (a) => fileResult(() => spaceFiles.delete(first<{ path: string }>(a).path)));
 handle("conversations.list", () => fileResult(() => conversations.list()));
 handle("conversations.switch", (a) =>
   fileResult(async () => {

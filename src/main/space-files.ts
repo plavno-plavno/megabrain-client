@@ -99,6 +99,11 @@ export class SpaceFiles {
     return (await this.request({ type: "files.list", ...(prefix ? { prefix } : {}) }, "files.listing")).files;
   }
 
+  /** Удалить файл пространства; прежние версии остаются на сервере. */
+  async delete(path: string): Promise<void> {
+    await this.request({ type: "files.delete", path }, "files.deleted");
+  }
+
   async downloadUrl(path: string): Promise<string> {
     return (await this.request({ type: "files.download", path }, "files.download.ready")).url;
   }

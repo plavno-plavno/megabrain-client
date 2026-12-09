@@ -30,6 +30,7 @@ export const FilesReply = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("files.uploaded"), requestId, file: SpaceFile }),
   z.object({ type: z.literal("files.download.ready"), requestId, url: z.string().url().max(4096), expiresAt: z.string().max(40) }),
+  z.object({ type: z.literal("files.deleted"), requestId, path: z.string().max(1024) }),
 ]);
 export type FilesReply = z.infer<typeof FilesReply>;
 

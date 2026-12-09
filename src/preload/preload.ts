@@ -21,6 +21,7 @@ const api = {
   /** Сделать диалог текущим; без идентификатора — начать новый. */
   switchConversation: (conversationId?: string) => invoke("conversations.switch", conversationId ? { conversationId } : {}),
   saveSpaceFile: (path: string) => invoke("space.save", { path }),
+  deleteSpaceFile: (path: string) => invoke("space.delete", { path }),
   retryMessage: (clientMessageId: string) => invoke("dialog.retry", { clientMessageId }),
   cancelTask: (taskId: string) => invoke("task.cancel", { taskId }),
   pickFolder: () => invoke("roots.pick"),

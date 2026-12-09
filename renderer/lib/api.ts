@@ -37,6 +37,8 @@ export interface MegabrainApi {
   /** Сделать диалог текущим; без идентификатора — начать новый. Лента меняется событием `dialog`. */
   switchConversation(conversationId?: string): Promise<Result<{ conversationId: string }>>;
   saveSpaceFile(path: string): Promise<Result<boolean>>;
+  /** Удалить файл пространства (после подтверждения в интерфейсе). */
+  deleteSpaceFile(path: string): Promise<Result<void>>;
   retryMessage(id: string): Promise<boolean>;
   cancelTask(taskId: string): Promise<boolean>;
   pickFolder(): Promise<PickResult>;

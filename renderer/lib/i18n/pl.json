@@ -195,5 +195,8 @@
   "Диалоги": "Rozmowy",
   "Новый диалог": "Nowa rozmowa",
   "Дождитесь ответа помощника, затем переключайтесь.": "Poczekaj na odpowiedź asystenta, a potem przełącz.",
-  "Не удалось переключить диалог.": "Nie udało się przełączyć rozmowy."
+  "Не удалось переключить диалог.": "Nie udało się przełączyć rozmowy.",
+  "Удалить": "Usuń",
+  "Удалить файл?": "Usunąć plik?",
+  "Не удалось удалить файл.": "Nie udało się usunąć pliku."
 }
