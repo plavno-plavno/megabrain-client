@@ -191,5 +191,9 @@
   "файл в закрытом расположении": "file is in a protected location",
   "файл не найден": "file not found",
   "файл слишком большой": "file is too large",
-  "хранилище недоступно": "storage is unavailable"
+  "хранилище недоступно": "storage is unavailable",
+  "Диалоги": "Conversations",
+  "Новый диалог": "New conversation",
+  "Дождитесь ответа помощника, затем переключайтесь.": "Wait for the assistant to answer, then switch.",
+  "Не удалось переключить диалог.": "Could not switch the conversation."
 }

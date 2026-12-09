@@ -3,6 +3,7 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
+import { ConversationsNav } from "@/components/conversations";
 import { ArtifactCard, AttachmentChip, SentAttachments, SpaceFilesPage, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
 import { api, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
@@ -58,6 +59,8 @@ function reduce(s: State, a: Action): State {
       return { ...s, dialog: applyDialogEvent(s.dialog, a.event) };
     case "dialog.reset":
       return { ...s, dialog: emptyDialog() };
+    case "conversations":
+      return s;
     case "roots":
       return { ...s, roots: a.roots, filesEnabled: a.filesEnabled };
     case "error":
@@ -188,21 +191,24 @@ export function App() {
             </button>
           ))}
         </nav>
-        <div className="mt-6 min-h-0 flex-1 overflow-y-auto px-2">
-          <p className="px-3 pb-1 text-xs text-muted-foreground">{t("Активные задачи")}</p>
-          {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground/70">{t("Нет задач в работе")}</p> : null}
-          {active.map((k) => (
-            <button
-              key={k.taskId}
-              type="button"
-              onClick={() => setScreen("dialog")}
-              className="row-hover anim-rise flex w-full items-center gap-2 truncate rounded-lg px-3 py-1.5 text-start text-sm text-foreground/75 hover:text-foreground"
-              title={k.title}
-            >
-              {k.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <SpiralMark spin className="h-3.5 w-3.5" />}
-              <span className="row-title truncate">{k.title}</span>
-            </button>
-          ))}
+        <div className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-3">
+          <ConversationsNav online={s.status.connection === "online"} onOpen={() => setScreen("dialog")} />
+          <div>
+            <p className="px-3 pb-1 text-xs text-muted-foreground">{t("Активные задачи")}</p>
+            {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground/70">{t("Нет задач в работе")}</p> : null}
+            {active.map((k) => (
+              <button
+                key={k.taskId}
+                type="button"
+                onClick={() => setScreen("dialog")}
+                className="row-hover anim-rise flex w-full items-center gap-2 truncate rounded-lg px-3 py-1.5 text-start text-sm text-foreground/75 hover:text-foreground"
+                title={k.title}
+              >
+                {k.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <SpiralMark spin className="h-3.5 w-3.5" />}
+                <span className="row-title truncate">{k.title}</span>
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex items-center gap-3 border-t border-border px-3 py-3">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand/20 text-sm font-medium text-brand">{(email[0] ?? "?").toUpperCase()}</span>

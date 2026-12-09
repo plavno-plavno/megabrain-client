@@ -53,6 +53,8 @@ export const MAIN_INVOKE = {
   /** Пути перетащенных файлов: их вычисляет preload из объектов File события drop, renderer пути не задаёт. */
   "space.attachPaths": z.tuple([z.object({ paths: z.array(z.string().min(1).max(4096)).min(1).max(10) }).strict()]),
   "space.open": z.tuple([z.object({ path: spacePath }).strict()]),
+  "conversations.list": z.tuple([]),
+  "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
   "space.save": z.tuple([z.object({ path: spacePath }).strict()]),
   /** Открыть ссылку из диалога во внешнем браузере (только http/https). */
   "link.open": z.tuple([z.object({ url: z.string().url().max(4096) }).strict()]),

@@ -12,6 +12,7 @@ import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
 import { SpaceActions } from "./space-actions.js";
 import { SpaceFiles, SpaceFilesError } from "./space-files.js";
+import { Conversations, ConversationsError } from "./conversations.js";
 import { tr } from "./i18n.js";
 import { LanguageService } from "./language.js";
 import { fileCursorStore } from "./gateway/cursor-store.js";
@@ -185,7 +186,7 @@ const pipeline = new DevicePipeline({
 
 // Файлы пространства: запросы идут по соединению со шлюзом, сам файл читает исполнитель.
 const spaceFiles = new SpaceFiles({
-  send: (m) => core.sendFiles(m),
+  send: (m) => core.sendRequest(m),
   executor: { request: (m) => executor.request(m) },
   uploadFileTypes: () => session.snapshot().policy?.uploadFileTypes,
 });
@@ -207,8 +208,32 @@ const spaceActions = new SpaceActions({
   openPath: (p) => shell.openPath(p),
 });
 
+// Диалоги пользователя: смену текущего диалога (здесь или на другом устройстве) показывает лента.
+let refreshing: Promise<void> | undefined;
+let refreshAgain = false;
+/** Показать текущий диалог с сервера; повторные события во время запроса сливаются в один повтор. */
+function refreshConversation(): void {
+  if (refreshing) {
+    refreshAgain = true;
+    return;
+  }
+  refreshing = conversations
+    .current()
+    .then((r) => core.showConversation(r.messages))
+    .catch(() => undefined)
+    .finally(() => {
+      refreshing = undefined;
+      if (refreshAgain) {
+        refreshAgain = false;
+        refreshConversation();
+      }
+    });
+}
+const conversations = new Conversations({ send: (m) => core.sendRequest(m), onSwitched: refreshConversation });
+
 const core: ClientCore = new ClientCore({
   files: spaceFiles,
+  conversations,
   gatewayUrl: CONFIG.gatewayUrl,
   ...(CONFIG.gatewayCa ? { gatewayCa: CONFIG.gatewayCa } : {}),
   session,
@@ -276,7 +301,8 @@ const fileResult = async <T>(fn: () => Promise<T>) => {
   try {
     return { ok: true as const, value: await fn() };
   } catch (e) {
-    return { ok: false as const, error: { code: e instanceof SpaceFilesError ? e.code : "failed", message: e instanceof Error ? e.message : "failed" } };
+    const code = e instanceof SpaceFilesError || e instanceof ConversationsError ? e.code : "failed";
+    return { ok: false as const, error: { code, message: e instanceof Error ? e.message : "failed" } };
   }
 };
 handle("space.list", (a) => fileResult(() => spaceFiles.list(first<{ prefix?: string }>(a).prefix)));
@@ -284,6 +310,15 @@ handle("space.attachPick", () => spaceActions.attachPicked());
 handle("space.attachPaths", (a) => spaceActions.attachPaths(first<{ paths: string[] }>(a).paths));
 handle("space.open", (a) => fileResult(() => spaceActions.open(first<{ path: string }>(a).path)));
 handle("space.save", (a) => fileResult(() => spaceActions.save(first<{ path: string }>(a).path)));
+handle("conversations.list", () => fileResult(() => conversations.list()));
+handle("conversations.switch", (a) =>
+  fileResult(async () => {
+    const id = first<{ conversationId?: string }>(a).conversationId;
+    const r = await conversations.switchTo(id);
+    core.showConversation(r.messages);
+    return { conversationId: r.conversationId };
+  }),
+);
 handle("dialog.retry", (a) => core.retryMessage(first<{ clientMessageId: string }>(a).clientMessageId));
 handle("task.cancel", (a) => core.cancelTask(first<{ taskId: string }>(a).taskId));
 handle("roots.pick", () => roots.pick());

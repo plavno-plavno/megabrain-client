@@ -191,5 +191,9 @@
   "файл в закрытом расположении": "filen ligger på en skyddad plats",
   "файл не найден": "filen hittades inte",
   "файл слишком большой": "filen är för stor",
-  "хранилище недоступно": "lagringen är inte tillgänglig"
+  "хранилище недоступно": "lagringen är inte tillgänglig",
+  "Диалоги": "Samtal",
+  "Новый диалог": "Nytt samtal",
+  "Дождитесь ответа помощника, затем переключайтесь.": "Vänta på assistentens svar och byt sedan.",
+  "Не удалось переключить диалог.": "Det gick inte att byta samtal."
 }

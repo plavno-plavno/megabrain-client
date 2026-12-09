@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PROTOCOL_VERSION, type ClientHello, type ClientMessage, type LocalToolName, type ServerMessage } from "@megabrain/contracts";
 import { applyDialogEvent, emptyDialog, pendingApprovals, type Approval, type DialogEvent, type DialogState } from "../shared/dialog.js";
+import type { ShownMessage } from "../shared/conversations.js";
 import type { AppStatus, UiEvent } from "../shared/ui.js";
 import { GatewayConnection, type ConnectionStatus } from "./gateway/connection.js";
 import type { CursorStore } from "./gateway/cursor-store.js";
@@ -37,6 +38,13 @@ export interface DeviceCallHandler {
   abortAll(reason: string): void;
 }
 
+/** Ответы на запросы вне потока диалога (`files.*`, `conversations.*`) и их ошибки. */
+export interface RequestChannel {
+  onRaw(raw: unknown): boolean;
+  onError(e: { code: string; message: string; ref?: string }): boolean;
+  abortAll(reason: string): void;
+}
+
 export interface ClientCoreOptions {
   readonly gatewayUrl: string;
   readonly gatewayCa?: string;
@@ -47,11 +55,9 @@ export interface ClientCoreOptions {
   readonly device: DeviceCallHandler;
   readonly backoff?: { readonly baseMs?: number; readonly maxMs?: number };
   /** Ответы и ошибки файловых запросов (`files.*`). */
-  readonly files?: {
-    onRaw(raw: unknown): boolean;
-    onError(e: { code: string; message: string; ref?: string }): boolean;
-    abortAll(reason: string): void;
-  };
+  readonly files?: RequestChannel;
+  /** Диалоги пользователя (`conversations.*`, событие `conversation.switched`). */
+  readonly conversations?: RequestChannel;
 }
 
 /**
@@ -96,9 +102,9 @@ export class ClientCore {
       hello: () => this.hello(deviceId),
       cursor: this.o.cursorFor(s.account),
       onMessage: (m) => this.onServerMessage(m),
-      ...(this.o.files ? { onRaw: (raw: unknown) => this.o.files?.onRaw(raw) ?? false } : {}),
+      onRaw: (raw: unknown) => this.channels().some((c) => c.onRaw(raw)),
       onStatus: (st) => {
-        if (st.state !== "online") this.o.files?.abortAll("connection lost");
+        if (st.state !== "online") for (const c of this.channels()) c.abortAll("connection lost");
         this.connection = st;
         this.emitStatus();
       },
@@ -128,9 +134,24 @@ export class ClientCore {
     return { clientMessageId: id, sent: this.trySend(id, { text, ...(att ? { attachments: att } : {}) }) };
   }
 
-  /** Файловый запрос в шлюз (`files.*`); false — нет связи. */
-  sendFiles(m: Record<string, unknown>): boolean {
+  /** Запрос в шлюз вне потока диалога (`files.*`, `conversations.*`); false — нет связи. */
+  sendRequest(m: Record<string, unknown>): boolean {
     return this.conn?.send(m as unknown as ClientMessage) ?? false;
+  }
+
+  /**
+   * Показать текущий диалог, полученный с сервера (переключение или смена на другом устройстве): лента заменяется
+   * его репликами, ожидающие согласования и задачи остаются.
+   */
+  showConversation(messages: readonly ShownMessage[]): void {
+    const pendingNow = pendingApprovals(this.dialog).map(({ outcome: _o, ...a }) => a);
+    this.unsent.clear();
+    this.apply({ type: "stream.snapshot", cursor: "0-0", messages: [...messages], pendingApprovals: pendingNow, tasks: Object.values(this.dialog.tasks) });
+    this.o.platform.emit({ kind: "conversations" });
+  }
+
+  private channels(): RequestChannel[] {
+    return [this.o.files, this.o.conversations].filter((c): c is RequestChannel => c !== undefined);
   }
 
   /** Ручной повтор неотправленной реплики с тем же идентификатором (повтор не создаёт второй реплики на сервере). */
@@ -171,7 +192,7 @@ export class ClientCore {
   /** Выход пользователя: локальные вызовы прекращаются, соединение закрывается, токен удаляется. */
   async logout(): Promise<void> {
     this.o.device.abortAll("signed out");
-    this.o.files?.abortAll("signed out");
+    for (const c of this.channels()) c.abortAll("signed out");
     this.conn?.stop();
     this.conn = undefined;
     await this.o.session.logout();
@@ -208,7 +229,7 @@ export class ClientCore {
         this.o.device.handle(m, (r) => this.conn?.send(r) ?? false);
         return;
       case "error":
-        if (this.o.files?.onError(m)) return;
+        if (this.channels().some((c) => c.onError(m))) return;
         this.o.platform.emit({ kind: "error", code: m.code, message: m.message });
         return;
       default:

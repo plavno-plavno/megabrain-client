@@ -1,10 +1,12 @@
 /** Доступ к API preload. Типы — из общих модулей; вызовов Node.js здесь нет. */
 import type { ApprovalView, AttachmentEvent, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
 import type { SpaceFile } from "../../src/shared/space-files";
+import type { ConversationList, ConversationSummary } from "../../src/shared/conversations";
 import type { OpEntry } from "../../src/main/device/oplog";
 
 export type { ApprovalView, AttachmentEvent, LanguageView, OpEntry, UiEvent, UiSnapshot };
 export type SpaceFileView = SpaceFile;
+export type { ConversationList, ConversationSummary };
 
 export type MailProvider = "google" | "microsoft";
 export interface NotificationSettings {
@@ -30,6 +32,10 @@ export interface MegabrainApi {
   /** Перетащенные в окно файлы. */
   attachDropped(files: File[]): Promise<string[]>;
   openSpaceFile(path: string): Promise<Result<void>>;
+  /** Диалоги пользователя: текущий и архив, новые сверху. */
+  listConversations(): Promise<Result<ConversationList>>;
+  /** Сделать диалог текущим; без идентификатора — начать новый. Лента меняется событием `dialog`. */
+  switchConversation(conversationId?: string): Promise<Result<{ conversationId: string }>>;
   saveSpaceFile(path: string): Promise<Result<boolean>>;
   retryMessage(id: string): Promise<boolean>;
   cancelTask(taskId: string): Promise<boolean>;

@@ -31,6 +31,8 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `attachDropped` | `space.attachPaths` | Приложить перетащенные файлы: путь preload берёт из объекта `File` события drop (`webUtils.getPathForFile`), renderer пути не задаёт |
 | `openSpaceFile` | `space.open` | Скачать файл пространства во временный каталог и открыть; исполняемые типы только сохраняются |
 | `saveSpaceFile` | `space.save` | Сохранить файл пространства в место, выбранное в системном диалоге |
+| `listConversations` | `conversations.list` | Диалоги пользователя: текущий и прежние, новые сверху |
+| `switchConversation` | `conversations.switch` | Начать новый диалог или вернуться к прежнему; лента заменяется текстом диалога с сервера |
 | `cancelTask` | `task.cancel` | Остановить задачу (`task.cancel`) |
 | `pickFolder` | `roots.pick` | Открыть папку: системный диалог открывает main, путь строкой не принимается |
 | `closeFolder` | `roots.close` | Закрыть открытую папку |

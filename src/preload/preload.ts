@@ -17,6 +17,9 @@ const api = {
     return paths.length > 0 ? invoke("space.attachPaths", { paths: paths.slice(0, 10) }) : Promise.resolve([]);
   },
   openSpaceFile: (path: string) => invoke("space.open", { path }),
+  listConversations: () => invoke("conversations.list"),
+  /** Сделать диалог текущим; без идентификатора — начать новый. */
+  switchConversation: (conversationId?: string) => invoke("conversations.switch", conversationId ? { conversationId } : {}),
   saveSpaceFile: (path: string) => invoke("space.save", { path }),
   retryMessage: (clientMessageId: string) => invoke("dialog.retry", { clientMessageId }),
   cancelTask: (taskId: string) => invoke("task.cancel", { taskId }),

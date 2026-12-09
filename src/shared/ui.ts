@@ -22,6 +22,8 @@ export type UiEvent =
   | { readonly kind: "status"; readonly status: AppStatus }
   | { readonly kind: "dialog"; readonly event: DialogEvent }
   | { readonly kind: "dialog.reset" }
+  /** Текущий диалог сменился или в нём появились реплики: обновить список диалогов. */
+  | { readonly kind: "conversations" }
   | { readonly kind: "roots"; readonly roots: readonly RootView[]; readonly filesEnabled: boolean }
   | { readonly kind: "error"; readonly code: string; readonly message: string }
   | { readonly kind: "language"; readonly language: Language; readonly rtl: boolean }

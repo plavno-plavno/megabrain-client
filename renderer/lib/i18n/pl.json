@@ -191,5 +191,9 @@
   "файл в закрытом расположении": "plik jest w chronionej lokalizacji",
   "файл не найден": "nie znaleziono pliku",
   "файл слишком большой": "plik jest za duży",
-  "хранилище недоступно": "magazyn jest niedostępny"
+  "хранилище недоступно": "magazyn jest niedostępny",
+  "Диалоги": "Rozmowy",
+  "Новый диалог": "Nowa rozmowa",
+  "Дождитесь ответа помощника, затем переключайтесь.": "Poczekaj na odpowiedź asystenta, a potem przełącz.",
+  "Не удалось переключить диалог.": "Nie udało się przełączyć rozmowy."
 }
