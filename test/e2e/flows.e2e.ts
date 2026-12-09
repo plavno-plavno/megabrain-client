@@ -236,6 +236,21 @@ test("notification-setup-wizard: подключение Gmail во внешне�
   expect(cortex.users.get(USER)?.channel).toBe("whatsapp");
 });
 
+test("conversation: Раскладка диалога — колонка шириной с поле ввода, реплика сотрудника у правого края, ответ у левого", async () => {
+  await t.page.getByTestId("nav-dialog").click();
+  gw.publish(USER, { type: "assistant.message", responseId: "layout-1", text: "Коротко." });
+  await expect(t.page.getByTestId("msg-assistant").last()).toContainText("Коротко.");
+  const col = await t.page.getByTestId("dialog-column").boundingBox();
+  const input = await t.page.getByTestId("input").boundingBox();
+  const user = await t.page.getByTestId("msg-user").last().boundingBox();
+  const answer = await t.page.getByTestId("msg-assistant").last().boundingBox();
+  if (!col || !input || !user || !answer) throw new Error("layout elements are not visible");
+  // Колонка не сжимается до ширины короткого текста: она не уже поля ввода.
+  expect(col.width).toBeGreaterThanOrEqual(input.width);
+  expect(col.x + col.width - (user.x + user.width)).toBeLessThan(40);
+  expect(answer.x - col.x).toBeLessThan(40);
+});
+
 test("3.6: сессия отозвана на шлюзе — экран входа с причиной, повторных подключений нет", async () => {
   await t.page.getByTestId("nav-dialog").click();
   const token = [...cortex.sessions.keys()].at(-1) as string;
