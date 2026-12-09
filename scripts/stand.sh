@@ -13,6 +13,9 @@ export MB_CORTEX_URL="${MB_CORTEX_URL:-http://127.0.0.1:3100}"
 export MB_GATEWAY_URL="${MB_GATEWAY_URL:-ws://127.0.0.1:18443/v1/connect}"
 export DISPLAY="${DISPLAY:-:0}"
 mkdir -p "$MB_USER_DATA"
+# Бинарник Electron напрямую: `node_modules/.bin/electron` — скрипт на node, а у обработчика ссылок,
+# запущенного браузером из окружения GNOME, node в PATH нет («exec: node: not found»).
+ELECTRON="$ROOT/node_modules/electron/dist/$(cat "$ROOT/node_modules/electron/path.txt")"
 
 build=0
 bg=0
@@ -27,7 +30,7 @@ done
 
 # Ссылка megabrain://… от браузера: передать её в работающий экземпляр без сборки и проверок.
 if [[ ${#args[@]} -gt 0 && "${args[0]}" == megabrain://* ]]; then
-  exec "$ROOT/node_modules/.bin/electron" "$ROOT" "${args[@]}"
+  exec "$ELECTRON" "$ROOT" "${args[@]}"
 fi
 
 # Обработчик megabrain:// → этот скрипт.
@@ -57,8 +60,8 @@ fi
 curl -sf -o /dev/null "$MB_CORTEX_URL/docs" || echo "внимание: cortex не отвечает на $MB_CORTEX_URL" >&2
 
 if [[ $bg -eq 1 ]]; then
-  nohup "$ROOT/node_modules/.bin/electron" "$ROOT" "${args[@]}" >"$MB_USER_DATA/client.log" 2>&1 &
+  nohup "$ELECTRON" "$ROOT" "${args[@]}" >"$MB_USER_DATA/client.log" 2>&1 &
   echo "клиент запущен в фоне (pid $!), лог: $MB_USER_DATA/client.log"
 else
-  exec "$ROOT/node_modules/.bin/electron" "$ROOT" "${args[@]}"
+  exec "$ELECTRON" "$ROOT" "${args[@]}"
 fi
