@@ -33,6 +33,7 @@ function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; execut
         };
       if (m.type === "files.upload.confirm") return { type: "files.uploaded", requestId: id, file };
       if (m.type === "files.download") return { type: "files.download.ready", requestId: id, url: "http://127.0.0.1:18333/get", expiresAt: "x" };
+      if (m.type === "files.delete") return { type: "files.deleted", requestId: id, path: m.path };
       return undefined;
     });
   const sf: SpaceFiles = new SpaceFiles({
@@ -197,5 +198,54 @@ describe("SpaceActions", () => {
   it("safeName убирает разделители пути и ведущие точки", () => {
     expect(safeName("../etc/passwd")).toBe("__etc_passwd");
     expect(safeName(".bashrc")).toBe("_bashrc");
+  });
+});
+
+describe("SpaceFiles & SpaceActions: контекст общего пространства", () => {
+  it("SpaceFiles передаёт spaceId в list, upload, upload.confirm, downloadUrl и delete, не добавляя его для личного диалога", async () => {
+    const { sf, sent } = harness();
+    await sf.list("artifacts/", "spc_1");
+    await sf.upload("/tmp/notes.txt", 3, "spc_1");
+    await sf.downloadUrl("docs/x.md", "spc_1");
+    await sf.delete("inbox/a.pdf", "spc_1");
+
+    expect(sent[0]).toMatchObject({ type: "files.list", prefix: "artifacts/", spaceId: "spc_1" });
+    expect(sent[1]).toMatchObject({ type: "files.upload", name: "notes.txt", spaceId: "spc_1" });
+    expect(sent[2]).toMatchObject({ type: "files.upload.confirm", uploadId: "u1", spaceId: "spc_1" });
+    expect(sent[3]).toMatchObject({ type: "files.download", path: "docs/x.md", spaceId: "spc_1" });
+    expect(sent[4]).toMatchObject({ type: "files.delete", path: "inbox/a.pdf", spaceId: "spc_1" });
+
+    await sf.list();
+    expect(sent[5]).not.toHaveProperty("spaceId");
+  });
+
+  it("SpaceActions маркирует события вложений streamKey/spaceId и передаёт spaceId в upload/open/save", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mb-spc-attach-"));
+    await writeFile(join(dir, "offer.pdf"), "pdf");
+    const uploadSpy = vi.fn(async (_abs: string, _size: number, _spaceId?: string) => file);
+    const downloadSpy = vi.fn(async (_path: string, _spaceId?: string) => "http://127.0.0.1:18333/get");
+    const saveTarget = join(dir, "saved.md");
+    const events: UiEvent[] = [];
+    const actions = new SpaceActions({
+      files: { upload: uploadSpy, downloadUrl: downloadSpy },
+      emit: (e) => events.push(e),
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [join(dir, "offer.pdf")],
+      pickSavePath: async () => saveTarget,
+      openPath: async () => "",
+      fetch: (async () => new Response("данные")) as unknown as typeof fetch,
+    });
+
+    await actions.attachPicked({ spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" });
+    await vi.waitFor(() => expect(events.some((e) => e.kind === "attachment" && e.state === "ready")).toBe(true));
+    expect(uploadSpy).toHaveBeenCalledWith(join(dir, "offer.pdf"), 3, "spc_1");
+    expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", streamKey: "space:spc_1:thread:th_1", spaceId: "spc_1", state: "uploading" }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", streamKey: "space:spc_1:thread:th_1", spaceId: "spc_1", state: "ready" }));
+
+    await actions.open("docs/x.md", "spc_1");
+    await actions.save("artifacts/r/out.md", "spc_1");
+    expect(downloadSpy).toHaveBeenNthCalledWith(1, "docs/x.md", "spc_1");
+    expect(downloadSpy).toHaveBeenNthCalledWith(2, "artifacts/r/out.md", "spc_1");
   });
 });

@@ -1,4 +1,13 @@
 import { z } from "zod";
+import {
+  SpaceDirectory,
+  SpaceRole,
+  type SpaceAgentView,
+  type SpaceConnectionView,
+  type SpaceDetails,
+  type SpaceMemberView,
+  type SpaceSummary,
+} from "../../shared/spaces.js";
 import { LoginError, OIDC_CLIENT_ID, OIDC_REDIRECT_URI } from "./oidc.js";
 
 /** Политика устройства по роли (cortex `device-registry`): только сужает доступ. */
@@ -6,6 +15,7 @@ export const DevicePolicy = z.object({
   allowRoots: z.boolean(),
   allowWrite: z.boolean(),
   uploadFileTypes: z.array(z.string().max(20)).max(200),
+  canCreateSpace: z.boolean().optional(),
 });
 export type DevicePolicy = z.infer<typeof DevicePolicy>;
 
@@ -62,7 +72,7 @@ export class CortexApi {
     try {
       res = await this.fetchImpl(new URL(path, this.baseUrl), {
         ...init,
-        headers: { "content-type": "application/json", ...(init.headers ?? {}) },
+        headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.headers ?? {}) },
         signal: AbortSignal.timeout(15_000),
       });
     } catch (e) {
@@ -154,6 +164,191 @@ export class CortexApi {
   requestTestNotification(token: string) {
     return this.call("/api/v1/me/notifications/test", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }, z.object({ queued: z.boolean() }));
   }
+
+  async listSpaces(token: string): Promise<SpaceSummary[]> {
+    const r = await this.call("/api/v1/spaces", { method: "GET", headers: { authorization: `Bearer ${token}` } }, CortexSpacesList);
+    const items = "spaces" in r ? r.spaces : r.data;
+    return items.map((s) => ({
+      id: s.id,
+      ...(s.slug ? { slug: s.slug } : {}),
+      title: s.title,
+      description: s.description ?? "",
+      status: s.status ?? "active",
+      role: s.role,
+      unreadCount: s.unreadCount ?? 0,
+      activeRunsCount: s.activeRunsCount ?? 0,
+    }));
+  }
+
+  async getSpaceDirectory(token: string, req?: { q?: string; departmentId?: number }): Promise<SpaceDirectory> {
+    const qs = new URLSearchParams();
+    if (req?.q?.trim()) qs.set("q", req.q.trim());
+    if (req?.departmentId !== undefined) qs.set("departmentId", String(req.departmentId));
+    const qStr = qs.toString();
+    return this.call(
+      `/api/v1/spaces/directory${qStr ? `?${qStr}` : ""}`,
+      { method: "GET", headers: { authorization: `Bearer ${token}` } },
+      SpaceDirectory,
+    );
+  }
+
+  async getSpace(token: string, spaceId: string): Promise<SpaceDetails> {
+    const r = await this.call(`/api/v1/spaces/${encodeURIComponent(spaceId)}`, { method: "GET", headers: { authorization: `Bearer ${token}` } }, CortexSpaceCard);
+    return toSpaceDetails(r);
+  }
+
+  async createSpace(token: string, req: { title: string; description?: string }): Promise<SpaceDetails> {
+    const r = await this.call(
+      "/api/v1/spaces",
+      { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(req) },
+      CortexSpaceCard,
+    );
+    return toSpaceDetails(r);
+  }
+
+  async addSpaceMember(token: string, spaceId: string, req: { userId: string; role: z.infer<typeof SpaceRole> }): Promise<SpaceDetails> {
+    const numeric = numericUserId(req.userId);
+    const body = numeric !== undefined ? { userId: numeric, role: req.role } : { userId: req.userId, role: req.role };
+    const r = await this.call(
+      `/api/v1/spaces/${encodeURIComponent(spaceId)}/members`,
+      { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) },
+      CortexSpaceMutation,
+    );
+    const parsed = CortexSpaceCard.safeParse(r);
+    return parsed.success ? toSpaceDetails(parsed.data) : this.getSpace(token, spaceId);
+  }
+
+  async updateSpaceMemberRole(token: string, spaceId: string, userId: string, role: z.infer<typeof SpaceRole>): Promise<SpaceDetails> {
+    const targetId = numericUserId(userId) ?? userId;
+    const r = await this.call(
+      `/api/v1/spaces/${encodeURIComponent(spaceId)}/members/${encodeURIComponent(String(targetId))}`,
+      { method: "PATCH", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ role }) },
+      CortexSpaceMutation,
+    );
+    const parsed = CortexSpaceCard.safeParse(r);
+    return parsed.success ? toSpaceDetails(parsed.data) : this.getSpace(token, spaceId);
+  }
+
+  async removeSpaceMember(token: string, spaceId: string, userId: string): Promise<SpaceDetails> {
+    const targetId = numericUserId(userId) ?? userId;
+    const r = await this.call(
+      `/api/v1/spaces/${encodeURIComponent(spaceId)}/members/${encodeURIComponent(String(targetId))}`,
+      { method: "DELETE", headers: { authorization: `Bearer ${token}` } },
+      CortexSpaceMutation,
+    );
+    const parsed = CortexSpaceCard.safeParse(r);
+    return parsed.success ? toSpaceDetails(parsed.data) : this.getSpace(token, spaceId);
+  }
+}
+
+function numericUserId(raw: string): number | undefined {
+  const m = /^(?:user:)?(\d+)$/.exec(raw.trim());
+  if (!m || !m[1]) return undefined;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
+const CortexSpaceSummaryItem = z.object({
+  id: z.string().min(1),
+  slug: z.string().optional(),
+  title: z.string().min(1),
+  description: z.string().optional(),
+  status: z.enum(["active", "archived"]).optional(),
+  role: SpaceRole,
+  unreadCount: z.number().int().nonnegative().optional(),
+  activeRunsCount: z.number().int().nonnegative().optional(),
+});
+
+const CortexSpacesList = z.union([
+  z.object({ spaces: z.array(CortexSpaceSummaryItem) }),
+  z.object({ data: z.array(CortexSpaceSummaryItem) }),
+]);
+
+const CortexSpaceCard = z.object({
+  id: z.string().min(1),
+  slug: z.string().optional(),
+  title: z.string().min(1),
+  description: z.string().optional(),
+  status: z.enum(["active", "archived"]).optional(),
+  quotaBytes: z.number().int().positive().optional(),
+  role: SpaceRole.nullable().optional(),
+  members: z
+    .array(
+      z.object({
+        userId: z.union([z.number(), z.string()]),
+        ref: z.string().optional(),
+        email: z.string().optional(),
+        name: z.string().nullable().optional(),
+        active: z.boolean().optional(),
+        role: SpaceRole,
+        addedBy: z.string().optional(),
+        addedAt: z.string().optional(),
+      }),
+    )
+    .default([]),
+  agents: z
+    .array(
+      z.object({
+        agentId: z.string(),
+        title: z.string().optional(),
+        status: z.enum(["active", "stopped"]).optional(),
+        currentVersion: z.number().int().positive().nullable().optional(),
+      }),
+    )
+    .default([]),
+  connections: z
+    .array(
+      z.object({
+        connectionId: z.string(),
+        title: z.string().optional(),
+        kind: z.string().optional(),
+        status: z.enum(["open", "closed"]).optional(),
+        requiresApproval: z.boolean().optional(),
+        allowedTools: z.array(z.string()).nullable().optional(),
+      }),
+    )
+    .default([]),
+});
+
+const CortexSpaceMutation = z.union([CortexSpaceCard, z.record(z.string(), z.unknown())]);
+
+function toSpaceDetails(r: z.infer<typeof CortexSpaceCard>): SpaceDetails {
+  const members: SpaceMemberView[] = r.members.map((m) => ({
+    userId: m.ref ?? String(m.userId),
+    ...(m.ref ? { ref: m.ref } : {}),
+    ...(m.email ? { email: m.email } : {}),
+    name: m.name ?? m.email ?? m.ref ?? String(m.userId),
+    active: m.active ?? true,
+    role: m.role,
+    ...(m.addedBy ? { addedBy: m.addedBy } : {}),
+    ...(m.addedAt ? { addedAt: m.addedAt } : {}),
+  }));
+  const agents: SpaceAgentView[] = r.agents.map((a) => ({
+    agentId: a.agentId,
+    title: a.title ?? a.agentId,
+    status: a.status ?? "active",
+    ...(a.currentVersion !== undefined ? { currentVersion: a.currentVersion } : {}),
+  }));
+  const connections: SpaceConnectionView[] = r.connections.map((c) => ({
+    connectionId: c.connectionId,
+    title: c.title ?? c.connectionId,
+    kind: c.kind ?? "mcp",
+    status: c.status ?? "open",
+    requiresApproval: c.requiresApproval ?? true,
+    ...(c.allowedTools !== undefined ? { allowedTools: c.allowedTools } : {}),
+  }));
+  return {
+    id: r.id,
+    ...(r.slug ? { slug: r.slug } : {}),
+    title: r.title,
+    description: r.description ?? "",
+    status: r.status ?? "active",
+    ...(r.quotaBytes !== undefined ? { quotaBytes: r.quotaBytes } : {}),
+    role: r.role ?? "viewer",
+    members,
+    agents,
+    connections,
+  };
 }
 
 const tokens = (t: z.infer<typeof TokenResponse>): SessionTokens => ({ accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + t.expires_in * 1000 });

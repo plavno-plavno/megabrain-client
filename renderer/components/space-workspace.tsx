@@ -1,0 +1,306 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Bot, FolderKanban, MessageSquare, Plus, Users } from "lucide-react";
+import { emptyDialog } from "../../src/shared/dialog";
+import { spaceStreamKey } from "../../src/shared/spaces";
+import { api, type AttachmentEvent, type DialogState, type SpaceDetails, type SpaceRole, type ThreadSummary } from "@/lib/api";
+import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { SpaceFilesPage } from "@/components/space-files";
+import { SpaceMembersPage } from "@/components/space-members";
+import { SpaceRosterPage } from "@/components/space-roster";
+import { SpaceThreadView } from "@/components/space-thread";
+import { Button } from "@/components/ui/button";
+import { SpiralMark } from "@/components/ui/spring-logo";
+
+type SpaceTab = "threads" | "files" | "roster" | "members";
+
+function roleTitle(role: SpaceRole, t: ReturnType<typeof useT>): string {
+  if (role === "owner") return t("Владелец");
+  if (role === "editor") return t("Редактор");
+  return t("Наблюдатель");
+}
+
+/** Рабочая область выбранного совместного пространства: треды, файлы, реестр агентов/MCP, участники. */
+export function SpaceWorkspace({
+  spaceId,
+  online,
+  dialogs,
+  attachments,
+  version = 0,
+  onThreadLoaded,
+  onRemoveAttachment,
+  onSent,
+}: {
+  spaceId: string;
+  online: boolean;
+  dialogs: Readonly<Record<string, DialogState>>;
+  attachments: readonly AttachmentEvent[];
+  version?: number;
+  onThreadLoaded: (streamKey: string, dialog: DialogState) => void;
+  onRemoveAttachment: (id: string) => void;
+  onSent: (streamKey: string) => void;
+}) {
+  const t = useT();
+  const [tab, setTab] = useState<SpaceTab>("threads");
+  const [space, setSpace] = useState<SpaceDetails | null>(null);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [newTitle, setNewTitle] = useState("");
+  const [creatingThread, setCreatingThread] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
+
+  const loadWorkspace = useCallback(() => {
+    const seq = ++loadSeqRef.current;
+    setError(null);
+    void api()
+      ?.getSpace(spaceId)
+      .then((r) => {
+        if (seq !== loadSeqRef.current) return;
+        if (r?.ok) setSpace(r.value);
+        else if (r) setError(r.error.message || t("Не удалось загрузить пространство."));
+      });
+    void api()
+      ?.listThreads(spaceId)
+      .then((r) => {
+        if (seq !== loadSeqRef.current) return;
+        if (r?.ok) {
+          setThreads(r.value);
+          setActiveThreadId((prev) => (prev && r.value.some((th) => th.id === prev) ? prev : (r.value[0]?.id ?? null)));
+        } else if (r) {
+          setError((prev) => prev ?? (r.error.message || t("Не удалось загрузить пространство.")));
+        }
+      });
+  }, [spaceId, t]);
+
+  useEffect(() => {
+    setActiveThreadId(null);
+    setThreads([]);
+    setSpace(null);
+    setTab("threads");
+  }, [spaceId]);
+
+  useEffect(() => {
+    if (online) loadWorkspace();
+  }, [loadWorkspace, online, version]);
+
+  useEffect(() => {
+    if (!activeThreadId || !online) return;
+    const tid = activeThreadId;
+    let cancelled = false;
+    void api()
+      ?.openThread({ spaceId, threadId: tid })
+      .then((r) => {
+        if (!cancelled && r?.ok) onThreadLoaded(r.value.streamKey, r.value.dialog);
+      });
+    return () => {
+      cancelled = true;
+      void api()?.closeThread({ spaceId, threadId: tid });
+    };
+  }, [activeThreadId, onThreadLoaded, online, spaceId]);
+
+  const createThread = async (e: FormEvent) => {
+    e.preventDefault();
+    if (creatingThread || !online) return;
+    const title = newTitle.trim() || t("Новый тред #{n}", { n: threads.length + 1 });
+    setCreatingThread(true);
+    setError(null);
+    try {
+      const res = await api()?.createThread({ spaceId, title });
+      if (res?.ok) {
+        const th = res.value;
+        setThreads((prev) => (prev.some((x) => x.id === th.id) ? prev : [th, ...prev]));
+        setNewTitle("");
+        setActiveThreadId(th.id);
+      } else if (res) {
+        setError(res.error.message || t("Не удалось создать тред."));
+      } else {
+        setError(t("Не удалось создать тред."));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Не удалось создать тред."));
+    } finally {
+      setCreatingThread(false);
+    }
+  };
+
+  if (!space) {
+    return (
+      <div className="grid h-full place-items-center p-6" data-testid="space-workspace">
+        {error ? (
+          <p className="text-sm text-red-300" data-testid="space-error">
+            {error}
+          </p>
+        ) : (
+          <SpiralMark spin className="h-6 w-6" />
+        )}
+      </div>
+    );
+  }
+
+  const canCreateThread = space.role === "owner" || space.role === "editor";
+  const currentThread = threads.find((th) => th.id === activeThreadId) ?? null;
+  const currentStreamKey = currentThread ? spaceStreamKey(spaceId, currentThread.id) : null;
+  const currentDialog = (currentStreamKey ? dialogs[currentStreamKey] : undefined) ?? emptyDialog();
+
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-testid="space-workspace" data-space-id={spaceId}>
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-6 py-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <h1 className="truncate text-lg font-semibold tracking-tight" data-testid="space-title">
+              {space.title}
+            </h1>
+            <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs text-foreground/85" data-testid="space-role">
+              {roleTitle(space.role, t)}
+            </span>
+          </div>
+          {space.description ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{space.description}</p> : null}
+        </div>
+        <div role="tablist" data-testid="space-tabs" className="flex flex-wrap gap-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "threads"}
+            data-testid="space-tab-threads"
+            onClick={() => setTab("threads")}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
+              tab === "threads" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <MessageSquare className="h-3.5 w-3.5" /> {t("Треды")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "files"}
+            data-testid="space-tab-files"
+            onClick={() => setTab("files")}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
+              tab === "files" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <FolderKanban className="h-3.5 w-3.5" /> {t("Файлы и ресурсы")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "roster"}
+            data-testid="space-tab-roster"
+            onClick={() => setTab("roster")}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
+              tab === "roster" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <Bot className="h-3.5 w-3.5" /> {t("Агенты и MCP")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "members"}
+            data-testid="space-tab-members"
+            onClick={() => setTab("members")}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
+              tab === "members" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <Users className="h-3.5 w-3.5" /> {t("Участники")}
+          </button>
+        </div>
+      </header>
+
+      {error ? (
+        <p className="border-b border-border bg-red-500/10 px-6 py-2 text-xs text-red-200" data-testid="space-error">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="min-h-0 flex-1">
+        {tab === "threads" ? (
+          <div className="flex h-full min-h-0">
+            <aside className="flex w-60 shrink-0 flex-col border-e border-border bg-sidebar/40 p-3">
+              {canCreateThread ? (
+                <form onSubmit={(e) => void createThread(e)} data-testid="thread-create-form" className="mb-3 flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder={t("Новый тред…")}
+                    data-testid="thread-create-title"
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-white/40"
+                  />
+                  <Button
+                    type="submit"
+                    disabled={creatingThread || !online}
+                    data-testid="thread-create-submit"
+                    title={t("Создать тред")}
+                    aria-label={t("Создать тред")}
+                    className="h-8 shrink-0 px-2.5"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </Button>
+                </form>
+              ) : null}
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto" data-testid="thread-list">
+                {threads.length === 0 ? (
+                  <p className="px-2 py-2 text-xs text-muted-foreground" data-testid="threads-empty">
+                    {t("Нет тредов")}
+                  </p>
+                ) : (
+                  threads.map((th) => (
+                    <button
+                      key={th.id}
+                      type="button"
+                      data-testid="thread-item"
+                      data-thread-id={th.id}
+                      aria-current={activeThreadId === th.id ? "true" : undefined}
+                      onClick={() => setActiveThreadId(th.id)}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-sm transition-colors",
+                        activeThreadId === th.id ? "bg-accent text-white" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{th.title}</span>
+                      {th.messageCount > 0 ? <span className="shrink-0 text-[11px] text-muted-foreground">{th.messageCount}</span> : null}
+                    </button>
+                  ))
+                )}
+              </div>
+            </aside>
+            <div className="min-w-0 flex-1">
+              {currentThread ? (
+                <SpaceThreadView
+                  spaceId={spaceId}
+                  threadId={currentThread.id}
+                  threadTitle={currentThread.title}
+                  spaceRole={space.role}
+                  members={space.members}
+                  agents={space.agents}
+                  dialog={currentDialog}
+                  attachments={attachments}
+                  online={online}
+                  onRemoveAttachment={onRemoveAttachment}
+                  onSent={onSent}
+                />
+              ) : (
+                <div className="grid h-full place-items-center p-6 text-sm text-muted-foreground" data-testid="thread-unselected">
+                  {t("Выберите или создайте тред для общения.")}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {tab === "files" ? <SpaceFilesPage online={online} spaceId={spaceId} spaceRole={space.role} members={space.members} /> : null}
+        {tab === "roster" ? <SpaceRosterPage spaceId={spaceId} agents={space.agents} connections={space.connections} /> : null}
+        {tab === "members" ? <SpaceMembersPage spaceId={spaceId} role={space.role} members={space.members} onUpdated={setSpace} /> : null}
+      </div>
+    </div>
+  );
+}

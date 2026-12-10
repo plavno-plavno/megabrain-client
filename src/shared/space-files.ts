@@ -5,6 +5,7 @@
  * `withExtensions` из исходного сообщения, проверив по схеме.
  */
 import { z } from "zod";
+import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
 
 export const SpaceFile = z.object({
   path: z.string().min(1).max(1024),
@@ -38,6 +39,31 @@ export const Artifact = z.object({ path: z.string().min(1).max(1024), title: z.s
 export type Artifact = z.infer<typeof Artifact>;
 
 const Attachments = z.array(z.string().min(1).max(1024)).max(10);
+const ShortId = z.string().min(1).max(200);
+const StreamKeySchema = z.string().min(1).max(300);
+const ShortTitle = z.string().min(1).max(200);
+const ShortTs = z.string().max(40);
+
+function pickContext(raw: Record<string, unknown>): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  const sk = StreamKeySchema.safeParse(raw.streamKey);
+  if (sk.success) extra.streamKey = sk.data;
+  const sid = SpaceId.safeParse(raw.spaceId);
+  if (sid.success) extra.spaceId = sid.data;
+  const tid = ThreadId.safeParse(raw.threadId);
+  if (tid.success) extra.threadId = tid.data;
+  const rid = ShortId.safeParse(raw.runId);
+  if (rid.success) extra.runId = rid.data;
+  const au = MessageAuthor.safeParse(raw.author);
+  if (au.success) extra.author = au.data;
+  const st = ShortTitle.safeParse(raw.spaceTitle);
+  if (st.success) extra.spaceTitle = st.data;
+  const tt = ShortTitle.safeParse(raw.threadTitle);
+  if (tt.success) extra.threadTitle = tt.data;
+  const ib = ShortTitle.safeParse(raw.initiatedBy);
+  if (ib.success) extra.initiatedBy = ib.data;
+  return extra;
+}
 
 /** Разделы пространства, которые видит пользователь. */
 export const USER_SECTIONS = ["inbox/", "docs/", "artifacts/"] as const;
@@ -47,25 +73,65 @@ export type UserSection = (typeof USER_SECTIONS)[number];
 export const fileName = (path: string): string => path.split("/").filter(Boolean).pop() ?? path;
 
 /**
- * Возвращает в разобранное сообщение поля расширения из исходного: `artifact` у `tool.finished`,
- * `attachments` у реплик пользователя в снимке. Поле вне схемы не переносится.
+ * Возвращает в разобранное сообщение валидные поля расширения из исходного: `artifact` у `tool.finished`,
+ * `attachments`/`author`/метаданные пространства в сообщениях потока, согласованиях и снимке.
+ * Невалидные поля молча отбрасываются.
  */
 export function withExtensions<T extends { type: string }>(parsed: T, raw: unknown): T {
-  const r = raw as { artifact?: unknown; messages?: unknown } | null;
-  if (!r) return parsed;
+  const r = raw as Record<string, unknown> | null;
+  if (!r || typeof r !== "object") return parsed;
+  const extra = pickContext(r);
+  let out: Record<string, unknown> = Object.keys(extra).length > 0 ? { ...parsed, ...extra } : parsed;
+
   if (parsed.type === "tool.finished") {
     const a = Artifact.safeParse(r.artifact);
-    return a.success ? { ...parsed, artifact: a.data } : parsed;
+    if (a.success) out = { ...out, artifact: a.data };
+    return out as T;
   }
-  if (parsed.type === "stream.snapshot" && Array.isArray(r.messages)) {
-    const byId = new Map<string, string[]>();
-    for (const m of r.messages as { id?: unknown; attachments?: unknown }[]) {
-      const a = Attachments.safeParse(m?.attachments);
-      if (a.success && typeof m.id === "string") byId.set(m.id, a.data);
+
+  if (parsed.type === "stream.snapshot") {
+    if (Array.isArray(r.messages)) {
+      const msgExt = new Map<string, Record<string, unknown>>();
+      for (const m of r.messages as Record<string, unknown>[]) {
+        if (!m || typeof m.id !== "string") continue;
+        const mExtra: Record<string, unknown> = {};
+        const att = Attachments.safeParse(m.attachments);
+        if (att.success) mExtra.attachments = att.data;
+        const au = MessageAuthor.safeParse(m.author);
+        if (au.success) mExtra.author = au.data;
+        const sid = SpaceId.safeParse(m.spaceId);
+        if (sid.success) mExtra.spaceId = sid.data;
+        const tid = ThreadId.safeParse(m.threadId);
+        if (tid.success) mExtra.threadId = tid.data;
+        const rid = ShortId.safeParse(m.runId);
+        if (rid.success) mExtra.runId = rid.data;
+        const ts = ShortTs.safeParse(m.ts);
+        if (ts.success) mExtra.ts = ts.data;
+        if (Object.keys(mExtra).length > 0) msgExt.set(m.id, mExtra);
+      }
+      if (msgExt.size > 0) {
+        const msgs = (out as { messages: { id: string }[] }).messages;
+        out = {
+          ...out,
+          messages: msgs.map((m) => (msgExt.has(m.id) ? { ...m, ...msgExt.get(m.id) } : m)),
+        };
+      }
     }
-    if (byId.size === 0) return parsed;
-    const p = parsed as unknown as { messages: { id: string }[] };
-    return { ...parsed, messages: p.messages.map((m) => (byId.has(m.id) ? { ...m, attachments: byId.get(m.id) } : m)) };
+    if (Array.isArray(r.pendingApprovals)) {
+      const appExt = new Map<string, Record<string, unknown>>();
+      for (const a of r.pendingApprovals as Record<string, unknown>[]) {
+        if (!a || typeof a.requestId !== "string") continue;
+        const aExtra = pickContext(a);
+        if (Object.keys(aExtra).length > 0) appExt.set(a.requestId, aExtra);
+      }
+      if (appExt.size > 0) {
+        const list = (out as { pendingApprovals: { requestId: string }[] }).pendingApprovals;
+        out = {
+          ...out,
+          pendingApprovals: list.map((a) => (appExt.has(a.requestId) ? { ...a, ...appExt.get(a.requestId) } : a)),
+        };
+      }
+    }
   }
-  return parsed;
+  return out as T;
 }

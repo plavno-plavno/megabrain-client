@@ -83,4 +83,55 @@ describe("окно согласования", () => {
     q.decide("reject");
     expect(sent).toEqual([["q9", "reject"]]);
   });
+
+  it("контекст пространства: добавляет spaceName, threadName и initiatedBy только для запросов пространства", () => {
+    const sent: [string, string][] = [];
+    const win = { shown: 0, closed: 0, show() { this.shown += 1; }, close() { this.closed += 1; } };
+    const q = new ApprovalQueue(win, (id, d) => (sent.push([id, d]), true), {
+      resolveSpace: (a) => (a.spaceId === "spc_1" ? { spaceName: "Product Alpha", threadName: "Релиз Q4" } : {}),
+    });
+
+    q.addServer({ ...req("sp1"), spaceId: "spc_1", threadId: "th_2", initiatedBy: "Анна" });
+    expect(q.current()).toMatchObject({
+      kind: "server",
+      requestId: "sp1",
+      spaceId: "spc_1",
+      threadId: "th_2",
+      spaceName: "Product Alpha",
+      threadName: "Релиз Q4",
+      initiatedBy: "Анна",
+    });
+    expect(q.decide("approve")).toBe(true);
+
+    q.addServer(req("p1"));
+    const personal = q.current() as Record<string, unknown>;
+    expect(personal).toMatchObject({ kind: "server", requestId: "p1", tool: "mcp_erp_po_create" });
+    expect(personal.spaceId).toBeUndefined();
+    expect(personal.spaceName).toBeUndefined();
+    expect(personal.threadName).toBeUndefined();
+    expect(personal.initiatedBy).toBeUndefined();
+  });
+
+  it("viewer не может открывать и решать согласования пространства", () => {
+    let role: "editor" | "viewer" = "viewer";
+    const sent: [string, string][] = [];
+    const win = { shown: 0, closed: 0, show() { this.shown += 1; }, close() { this.closed += 1; } };
+    const q = new ApprovalQueue(win, (id, d) => (sent.push([id, d]), true), {
+      canDecide: (a) => !a.spaceId || role !== "viewer",
+    });
+
+    const a = { ...req("sp-v1"), spaceId: "spc_1", threadId: "th_1" };
+    q.addServer(a);
+    q.reopen(a);
+    expect(q.size).toBe(0);
+    expect(win.shown).toBe(0);
+
+    // Если роль понизили до viewer уже при открытом окне, decide заблокируется и не отправит решение.
+    role = "editor";
+    q.addServer(a);
+    expect(q.size).toBe(1);
+    role = "viewer";
+    expect(q.decide("approve")).toBe(false);
+    expect(sent).toEqual([]);
+  });
 });

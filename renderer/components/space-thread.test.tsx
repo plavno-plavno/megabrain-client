@@ -1,0 +1,460 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { emptyDialog, type DialogState } from "../../src/shared/dialog";
+import { spaceStreamKey } from "../../src/shared/spaces";
+import type { MegabrainApi, SpaceAgentView } from "@/lib/api";
+import { SpaceThreadView } from "./space-thread";
+
+const agents: SpaceAgentView[] = [
+  { agentId: "sales-report", title: "Аналитик продаж", status: "active", currentVersion: 3 },
+  { agentId: "order-desk", title: "Заказы", status: "active", currentVersion: 1 },
+  { agentId: "stopped-bot", title: "Отключённый бот", status: "stopped", currentVersion: 1 },
+];
+
+describe("SpaceThreadView", () => {
+  afterEach(() => {
+    cleanup();
+    delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
+  });
+
+  it("collaborative-spaces-ui: Отправка и отображение реплики коллеги без вызова агента", async () => {
+    const sendMessage = vi.fn(
+      async (_text: string, _att?: string[], _space?: { spaceId?: string; threadId?: string; mentions?: string[] }) => ({ clientMessageId: "m-1", sent: true }),
+    );
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [
+        {
+          kind: "user",
+          id: "u1",
+          text: "Коллеги, кто проверит договор?",
+          status: "sent",
+          author: { kind: "user", id: "user:7", name: "Иван Петров", role: "editor" },
+        },
+      ],
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Общий тред"
+        spaceRole="editor"
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByTestId("thread-msg-user");
+    expect(card.className).toContain("justify-start");
+    expect(screen.getByTestId("msg-author").textContent).toBe("Иван Петров");
+    expect(screen.getByTestId("msg-author-role").textContent).toBe("Редактор");
+
+    fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "Я посмотрю вечером" } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith("Я посмотрю вечером", undefined, { spaceId: "spc_1", threadId: "th_1" }));
+    expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("mentions");
+  });
+
+  it("collaborative-spaces-ui: Отображение ответа агента с ходом инструментов и карточкой артефакта", async () => {
+    const readSpaceMarkdown = vi.fn(async () => ({ ok: true as const, value: "# Итоговый отчёт\n\nВыручка выросла." }));
+    const openSpaceFile = vi.fn(async () => ({ ok: true as const, value: undefined }));
+    const saveSpaceFile = vi.fn(async () => ({ ok: true as const, value: true }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { readSpaceMarkdown, openSpaceFile, saveSpaceFile };
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [
+        {
+          kind: "assistant",
+          id: "r-1",
+          text: "Готово, отчёт сформирован.",
+          final: true,
+          author: { kind: "agent", id: "sales-report", name: "Аналитик продаж", agentVersion: 3 },
+        },
+        { kind: "tool", id: "tc-1", tool: "crm.query", summary: "Запрос CRM", outcome: "ok" },
+        {
+          kind: "tool",
+          id: "tc-2",
+          tool: "space.save_artifact@1",
+          outcome: "ok",
+          artifact: { path: "artifacts/r/report.md", title: "Итоговый отчёт", mediaType: "text/markdown" },
+        },
+      ],
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Отчёты"
+        spaceRole="editor"
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("agent-author").textContent).toBe("Аналитик продаж");
+    expect(screen.getByTestId("agent-version").textContent).toBe("v3");
+    expect(screen.getByTestId("thread-tool").getAttribute("data-outcome")).toBe("ok");
+
+    fireEvent.click(screen.getByTestId("artifact-open"));
+    await waitFor(() => expect(readSpaceMarkdown).toHaveBeenCalledWith("artifacts/r/report.md", "spc_1"));
+    expect(await screen.findByTestId("file-preview-pane")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("space-thread-main")).toBeTruthy();
+    expect((await screen.findByTestId("md-preview-content")).textContent).toContain("Выручка выросла.");
+
+    fireEvent.click(screen.getByTestId("md-preview-open-external"));
+    fireEvent.click(screen.getByTestId("artifact-save"));
+    expect(openSpaceFile).toHaveBeenCalledWith("artifacts/r/report.md", "spc_1");
+    expect(saveSpaceFile).toHaveBeenCalledWith("artifacts/r/report.md", "spc_1");
+
+    fireEvent.click(screen.getByTestId("md-preview-close"));
+    await waitFor(() => expect(screen.queryByTestId("file-preview-pane")).toBeNull());
+  });
+
+  it("collaborative-spaces-ui: Повтор неотправленной реплики в треде при потере связи", () => {
+    const retryMessage = vi.fn(async () => true);
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { retryMessage };
+    const streamKey = spaceStreamKey("spc_1", "th_1");
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [{ kind: "user", id: "m-offline-1", text: "Отправить позже", status: "failed" }],
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Общий"
+        spaceRole="editor"
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online={false}
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("thread-retry"));
+    expect(retryMessage).toHaveBeenCalledWith("m-offline-1", streamKey);
+  });
+
+  it("collaborative-spaces-ui: Выбор агента из подсказки по @ в поле ввода", async () => {
+    const sendMessage = vi.fn(async () => ({ clientMessageId: "m-2", sent: true }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Отчёты"
+        spaceRole="editor"
+        agents={agents}
+        dialog={emptyDialog()}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByTestId("thread-input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Привет @sal" } });
+    expect(screen.getByTestId("mention-popover")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("mention-option"));
+    expect(input.value).toBe("Привет @sales-report ");
+
+    fireEvent.change(input, { target: { value: "Привет @sales-report проверь цифры" } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+
+    await waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith("Привет @sales-report проверь цифры", undefined, {
+        spaceId: "spc_1",
+        threadId: "th_1",
+        mentions: ["agent:sales-report"],
+      }),
+    );
+  });
+
+  it("collaborative-spaces-ui: Отображение только агентов реестра текущего пространства", () => {
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Отчёты"
+        spaceRole="editor"
+        agents={agents}
+        dialog={emptyDialog()}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "@" } });
+    const options = screen.getAllByTestId("mention-option").map((el) => el.getAttribute("data-agent-id"));
+    expect(options).toEqual(["sales-report", "order-desk"]);
+    expect(options).not.toContain("stopped-bot");
+    expect(options).not.toContain("personal-assistant");
+  });
+
+  it("collaborative-spaces-ui: Запрет ввода, вызова агента и кнопки рассмотрения согласования для viewer", () => {
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [
+        { kind: "task", id: "tk-1" },
+        { kind: "approval", id: "ap-1" },
+      ],
+      tasks: { "tk-1": { taskId: "tk-1", kind: "agent_run", title: "Сбор отчёта", status: "waiting_approval" } },
+      approvals: { "ap-1": { requestId: "ap-1", tool: "erp.write", args: {}, runId: "r1", scope: "call" } },
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Наблюдение"
+        spaceRole="viewer"
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("thread-task")).toBeTruthy();
+    expect(screen.getByTestId("thread-approval")).toBeTruthy();
+    expect(screen.getByTestId("viewer-readonly-notice")).toBeTruthy();
+    expect(screen.queryByTestId("thread-composer")).toBeNull();
+    expect(screen.queryByTestId("thread-input")).toBeNull();
+    expect(screen.queryByTestId("thread-send")).toBeNull();
+    expect(screen.queryByTestId("thread-approval-open")).toBeNull();
+  });
+
+  it("безопасно экранирует HTML и ссылки в именах авторов и ответах агента (XSS)", () => {
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [
+        {
+          kind: "user",
+          id: "u-xss",
+          text: '<script>window.__xss=1</script><img src=x onerror="alert(1)">',
+          status: "sent",
+          author: { kind: "user", id: "user:9", name: "<script>evil</script>" },
+        },
+        {
+          kind: "assistant",
+          id: "a-xss",
+          text: "[клик](javascript:alert(1)) <script>alert(2)</script>",
+          final: true,
+          author: { kind: "agent", id: "a1", name: "<b>Bot</b>", agentVersion: 1 },
+        },
+      ],
+    };
+
+    const { container } = render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="XSS"
+        spaceRole="editor"
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelectorAll("script")).toHaveLength(0);
+    expect(screen.getByTestId("msg-author").textContent).toBe("<script>evil</script>");
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+  });
+
+  it("Ctrl переключает режим обращения к оркестратору и обратно с голубой обводкой, но не срабатывает на Ctrl+C", async () => {
+    const sendMessage = vi.fn(
+      async (_text: string, _att?: string[], _space?: { spaceId?: string; threadId?: string; mentions?: string[] }) => ({
+        clientMessageId: "m-ctrl",
+        sent: true,
+      }),
+    );
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Общий тред"
+        spaceRole="editor"
+        agents={agents}
+        dialog={emptyDialog()}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByTestId("thread-input");
+    const box = screen.getByTestId("thread-composer-box");
+    expect(box.getAttribute("data-agent-mode")).toBe("false");
+    expect(box.className).not.toContain("agent-composer-glow");
+
+    // Ctrl+C не должен включать режим агента
+    fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "c", ctrlKey: true });
+    fireEvent.keyUp(input, { key: "Control" });
+    expect(box.getAttribute("data-agent-mode")).toBe("false");
+
+    // Короткое нажатие Ctrl включает оркестратор с мягким голубым свечением
+    fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
+    fireEvent.keyUp(input, { key: "Control" });
+    expect(box.getAttribute("data-agent-mode")).toBe("true");
+    expect(box.getAttribute("data-target-agent")).toBe("harness");
+    expect(box.className).toContain("agent-composer-glow");
+    expect(screen.getByTestId("agent-target-badge").textContent).toContain("Оркестратор");
+
+    fireEvent.change(input, { target: { value: "Собери итоги треда" } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+    await waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith("Собери итоги треда", undefined, {
+        spaceId: "spc_1",
+        threadId: "th_1",
+        mentions: ["agent:harness"],
+      }),
+    );
+
+    // Повторное нажатие Ctrl возвращает обычное сообщение коллегам
+    fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
+    fireEvent.keyUp(input, { key: "Control" });
+    expect(box.getAttribute("data-agent-mode")).toBe("false");
+    expect(box.getAttribute("data-target-agent")).toBe("");
+    expect(screen.queryByTestId("agent-target-badge")).toBeNull();
+
+    fireEvent.change(input, { target: { value: "Обычная заметка" } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+    await waitFor(() => expect(sendMessage).toHaveBeenLastCalledWith("Обычная заметка", undefined, { spaceId: "spc_1", threadId: "th_1" }));
+    expect(sendMessage.mock.calls[1]?.[2]).not.toHaveProperty("mentions");
+  });
+
+  it("удержание Ctrl открывает список доступных агентов треда, а выбор адресата сохраняет голубую обводку", async () => {
+    const sendMessage = vi.fn(
+      async (_text: string, _att?: string[], _space?: { spaceId?: string; threadId?: string; mentions?: string[] }) => ({
+        clientMessageId: "m-hold",
+        sent: true,
+      }),
+    );
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Общий тред"
+        spaceRole="editor"
+        agents={agents}
+        dialog={emptyDialog()}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByTestId("thread-input");
+    vi.useFakeTimers();
+    try {
+      fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      fireEvent.keyUp(input, { key: "Control" });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(screen.getByTestId("ctrl-agent-picker")).toBeTruthy();
+    const ids = screen.getAllByTestId("ctrl-agent-option").map((el) => el.getAttribute("data-agent-id"));
+    expect(ids).toEqual(["harness", "sales-report", "order-desk"]);
+    expect(ids).not.toContain("stopped-bot");
+
+    const salesOption = screen.getAllByTestId("ctrl-agent-option").find((el) => el.getAttribute("data-agent-id") === "sales-report")!;
+    fireEvent.mouseDown(salesOption);
+
+    const box = screen.getByTestId("thread-composer-box");
+    expect(screen.queryByTestId("ctrl-agent-picker")).toBeNull();
+    expect(box.getAttribute("data-agent-mode")).toBe("true");
+    expect(box.getAttribute("data-target-agent")).toBe("sales-report");
+    expect(box.className).toContain("agent-composer-glow");
+
+    fireEvent.change(input, { target: { value: "Покажи выручку за неделю" } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+    await waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith("Покажи выручку за неделю", undefined, {
+        spaceId: "spc_1",
+        threadId: "th_1",
+        mentions: ["agent:sales-report"],
+      }),
+    );
+
+    // Очистка и явное @упоминание в тексте тоже включает голубое свечение
+    fireEvent.click(screen.getByTestId("agent-target-clear"));
+    expect(box.getAttribute("data-agent-mode")).toBe("false");
+    fireEvent.change(input, { target: { value: "Привет @sales-report" } });
+    expect(box.getAttribute("data-agent-mode")).toBe("true");
+    expect(box.className).toContain("agent-composer-glow");
+  });
+
+  it("подставляет настоящее имя и роль участника из space.members вместо user:ID", () => {
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [
+        {
+          kind: "user",
+          id: "u-raw",
+          text: "Все изменения прод-конфигурации фиксируем в docs/release-checklist.md перед выкладкой.",
+          status: "sent",
+          author: { kind: "user", id: "user:2", name: "user:2" },
+        },
+      ],
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Регламент"
+        spaceRole="editor"
+        members={[
+          { userId: "user:2", ref: "user:2", email: "employee@acme.local", name: "Иван Сотрудник", active: true, role: "owner" },
+        ]}
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("msg-author").textContent).toBe("Иван Сотрудник");
+    expect(screen.getByTestId("msg-author-role").textContent).toBe("Владелец");
+  });
+});

@@ -1,0 +1,184 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Plus, Users } from "lucide-react";
+import { api, type SpaceSummary } from "@/lib/api";
+import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+
+/** Боковая панель совместных пространств и модальное окно создания нового пространства. */
+export function SpacesNav({
+  online,
+  activeSpaceId,
+  canCreate,
+  version = 0,
+  onSelect,
+}: {
+  online: boolean;
+  activeSpaceId: string | null;
+  canCreate: boolean;
+  version?: number;
+  onSelect: (spaceId: string) => void;
+}) {
+  const t = useT();
+  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    void api()
+      ?.listSpaces()
+      .then((r) => {
+        if (r?.ok) setSpaces(r.value);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (online) load();
+  }, [load, online, version]);
+
+  const submitCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = title.trim();
+    if (!trimmed || creating) return;
+    setCreating(true);
+    setError(null);
+    const res = await api()?.createSpace({ title: trimmed, ...(description.trim() ? { description: description.trim() } : {}) });
+    setCreating(false);
+    if (res?.ok) {
+      const created = res.value;
+      const summary: SpaceSummary = {
+        id: created.id,
+        ...(created.slug ? { slug: created.slug } : {}),
+        title: created.title,
+        description: created.description,
+        status: created.status,
+        role: created.role,
+        unreadCount: 0,
+        activeRunsCount: 0,
+      };
+      setSpaces((prev) => (prev.some((s) => s.id === summary.id) ? prev : [...prev, summary]));
+      setTitle("");
+      setDescription("");
+      setModalOpen(false);
+      onSelect(created.id);
+    } else if (res) {
+      setError(res.error.message || t("Не удалось создать пространство."));
+    }
+  };
+
+  return (
+    <div data-testid="spaces-nav" className="space-y-1.5">
+      <div className="flex items-center justify-between px-3">
+        <p className="text-xs text-muted-foreground">{t("Пространства")}</p>
+        <button
+          type="button"
+          disabled={!canCreate}
+          onClick={() => {
+            if (!canCreate) return;
+            setError(null);
+            setModalOpen(true);
+          }}
+          data-testid="space-create-btn"
+          title={canCreate ? t("Новое пространство") : t("Нет права создавать пространства")}
+          aria-label={canCreate ? t("Новое пространство") : t("Нет права создавать пространства")}
+          className="rounded-full p-1 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-white hover:text-black disabled:pointer-events-none disabled:opacity-40"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {!canCreate ? (
+        <p className="px-3 text-[11px] text-muted-foreground/80" data-testid="space-create-hint">
+          {t("Создание пространств недоступно")}
+        </p>
+      ) : null}
+
+      {spaces.length === 0 ? (
+        <p className="px-3 py-1 text-sm text-muted-foreground/70" data-testid="spaces-empty">
+          {t("Нет пространств")}
+        </p>
+      ) : (
+        spaces.map((sp) => {
+          const active = activeSpaceId === sp.id;
+          const badgeCount = sp.unreadCount + sp.activeRunsCount;
+          return (
+            <button
+              key={sp.id}
+              type="button"
+              onClick={() => onSelect(sp.id)}
+              data-testid="space-nav-item"
+              data-space-id={sp.id}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-start text-sm transition-colors",
+                active ? "bg-accent text-white" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
+              )}
+            >
+              <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{sp.title}</span>
+              {badgeCount > 0 ? (
+                <span data-testid="space-badge" className="shrink-0 rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-medium text-white">
+                  {badgeCount}
+                </span>
+              ) : null}
+            </button>
+          );
+        })
+      )}
+
+      {modalOpen ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" data-testid="create-space-modal">
+          <form onSubmit={(e) => void submitCreate(e)} className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-card p-6 shadow-2xl">
+            <h2 className="text-lg font-semibold tracking-tight">{t("Новое пространство")}</h2>
+            <div className="space-y-1.5">
+              <label htmlFor="create-space-title" className="block text-xs text-muted-foreground">
+                {t("Название")}
+              </label>
+              <input
+                id="create-space-title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                required
+                placeholder={t("Например, Отдел продаж")}
+                data-testid="create-space-title"
+                className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-white/40"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="create-space-description" className="block text-xs text-muted-foreground">
+                {t("Описание")}
+              </label>
+              <textarea
+                id="create-space-description"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={t("Кратко о целях команды (необязательно)")}
+                data-testid="create-space-description"
+                className="w-full resize-none rounded-xl border border-input bg-background p-3 text-sm outline-none focus:border-white/40"
+              />
+            </div>
+            {error ? (
+              <p className="text-xs text-red-300" data-testid="create-space-error">
+                {error}
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={creating} data-testid="create-space-cancel">
+                {t("Отмена")}
+              </Button>
+              <Button type="submit" disabled={creating || !title.trim()} data-testid="create-space-submit">
+                {t("Создать")}
+              </Button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  );
+}

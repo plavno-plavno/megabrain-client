@@ -719,6 +719,26 @@ html.lenis body {
 .spin-slow { animation: mb-spin-slow 14s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .spin-slow { animation: none; } }
 
+/* Мягкое голубое свечение рамки окна ввода треда при обращении к агенту. */
+@keyframes agent-composer-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 16px -2px rgba(56, 189, 248, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45), 0 0 24px 0 rgba(56, 189, 248, 0.52);
+  }
+}
+.agent-composer-glow {
+  border-color: rgba(56, 189, 248, 0.72);
+  animation: agent-composer-pulse 2.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-composer-glow {
+    animation: none;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.38), 0 0 16px -2px rgba(56, 189, 248, 0.36);
+  }
+}
+
 /* Tailwind 4 оставляет у кнопок курсор-стрелку: всё кликабельное показывает руку, недоступное — запрет. */
 @layer base {
   button:not(:disabled),

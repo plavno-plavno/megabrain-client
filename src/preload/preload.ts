@@ -8,21 +8,45 @@ const api = {
   login: () => invoke("session.login"),
   logout: () => invoke("session.logout"),
   getState: () => invoke("state.get"),
-  sendMessage: (text: string, attachments?: string[]) => invoke("dialog.send", attachments?.length ? { text, attachments } : { text }),
-  listSpace: (prefix?: "inbox/" | "docs/" | "artifacts/") => invoke("space.list", prefix ? { prefix } : {}),
-  attachFiles: () => invoke("space.attachPick"),
+  sendMessage: (text: string, attachments?: string[], space?: { spaceId?: string; threadId?: string; mentions?: string[] }) =>
+    invoke("dialog.send", { text, ...(attachments?.length ? { attachments } : {}), ...(space?.spaceId ? { spaceId: space.spaceId } : {}), ...(space?.threadId ? { threadId: space.threadId } : {}), ...(space?.mentions?.length ? { mentions: space.mentions } : {}) }),
+  listSpace: (prefix?: "inbox/" | "docs/" | "artifacts/", spaceId?: string) =>
+    invoke("space.list", { ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }),
+  attachFiles: (space?: { spaceId?: string; streamKey?: string }) =>
+    space?.spaceId || space?.streamKey ? invoke("space.attachPick", space) : invoke("space.attachPick"),
   /** Перетащенные файлы: путь берётся из самого объекта File (у созданного в странице File пути нет). */
-  attachDropped: (files: File[]) => {
+  attachDropped: (files: File[], space?: { spaceId?: string; streamKey?: string }) => {
     const paths = files.map((f) => webUtils.getPathForFile(f)).filter((p) => p.length > 0);
-    return paths.length > 0 ? invoke("space.attachPaths", { paths: paths.slice(0, 10) }) : Promise.resolve([]);
+    return paths.length > 0
+      ? invoke("space.attachPaths", { paths: paths.slice(0, 10), ...(space?.spaceId ? { spaceId: space.spaceId } : {}), ...(space?.streamKey ? { streamKey: space.streamKey } : {}) })
+      : Promise.resolve([]);
   },
-  openSpaceFile: (path: string) => invoke("space.open", { path }),
+  openSpaceFile: (path: string, spaceId?: string) => invoke("space.open", { path, ...(spaceId ? { spaceId } : {}) }),
+  readSpaceMarkdown: (path: string, spaceId?: string) => invoke("space.readMarkdown", { path, ...(spaceId ? { spaceId } : {}) }),
   listConversations: () => invoke("conversations.list"),
   /** Сделать диалог текущим; без идентификатора — начать новый. */
   switchConversation: (conversationId?: string) => invoke("conversations.switch", conversationId ? { conversationId } : {}),
-  saveSpaceFile: (path: string) => invoke("space.save", { path }),
-  deleteSpaceFile: (path: string) => invoke("space.delete", { path }),
-  retryMessage: (clientMessageId: string) => invoke("dialog.retry", { clientMessageId }),
+  saveSpaceFile: (path: string, spaceId?: string) => invoke("space.save", { path, ...(spaceId ? { spaceId } : {}) }),
+  deleteSpaceFile: (path: string, spaceId?: string) => invoke("space.delete", { path, ...(spaceId ? { spaceId } : {}) }),
+  retryMessage: (clientMessageId: string, streamKey?: string) =>
+    invoke("dialog.retry", { clientMessageId, ...(streamKey ? { streamKey } : {}) }),
+  listSpaces: () => invoke("spaces.list"),
+  getSpace: (spaceId: string) => invoke("spaces.get", { spaceId }),
+  createSpace: (req: { title: string; description?: string }) => invoke("spaces.create", req),
+  listSpaceMembers: (spaceId: string) => invoke("spaces.members.list", { spaceId }),
+  addSpaceMember: (req: { spaceId: string; subjectType?: "user"; subjectId: string; role: "owner" | "editor" | "viewer" }) =>
+    invoke("spaces.members.add", { spaceId: req.spaceId, subjectType: "user", subjectId: req.subjectId, role: req.role }),
+  updateSpaceMemberRole: (req: { spaceId: string; userId: string; role: "owner" | "editor" | "viewer" }) =>
+    invoke("spaces.members.updateRole", req),
+  removeSpaceMember: (req: { spaceId: string; userId: string }) => invoke("spaces.members.remove", req),
+  getSpaceRoster: (spaceId: string) => invoke("spaces.roster.get", { spaceId }),
+  listSpaceDirectory: (req?: { q?: string; departmentId?: number }) => invoke("spaces.directory", ...(req ? [req] : [])),
+  listThreads: (spaceId: string) => invoke("threads.list", { spaceId }),
+  createThread: (req: { spaceId: string; title: string }) => invoke("threads.create", req),
+  openThread: (req: { spaceId: string; threadId: string }) => invoke("threads.open", req),
+  closeThread: (req: { spaceId: string; threadId: string }) => invoke("threads.close", req),
+  pinArtifact: (req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }) =>
+    invoke("artifacts.pin", req),
   cancelTask: (taskId: string) => invoke("task.cancel", { taskId }),
   pickFolder: () => invoke("roots.pick"),
   closeFolder: (rootId: string) => invoke("roots.close", { rootId }),

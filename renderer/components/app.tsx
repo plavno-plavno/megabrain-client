@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
+import { PERSONAL_STREAM_KEY } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
 import { ConversationsNav } from "@/components/conversations";
+import { FilePreviewPane, isMarkdownPath } from "@/components/markdown-preview";
 import { ArtifactCard, AttachmentChip, SentAttachments, SpaceFilesPage, useSpaceFileActions } from "@/components/space-files";
+import { SpacesNav } from "@/components/spaces-nav";
+import { SpaceWorkspace } from "@/components/space-workspace";
 import { Button } from "@/components/ui/button";
 import { api, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
@@ -40,27 +44,68 @@ import {
 interface State {
   status: AppStatus | null;
   dialog: DialogState;
+  dialogs: Record<string, DialogState>;
   roots: readonly RootView[];
   filesEnabled: boolean;
   error: string | null;
   /** Вложения в поле ввода, ещё не отправленные. */
   attachments: readonly AttachmentEvent[];
+  spacesVersion: number;
+  spaceNotice: string | null;
 }
 
-type Action = { kind: "snapshot"; s: UiSnapshot } | UiEvent | { kind: "attachments.remove"; id: string } | { kind: "attachments.clear" };
+type Action =
+  | { kind: "snapshot"; s: UiSnapshot }
+  | UiEvent
+  | { kind: "thread.dialog"; streamKey: string; dialog: DialogState }
+  | { kind: "attachments.remove"; id: string }
+  | { kind: "attachments.clear"; streamKey?: string }
+  | { kind: "spaceNotice.clear" };
 
 function reduce(s: State, a: Action): State {
   switch (a.kind) {
-    case "snapshot":
-      return { ...s, status: a.s.status, dialog: a.s.dialog, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
+    case "snapshot": {
+      const dialogs = { [PERSONAL_STREAM_KEY]: a.s.dialog, ...(a.s.dialogs ?? {}) };
+      return { ...s, status: a.s.status, dialog: dialogs[PERSONAL_STREAM_KEY], dialogs, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
+    }
     case "status":
       return { ...s, status: a.status };
-    case "dialog":
-      return { ...s, dialog: applyDialogEvent(s.dialog, a.event) };
-    case "dialog.reset":
-      return { ...s, dialog: emptyDialog() };
+    case "dialog": {
+      const key = a.streamKey ?? PERSONAL_STREAM_KEY;
+      const nextDialog = applyDialogEvent(s.dialogs[key] ?? emptyDialog(), a.event);
+      const dialogs = { ...s.dialogs, [key]: nextDialog };
+      return { ...s, dialogs, ...(key === PERSONAL_STREAM_KEY ? { dialog: nextDialog } : {}) };
+    }
+    case "dialog.reset": {
+      if (a.streamKey) {
+        const nextDialogs = { ...s.dialogs };
+        delete nextDialogs[a.streamKey];
+        if (a.streamKey === PERSONAL_STREAM_KEY) {
+          nextDialogs[PERSONAL_STREAM_KEY] = emptyDialog();
+          return { ...s, dialog: emptyDialog(), dialogs: nextDialogs };
+        }
+        return { ...s, dialogs: nextDialogs };
+      }
+      return { ...s, dialog: emptyDialog(), dialogs: { [PERSONAL_STREAM_KEY]: emptyDialog() } };
+    }
+    case "thread.dialog": {
+      const existing = s.dialogs[a.streamKey];
+      const next = a.dialog.items.length === 0 && existing && existing.items.length > 0 ? existing : a.dialog;
+      const dialogs = { ...s.dialogs, [a.streamKey]: next };
+      return { ...s, dialogs, ...(a.streamKey === PERSONAL_STREAM_KEY ? { dialog: next } : {}) };
+    }
     case "conversations":
       return s;
+    case "spaces.updated":
+      return { ...s, spacesVersion: s.spacesVersion + 1 };
+    case "space.revoked":
+      return {
+        ...s,
+        spacesVersion: s.spacesVersion + 1,
+        ...(a.reason !== "role_changed" ? { spaceNotice: "Доступ к выбранному пространству был отозван или оно архивировано." } : {}),
+      };
+    case "spaceNotice.clear":
+      return { ...s, spaceNotice: null };
     case "roots":
       return { ...s, roots: a.roots, filesEnabled: a.filesEnabled };
     case "error":
@@ -78,7 +123,12 @@ function reduce(s: State, a: Action): State {
     case "attachments.remove":
       return { ...s, attachments: s.attachments.filter((x) => x.id !== a.id) };
     case "attachments.clear":
-      return { ...s, attachments: [] };
+      return {
+        ...s,
+        attachments: s.attachments.filter((x) =>
+          a.streamKey ? x.streamKey !== a.streamKey : x.streamKey !== undefined && x.streamKey !== PERSONAL_STREAM_KEY,
+        ),
+      };
   }
 }
 
@@ -102,9 +152,10 @@ const TASK_STATUS: Record<string, string> = {
 };
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 
-type Screen = "dialog" | "files" | "folders" | "log" | "settings";
+type PersonalScreen = "dialog" | "files" | "folders" | "log" | "settings";
+type Screen = PersonalScreen | { kind: "space"; spaceId: string };
 
-const NAV: readonly { key: Screen; label: string; icon: typeof MessageSquare }[] = [
+const NAV: readonly { key: PersonalScreen; label: string; icon: typeof MessageSquare }[] = [
   { key: "dialog", label: "Диалог", icon: MessageSquare },
   { key: "files", label: "Файлы", icon: HardDrive },
   { key: "folders", label: "Папки", icon: FolderOpen },
@@ -113,9 +164,26 @@ const NAV: readonly { key: Screen; label: string; icon: typeof MessageSquare }[]
 ];
 
 export function App() {
-  const [s, dispatch] = useReducer(reduce, { status: null, dialog: emptyDialog(), roots: [], filesEnabled: true, error: null, attachments: [] });
+  const [s, dispatch] = useReducer(reduce, {
+    status: null,
+    dialog: emptyDialog(),
+    dialogs: { [PERSONAL_STREAM_KEY]: emptyDialog() },
+    roots: [],
+    filesEnabled: true,
+    error: null,
+    attachments: [],
+    spacesVersion: 0,
+    spaceNotice: null,
+  });
   const t = useT();
   const [screen, setScreen] = useState<Screen>("dialog");
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const handleThreadLoaded = useCallback((streamKey: string, dialog: DialogState) => {
+    dispatch({ kind: "thread.dialog", streamKey, dialog });
+  }, []);
+  const handleRemoveAttachment = useCallback((id: string) => dispatch({ kind: "attachments.remove", id }), []);
+  const handleThreadSent = useCallback((streamKey: string) => dispatch({ kind: "attachments.clear", streamKey }), []);
   // Переход после входа: экран входа «разлетается» (leaving), затем интерфейс проявляется (entered).
   const [leaving, setLeaving] = useState(false);
   const [entered, setEntered] = useState(false);
@@ -149,7 +217,13 @@ export function App() {
   useEffect(() => {
     const a = api();
     if (!a) return;
-    const off = a.onEvent((e) => dispatch(e));
+    const off = a.onEvent((e) => {
+      if (e.kind === "space.revoked" && e.reason !== "role_changed") {
+        const cur = screenRef.current;
+        if (typeof cur === "object" && cur.spaceId === e.spaceId) setScreen("dialog");
+      }
+      dispatch(e);
+    });
     void a.getState().then((snap) => dispatch({ kind: "snapshot", s: snap }));
     return off;
   }, []);
@@ -169,16 +243,21 @@ export function App() {
           <VideoWordmark compact />
         </div>
         <nav className="relative px-2">
-          <span
-            aria-hidden="true"
-            data-index={NAV.findIndex((n) => n.key === screen)}
-            className="nav-indicator pointer-events-none absolute inset-x-2 top-0 h-9 rounded-lg bg-accent"
-          />
+          {typeof screen === "string" ? (
+            <span
+              aria-hidden="true"
+              data-index={NAV.findIndex((n) => n.key === screen)}
+              className="nav-indicator pointer-events-none absolute inset-x-2 top-0 h-9 rounded-lg bg-accent"
+            />
+          ) : null}
           {NAV.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
               type="button"
-              onClick={() => setScreen(key)}
+              onClick={() => {
+                dispatch({ kind: "spaceNotice.clear" });
+                setScreen(key);
+              }}
               data-testid={`nav-${key}`}
               aria-current={screen === key ? "page" : undefined}
               className={cn(
@@ -193,6 +272,16 @@ export function App() {
         </nav>
         <div className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-3">
           <ConversationsNav online={s.status.connection === "online"} onOpen={() => setScreen("dialog")} />
+          <SpacesNav
+            online={s.status.connection === "online"}
+            activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
+            canCreate={s.status.policy?.canCreateSpace !== false}
+            version={s.spacesVersion}
+            onSelect={(spaceId) => {
+              dispatch({ kind: "spaceNotice.clear" });
+              setScreen({ kind: "space", spaceId });
+            }}
+          />
           <div>
             <p className="px-3 pb-1 text-xs text-muted-foreground">{t("Активные задачи")}</p>
             {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground/70">{t("Нет задач в работе")}</p> : null}
@@ -240,14 +329,19 @@ export function App() {
             {t(s.error)}
           </Banner>
         ) : null}
-        <div key={screen} className="anim-fade min-h-0 flex-1">
+        {s.spaceNotice ? (
+          <Banner tone="warn" testId="space-revoked-notice">
+            {t(s.spaceNotice)}
+          </Banner>
+        ) : null}
+        <div key={typeof screen === "string" ? screen : `space:${screen.spaceId}`} className="anim-fade min-h-0 flex-1">
           {screen === "dialog" ? (
             <Dialog
               dialog={s.dialog}
-              attachments={s.attachments}
+              attachments={s.attachments.filter((x) => !x.streamKey || x.streamKey === PERSONAL_STREAM_KEY)}
               online={s.status.connection === "online"}
               onRemoveAttachment={(id) => dispatch({ kind: "attachments.remove", id })}
-              onSent={() => dispatch({ kind: "attachments.clear" })}
+              onSent={() => dispatch({ kind: "attachments.clear", streamKey: PERSONAL_STREAM_KEY })}
               onSetupNotifications={() => setScreen("settings")}
             />
           ) : null}
@@ -255,6 +349,18 @@ export function App() {
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
+          {typeof screen === "object" ? (
+            <SpaceWorkspace
+              spaceId={screen.spaceId}
+              online={s.status.connection === "online"}
+              dialogs={s.dialogs}
+              attachments={s.attachments}
+              version={s.spacesVersion}
+              onThreadLoaded={handleThreadLoaded}
+              onRemoveAttachment={handleRemoveAttachment}
+              onSent={handleThreadSent}
+            />
+          ) : null}
         </div>
       </section>
     </div>
@@ -429,7 +535,9 @@ function Dialog({
   const [text, setText] = useState("");
   const [dragging, setDragging] = useState(false);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
   const files = useSpaceFileActions(setFileMsg);
+  const openAttachmentOrArtifact = (path: string) => (isMarkdownPath(path) ? setPreviewPath(path) : files.open(path));
   const uploading = attachments.some((a) => a.state === "uploading");
   const ready = attachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
   const end = useRef<HTMLDivElement>(null);
@@ -461,8 +569,9 @@ function Dialog({
   const empty = dialog.items.length === 0;
 
   return (
-    <div className="flex h-full flex-col">
-      <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
+    <div className="flex h-full min-h-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
         <div className="flex min-h-full flex-col">
           {empty ? (
             // my-auto центрирует блок по высоте, а py-8 держит его на расстоянии от плашек сверху, если места мало.
@@ -502,7 +611,7 @@ function Dialog({
                       <div key={`u-${it.id}`} className="anim-rise flex justify-end">
                         <div className="max-w-[80%] rounded-3xl bg-secondary px-5 py-2.5 text-[15px] leading-relaxed" data-testid="msg-user" data-status={it.status}>
                           <p className="whitespace-pre-wrap">{it.text}</p>
-                          {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={files.open} /> : null}
+                          {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachmentOrArtifact} /> : null}
                           {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
                           {it.status === "failed" ? (
                             <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
@@ -529,7 +638,7 @@ function Dialog({
                   case "tool":
                     if (it.artifact && it.outcome === "ok") {
                       const path = it.artifact.path;
-                      return <ArtifactCard key={`t-${it.id}`} title={it.artifact.title} path={path} onOpen={() => files.open(path)} onSave={() => files.save(path)} />;
+                      return <ArtifactCard key={`t-${it.id}`} title={it.artifact.title} path={path} onOpen={() => openAttachmentOrArtifact(path)} onSave={() => files.save(path)} />;
                     }
                     return (
                       <div
@@ -686,6 +795,15 @@ function Dialog({
         </div>
         <p className="mt-2 text-center text-xs text-muted-foreground/70">{t("Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.")}</p>
       </form>
+      </div>
+      {previewPath ? (
+        <FilePreviewPane
+          path={previewPath}
+          onClose={() => setPreviewPath(null)}
+          onOpenExternal={() => files.open(previewPath)}
+          onSave={() => files.save(previewPath)}
+        />
+      ) : null}
     </div>
   );
 }

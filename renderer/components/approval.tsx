@@ -45,6 +45,24 @@ export function ApprovalScreen() {
             <h1 className="font-serif text-xl tracking-tight">{t("Агент просит разрешения")}</h1>
           </div>
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2.5 rounded-2xl border border-border bg-card/60 px-5 py-4 text-sm">
+            {view.spaceName ? (
+              <>
+                <dt className="text-muted-foreground">{t("Пространство")}</dt>
+                <dd data-testid="approval-space">{view.spaceName}</dd>
+              </>
+            ) : null}
+            {view.threadName ? (
+              <>
+                <dt className="text-muted-foreground">{t("Тред")}</dt>
+                <dd data-testid="approval-thread">{view.threadName}</dd>
+              </>
+            ) : null}
+            {view.initiatedBy ? (
+              <>
+                <dt className="text-muted-foreground">{t("Инициатор")}</dt>
+                <dd data-testid="approval-initiator">{view.initiatedBy}</dd>
+              </>
+            ) : null}
             <dt className="text-muted-foreground">{t("Инструмент")}</dt>
             <dd dir="ltr" data-testid="approval-tool" className="font-mono">
               {view.tool}

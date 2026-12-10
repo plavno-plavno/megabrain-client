@@ -4,14 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import { Download, ExternalLink, FileImage, FileSpreadsheet, FileText, Inbox, Paperclip, Presentation, RotateCw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
+import { cn, fileName } from "@/lib/utils";
+import { displaySpaceMemberName, type SpaceMemberView, type SpaceRole } from "../../src/shared/spaces";
 import type { AttachmentEvent } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
+import { FilePreviewPane, isMarkdownPath } from "@/components/markdown-preview";
 import { Page } from "@/components/page";
 
 /** Имя файла из пути пространства. */
-export const fileName = (path: string): string => path.split("/").filter(Boolean).pop() ?? path;
+export { fileName };
 
 /** Размер в КБ/МБ для подписи. */
 export function formatSize(bytes: number, t: ReturnType<typeof useT>): string {
@@ -32,7 +34,7 @@ const UPLOAD_ERRORS: Record<string, string> = {
 };
 
 /** Открыть или сохранить файл пространства; ошибка — в `onError`. */
-export function useSpaceFileActions(onError: (message: string) => void) {
+export function useSpaceFileActions(onError: (message: string) => void, spaceId?: string) {
   const t = useT();
   const report = useCallback(
     (r: { ok: boolean; error?: { code: string } } | undefined) => {
@@ -41,8 +43,8 @@ export function useSpaceFileActions(onError: (message: string) => void) {
     [onError, t],
   );
   return {
-    open: (path: string) => void api()?.openSpaceFile(path).then(report),
-    save: (path: string) => void api()?.saveSpaceFile(path).then(report),
+    open: (path: string) => void api()?.openSpaceFile(path, spaceId).then(report),
+    save: (path: string) => void api()?.saveSpaceFile(path, spaceId).then(report),
   };
 }
 
@@ -129,21 +131,34 @@ const SECTIONS: readonly { prefix: "inbox/" | "docs/" | "artifacts/"; label: str
   { prefix: "docs/", label: "Документы", icon: FileText },
 ];
 
-/** Экран «Файлы»: пространство пользователя на платформе — входящие, результаты агентов, документы. */
-export function SpaceFilesPage({ online }: { online: boolean }) {
+/** Экран «Файлы»: личное или совместное пространство на платформе — входящие, результаты агентов, документы. */
+export function SpaceFilesPage({
+  online,
+  spaceId,
+  spaceRole,
+  members,
+}: {
+  online: boolean;
+  spaceId?: string;
+  spaceRole?: SpaceRole;
+  members?: readonly SpaceMemberView[];
+}) {
   const { t, locale } = useI18n();
   const [section, setSection] = useState<(typeof SECTIONS)[number]["prefix"]>("inbox/");
   const [files, setFiles] = useState<SpaceFileView[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const actions = useSpaceFileActions(setMsg);
+  const actions = useSpaceFileActions(setMsg, spaceId);
+  const canWrite = !spaceId || spaceRole === "owner" || spaceRole === "editor";
   /** Файл, удаление которого ждёт подтверждения в его строке, и файл, который удаляется сейчас. */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
   const remove = (path: string) => {
+    if (!canWrite) return;
     setDeleting(path);
     setMsg(null);
     void api()
-      ?.deleteSpaceFile(path)
+      ?.deleteSpaceFile(path, spaceId)
       .then((r) => {
         setDeleting(null);
         setConfirming(null);
@@ -155,7 +170,7 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
     setFiles(null);
     setMsg(null);
     void api()
-      ?.listSpace(section)
+      ?.listSpace(section, spaceId)
       .then((r) => {
         if (r.ok) setFiles(r.value);
         else {
@@ -163,22 +178,51 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
           setMsg(t("Не удалось получить список файлов."));
         }
       });
-  }, [section, t]);
+  }, [section, spaceId, t]);
   useEffect(() => {
     if (online) load();
   }, [load, online]);
-  // Загруженный через «Загрузить» файл появляется в списке входящих.
+  // Загруженный через «Загрузить» файл появляется в списке входящих нужного пространства.
   useEffect(
     () =>
       api()?.onEvent((e) => {
-        if (e.kind === "attachment" && e.state === "ready" && section === "inbox/") load();
+        if (e.kind === "attachment" && e.state === "ready" && section === "inbox/" && (spaceId ? e.spaceId === spaceId : !e.spaceId)) {
+          load();
+        }
       }),
-    [load, section],
+    [load, section, spaceId],
   );
-  useEffect(() => setConfirming(null), [section]);
+  useEffect(() => {
+    setConfirming(null);
+    setPreviewPath(null);
+  }, [section, spaceId]);
+
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!canWrite || !online) return;
+    const list = Array.from(e.dataTransfer.files);
+    if (list.length > 0) void api()?.attachDropped(list, spaceId ? { spaceId } : undefined);
+  };
 
   return (
-    <Page testId="space-files" title={t("Файлы")} lead={t("Ваше пространство на платформе: загруженные файлы и результаты работы агентов.")}>
+    <div className="flex h-full min-h-0" data-testid="space-files-split">
+      <div className="min-h-0 min-w-0 flex-1">
+        <Page
+          testId="space-files"
+          title={spaceId ? t("Файлы и ресурсы") : t("Файлы")}
+          lead={
+            spaceId
+              ? t("Общие документы, загруженные участниками файлы и результаты работы агентов этого пространства.")
+              : t("Ваше пространство на платформе: загруженные файлы и результаты работы агентов.")
+          }
+        >
+      <div
+        className="space-y-4"
+        onDragOver={(e) => {
+          if (canWrite && online && Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+        }}
+        onDrop={onDrop}
+      >
       <div className="flex items-center gap-2">
         <div role="tablist" className="flex min-w-0 flex-1 flex-wrap gap-1">
           {SECTIONS.map(({ prefix, label, icon: Icon }) => (
@@ -229,7 +273,7 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
             <li key={f.path} className="row-hover flex items-center gap-2 border-b border-border pe-3 last:border-b-0" data-testid="space-file">
               <button
                 type="button"
-                onClick={() => actions.open(f.path)}
+                onClick={() => (isMarkdownPath(f.path) ? setPreviewPath(f.path) : actions.open(f.path))}
                 data-testid="space-open"
                 title={t("Открыть")}
                 className="flex min-w-0 flex-1 items-center gap-4 py-3 ps-5 text-start"
@@ -243,11 +287,14 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {formatSize(f.size, t)} · {new Date(f.createdAt).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
-                    {f.author.agent ? ` · ${t("агент {agent}", { agent: f.author.agent })}` : ""}
+                    {spaceId && f.author.user ? (
+                      <span data-testid="file-author-user"> · {displaySpaceMemberName(members, f.author.user, f.author.user)}</span>
+                    ) : null}
+                    {f.author.agent ? <span data-testid="file-author-agent"> · {t("агент {agent}", { agent: f.author.agent })}</span> : null}
                   </span>
                 </span>
               </button>
-              {confirming === f.path ? (
+              {canWrite && confirming === f.path ? (
                 <span className="anim-rise flex shrink-0 items-center gap-2" data-testid="space-delete-confirm">
                   <span className="text-xs text-muted-foreground">{t("Удалить файл?")}</span>
                   <Button variant="destructive" onClick={() => remove(f.path)} disabled={deleting !== null} data-testid="space-delete-yes">
@@ -269,17 +316,19 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
                   >
                     <Download className="h-4 w-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirming(f.path)}
-                    disabled={!online}
-                    data-testid="space-delete"
-                    title={t("Удалить")}
-                    aria-label={t("Удалить")}
-                    className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-red-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {canWrite ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirming(f.path)}
+                      disabled={!online}
+                      data-testid="space-delete"
+                      title={t("Удалить")}
+                      aria-label={t("Удалить")}
+                      className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-red-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </>
               )}
             </li>
@@ -291,9 +340,23 @@ export function SpaceFilesPage({ online }: { online: boolean }) {
           {msg}
         </p>
       ) : null}
-      <Button onClick={() => void api()?.attachFiles()} disabled={!online} data-testid="space-upload">
-        <Upload className="h-4 w-4" /> {t("Загрузить")}
-      </Button>
-    </Page>
+      {canWrite ? (
+        <Button onClick={() => void api()?.attachFiles(spaceId ? { spaceId } : undefined)} disabled={!online} data-testid="space-upload">
+          <Upload className="h-4 w-4" /> {t("Загрузить")}
+        </Button>
+      ) : null}
+      </div>
+        </Page>
+      </div>
+      {previewPath ? (
+        <FilePreviewPane
+          path={previewPath}
+          spaceId={spaceId}
+          onClose={() => setPreviewPath(null)}
+          onOpenExternal={() => actions.open(previewPath)}
+          onSave={() => actions.save(previewPath)}
+        />
+      ) : null}
+    </div>
   );
 }

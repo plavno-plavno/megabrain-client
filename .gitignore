@@ -9,3 +9,6 @@ coverage/
 *.log
 .env*
 *.tsbuildinfo
+__pycache__/
+*.pyc
+scripts/logo/preview*.png

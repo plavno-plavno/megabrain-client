@@ -1,8 +1,9 @@
 import WebSocket from "ws";
 import { ServerMessage, StreamEvent, type ClientHello, type ClientMessage } from "@megabrain/contracts";
 import { withExtensions } from "../../shared/space-files.js";
+import { parseSpaceStreamKey, PERSONAL_STREAM_KEY, spaceStreamKey, ThreadMessageEvent } from "../../shared/spaces.js";
 import { backoffDelay } from "./backoff.js";
-import type { CursorStore } from "./cursor-store.js";
+import { asMultiCursorStore, type CursorStore, type MultiCursorStore } from "./cursor-store.js";
 
 export type ConnectionState = "idle" | "connecting" | "online" | "offline" | "cert_error" | "unauthorized";
 export interface ConnectionStatus {
@@ -13,16 +14,26 @@ export interface ConnectionStatus {
 }
 export type SessionInvalidReason = "expired" | "revoked" | "unauthorized";
 
+export type GatewayMessage = ServerMessage | ThreadMessageEvent;
+
+export interface GatewayThreadSubscription {
+  readonly spaceId: string;
+  readonly threadId: string;
+  readonly streamKey: string;
+}
+
 export interface GatewayConnectionOptions {
   readonly url: string;
   /** Токен берётся в момент подключения; без токена соединение не открывается. */
   readonly token: () => string | undefined;
   /** `client.hello` собирается в момент отправки: актуальные папки и инструменты. */
   readonly hello: () => ClientHello;
-  readonly cursor: CursorStore;
+  readonly cursor: CursorStore | MultiCursorStore;
+  /** Активные подписки тредов пространств для восстановления при открытии соединения. */
+  readonly subscriptions?: () => readonly GatewayThreadSubscription[];
   /** Обработка сообщения шлюза. Курсор события сохраняется после успешной обработки. */
-  readonly onMessage: (m: ServerMessage) => void | Promise<void>;
-  /** Сообщение вне потока диалога (ответы `files.*`): true — обработано, дальше не идёт. */
+  readonly onMessage: (m: GatewayMessage, streamKey: string) => void | Promise<void>;
+  /** Сообщение вне потока диалога (ответы `files.*`, `threads.*`): true — обработано, дальше не идёт. */
   readonly onRaw?: (raw: unknown) => boolean;
   readonly onStatus?: (s: ConnectionStatus) => void;
   /** Шлюз отклонил токен: переподключение прекращено (спека «Реакция на недействительную сессию»). */
@@ -34,9 +45,22 @@ export interface GatewayConnectionOptions {
 
 const CERT_ERRORS = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|UNABLE_TO_GET_ISSUER/;
 
+function resolveStreamKey(m: { streamKey?: unknown; spaceId?: unknown; threadId?: unknown }): string {
+  if (typeof m.streamKey === "string") {
+    if (m.streamKey === PERSONAL_STREAM_KEY) return PERSONAL_STREAM_KEY;
+    const p = parseSpaceStreamKey(m.streamKey);
+    if (p) return spaceStreamKey(p.spaceId, p.threadId);
+  }
+  if (typeof m.spaceId === "string" && typeof m.threadId === "string") {
+    return spaceStreamKey(m.spaceId, m.threadId);
+  }
+  return PERSONAL_STREAM_KEY;
+}
+
 /**
- * Единственное соединение main со шлюзом: исходящий wss, `client.hello` → `stream.resume { cursor }`,
- * переподключение с нарастающей задержкой, повторно доставленные события не показываются второй раз.
+ * Единственное соединение main со шлюзом: исходящий wss, `client.hello` → `stream.resume { cursor }` +
+ * восстановление активных `space.subscribe { spaceId, threadId, cursor }`, переподключение с нарастающей
+ * задержкой, повторно доставленные события не показываются второй раз в каждом потоке.
  * Входящих соединений клиент не принимает (спека `gateway-connection`).
  */
 export class GatewayConnection {
@@ -46,10 +70,13 @@ export class GatewayConnection {
   private running = false;
   private status: ConnectionStatus = { state: "idle", attempt: 0 };
   private queue: Promise<void> = Promise.resolve();
-  /** Последние обработанные курсоры: повтор после переподключения не показывается дважды. */
-  private readonly seen = new Set<string>();
+  /** Последние обработанные курсоры по `streamKey`: повтор после переподключения не показывается дважды. */
+  private readonly seenByStream = new Map<string, Set<string>>();
+  private readonly cursorStore: MultiCursorStore;
 
-  constructor(private readonly o: GatewayConnectionOptions) {}
+  constructor(private readonly o: GatewayConnectionOptions) {
+    this.cursorStore = asMultiCursorStore(o.cursor);
+  }
 
   get state(): ConnectionStatus {
     return this.status;
@@ -57,6 +84,11 @@ export class GatewayConnection {
 
   get online(): boolean {
     return this.status.state === "online";
+  }
+
+  /** Сбросить дедупликацию потока при повторном чтении истории треда в пустой локальный диалог. */
+  forgetStream(streamKey: string): void {
+    this.seenByStream.delete(streamKey);
   }
 
   start(): void {
@@ -79,6 +111,13 @@ export class GatewayConnection {
 
   /** Отправить сообщение; false — соединения нет (реплика помечается неотправленной). */
   send(m: ClientMessage): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.status.state !== "online") return false;
+    this.ws.send(JSON.stringify(m));
+    return true;
+  }
+
+  /** Отправить расширенное сообщение протокола (`space.subscribe`, `threads.*`, `user.message` в Space и др.). */
+  sendRaw(m: Record<string, unknown>): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.status.state !== "online") return false;
     this.ws.send(JSON.stringify(m));
     return true;
@@ -123,24 +162,42 @@ export class GatewayConnection {
         this.attempt = 0;
         this.setStatus({ state: "online", attempt: 0 });
         ws.send(JSON.stringify(this.o.hello()));
-        const cursor = await this.o.cursor.get();
-        ws.send(JSON.stringify({ type: "stream.resume", ...(cursor ? { cursor } : {}) } satisfies ClientMessage));
+        const personalCursor = await this.cursorStore.getFor(PERSONAL_STREAM_KEY);
+        ws.send(JSON.stringify({ type: "stream.resume", ...(personalCursor ? { cursor: personalCursor } : {}) } satisfies ClientMessage));
+        for (const sub of this.o.subscriptions?.() ?? []) {
+          const cur = await this.cursorStore.getFor(sub.streamKey);
+          ws.send(JSON.stringify({ type: "space.subscribe", spaceId: sub.spaceId, threadId: sub.threadId, ...(cur ? { cursor: cur } : {}) }));
+        }
       })();
     });
     ws.on("message", (data) => {
-      let parsed: ServerMessage;
+      let parsed: GatewayMessage;
       let raw: unknown;
       try {
         raw = JSON.parse(data.toString());
-        // Ответы `files.*` — в обработчик файлов; поля расширения возвращаются в разобранное сообщение.
+        // Ответы `files.*`, `threads.*` и события доступа — в обработчики каналов.
         if (this.o.onRaw?.(raw)) return;
-        parsed = withExtensions(ServerMessage.parse(raw), raw);
+        if ((raw as { type?: unknown } | null)?.type === "thread.message") {
+          const tm = ThreadMessageEvent.safeParse(raw);
+          if (!tm.success) return;
+          parsed = withExtensions(tm.data, raw);
+        } else {
+          parsed = withExtensions(ServerMessage.parse(raw), raw);
+        }
       } catch {
         // Сообщение вне контракта не обрабатывается. Исключение — `device.call` с неизвестным инструментом
         // (например, `fs.write`): сервер получает отказ «инструмент не поддерживается», а не ждёт таймаута.
-        const r = raw as { type?: unknown; callId?: unknown; tool?: unknown } | undefined;
+        const r = raw as { type?: unknown; callId?: unknown; tool?: unknown; spaceId?: unknown } | undefined;
         if (r?.type === "device.call" && typeof r.callId === "string" && r.callId.length > 0 && r.callId.length <= 200)
-          this.send({ type: "device.result", callId: r.callId, ok: false, error: { code: "unsupported", message: "tool is not supported on this device" } });
+          this.send({
+            type: "device.result",
+            callId: r.callId,
+            ok: false,
+            error:
+              r.spaceId !== undefined
+                ? { code: "denied_by_policy", message: "device tools are isolated from collaborative spaces" }
+                : { code: "unsupported", message: "tool is not supported on this device" },
+          });
         return;
       }
       this.queue = this.queue.then(() => this.process(parsed)).catch(() => undefined);
@@ -167,24 +224,44 @@ export class GatewayConnection {
     });
   }
 
-  private async process(m: ServerMessage): Promise<void> {
-    const streamed = StreamEvent.safeParse(m);
-    if (streamed.success) {
-      if (this.seen.has(streamed.data.cursor)) return;
-      await this.o.onMessage(m);
-      this.remember(streamed.data.cursor);
-      await this.o.cursor.set(streamed.data.cursor);
+  private async process(m: GatewayMessage): Promise<void> {
+    const streamKey = resolveStreamKey(m as { streamKey?: unknown; spaceId?: unknown; threadId?: unknown });
+    if (m.type === "thread.message") {
+      const seen = this.seenSet(streamKey);
+      if (seen.has(m.cursor)) return;
+      await this.o.onMessage(m, streamKey);
+      this.remember(streamKey, m.cursor);
+      await this.cursorStore.setFor(streamKey, m.cursor);
       return;
     }
-    await this.o.onMessage(m);
+    const streamed = StreamEvent.safeParse(m);
+    if (streamed.success) {
+      const seen = this.seenSet(streamKey);
+      if (seen.has(streamed.data.cursor)) return;
+      await this.o.onMessage(m, streamKey);
+      this.remember(streamKey, streamed.data.cursor);
+      await this.cursorStore.setFor(streamKey, streamed.data.cursor);
+      return;
+    }
+    await this.o.onMessage(m, streamKey);
     if (m.type === "stream.snapshot") {
-      this.seen.clear();
-      await this.o.cursor.set(m.cursor);
+      this.seenByStream.get(streamKey)?.clear();
+      await this.cursorStore.setFor(streamKey, m.cursor);
     }
   }
 
-  private remember(cursor: string): void {
-    this.seen.add(cursor);
-    if (this.seen.size > 2000) this.seen.delete(this.seen.values().next().value as string);
+  private seenSet(streamKey: string): Set<string> {
+    let s = this.seenByStream.get(streamKey);
+    if (!s) {
+      s = new Set();
+      this.seenByStream.set(streamKey, s);
+    }
+    return s;
+  }
+
+  private remember(streamKey: string, cursor: string): void {
+    const s = this.seenSet(streamKey);
+    s.add(cursor);
+    if (s.size > 2000) s.delete(s.values().next().value as string);
   }
 }

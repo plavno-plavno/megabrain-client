@@ -29,6 +29,7 @@ interface Conn {
   readonly session: MockSession;
   deviceId?: string;
   resumed: boolean;
+  readonly subscriptions: Set<string>;
 }
 
 export interface MockGateway {
@@ -47,6 +48,12 @@ export interface MockGateway {
   publish(userId: string, draft: StreamEventDraft): StreamEvent;
   /** Отдать снимок вместо пропуска при курсоре старше `retainFrom`. */
   setRetainFrom(userId: string, cursorIndex: number, snapshot: Omit<StreamSnapshot, "type" | "cursor">): void;
+  /** Добавить событие в поток треда пространства (для подписанных соединений). */
+  publishThread(spaceId: string, threadId: string, draft: Record<string, unknown>): Record<string, unknown>;
+  /** Отдать снимок для треда пространства вместо пропуска при устаревшем курсоре. */
+  setThreadRetainFrom(spaceId: string, threadId: string, cursorIndex: number, snapshot: Record<string, unknown>): void;
+  /** Отправить сырое сообщение всем соединениям пользователя. */
+  sendToUser(userId: string, payload: Record<string, unknown>): void;
   /** Адресная команда устройству. */
   deviceCall(deviceId: string, call: Omit<DeviceCall, "type">): boolean;
   /** Оборвать все соединения (без кода закрытия, как при сетевом сбое). */
@@ -57,8 +64,12 @@ export interface MockGateway {
   close(): Promise<void>;
   /** Ждать сообщение клиента. */
   waitFor<T extends ClientMessage["type"]>(type: T, pred?: (m: Extract<ClientMessage, { type: T }>) => boolean, ms?: number): Promise<Extract<ClientMessage, { type: T }>>;
+  /** Ждать сырое сообщение клиента (включая расширения spaces/threads). */
+  waitForRaw(type: string, pred?: (m: Record<string, unknown>) => boolean, ms?: number): Promise<Record<string, unknown>>;
   /** Обработчик реплики (например, ответить потоком). */
   onUserMessage?: (userId: string, m: Extract<ClientMessage, { type: "user.message" }>) => void;
+  /** Обработчик сырых сообщений (для space/thread RPC и сообщений в тредах). */
+  onRawMessage?: (sender: { userId: string; connectionId: number }, m: Record<string, unknown>, reply: (payload: Record<string, unknown>) => void) => void;
 }
 
 const sendChecked = (ws: WebSocket, m: unknown) => {
@@ -98,7 +109,59 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
   let server: Server;
   let port = opts.port ?? 0;
 
+  const sendRaw = (ws: WebSocket, m: unknown) => {
+    ws.send(JSON.stringify(m));
+  };
+  const isExtendedSpaceMsg = (m: Record<string, unknown>): boolean => {
+    const t = m.type;
+    if (t === "space.subscribe" || t === "space.unsubscribe" || t === "threads.list" || t === "threads.create" || t === "threads.read" || t === "artifacts.pin") {
+      return true;
+    }
+    return "spaceId" in m || "threadId" in m || "streamKey" in m;
+  };
+  const threadStoreKey = (spaceId: string, threadId: string) => `thread:${spaceId}:${threadId}`;
+  const threadSubKey = (spaceId: string, threadId: string) => `${spaceId}:${threadId}`;
+
   const handleMessage = (c: Conn, raw: string) => {
+    let rawObj: Record<string, unknown> | undefined;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) rawObj = parsed as Record<string, unknown>;
+    } catch {
+      rawObj = undefined;
+    }
+    if (rawObj && isExtendedSpaceMsg(rawObj)) {
+      received.push({ at: Date.now(), userId: c.session.userId, connectionId: c.id, message: rawObj as never });
+      const type = rawObj.type;
+      if (type === "space.subscribe" && typeof rawObj.spaceId === "string" && typeof rawObj.threadId === "string") {
+        const subKey = threadSubKey(rawObj.spaceId, rawObj.threadId);
+        const storeKey = threadStoreKey(rawObj.spaceId, rawObj.threadId);
+        c.subscriptions.add(subKey);
+        const s = streamOf(storeKey);
+        const ret = retain.get(storeKey);
+        const cursor = typeof rawObj.cursor === "string" ? rawObj.cursor : undefined;
+        const idx = cursor ? s.findIndex((e) => e.cursor === cursor) : -1;
+        if (ret && (cursor === undefined ? false : idx < ret.from)) {
+          const last = s[s.length - 1];
+          sendRaw(c.ws, {
+            type: "stream.snapshot",
+            streamKey: `space:${rawObj.spaceId}:thread:${rawObj.threadId}`,
+            spaceId: rawObj.spaceId,
+            threadId: rawObj.threadId,
+            cursor: last?.cursor ?? "c0",
+            ...ret.snapshot,
+          });
+        } else {
+          for (const e of s.slice(idx + 1)) sendRaw(c.ws, e);
+        }
+      } else if (type === "space.unsubscribe" && typeof rawObj.spaceId === "string" && typeof rawObj.threadId === "string") {
+        c.subscriptions.delete(threadSubKey(rawObj.spaceId, rawObj.threadId));
+      } else if (type === "user.message") {
+        mock.onUserMessage?.(c.session.userId, rawObj as never);
+      }
+      mock.onRawMessage?.({ userId: c.session.userId, connectionId: c.id }, rawObj, (p) => sendRaw(c.ws, p));
+      return;
+    }
     const r = parseClientMessage(raw);
     if (!r.ok) {
       sendChecked(c.ws, r.error);
@@ -106,6 +169,7 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
     }
     const m = r.message;
     received.push({ at: Date.now(), userId: c.session.userId, connectionId: c.id, message: m });
+    mock.onRawMessage?.({ userId: c.session.userId, connectionId: c.id }, m as unknown as Record<string, unknown>, (p) => sendRaw(c.ws, p));
     switch (m.type) {
       case "client.hello":
         if (c.session.deviceId && m.deviceId !== c.session.deviceId) {
@@ -147,7 +211,7 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
-        const c: Conn = { id: nextConn++, ws, token: token as string, session: t.session, resumed: false };
+        const c: Conn = { id: nextConn++, ws, token: token as string, session: t.session, resumed: false, subscriptions: new Set() };
         conns.add(c);
         ws.on("message", (d) => handleMessage(c, d.toString()));
         ws.on("close", () => conns.delete(c));
@@ -193,6 +257,19 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
     setRetainFrom(userId, cursorIndex, snapshot) {
       retain.set(userId, { from: cursorIndex, snapshot });
     },
+    publishThread(spaceId, threadId, draft) {
+      const subKey = threadSubKey(spaceId, threadId);
+      const e = { ...draft, spaceId, threadId, streamKey: `space:${spaceId}:thread:${threadId}`, cursor: `c${++seq}` };
+      streamOf(threadStoreKey(spaceId, threadId)).push(e as unknown as StreamEvent);
+      for (const c of conns) if (c.subscriptions.has(subKey)) sendRaw(c.ws, e);
+      return e;
+    },
+    setThreadRetainFrom(spaceId, threadId, cursorIndex, snapshot) {
+      retain.set(threadStoreKey(spaceId, threadId), { from: cursorIndex, snapshot: snapshot as Omit<StreamSnapshot, "type" | "cursor"> });
+    },
+    sendToUser(userId, payload) {
+      for (const c of conns) if (c.session.userId === userId) sendRaw(c.ws, payload);
+    },
     deviceCall(deviceId, call) {
       let sent = false;
       for (const c of conns) {
@@ -220,6 +297,18 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
       for (;;) {
         const hit = received.find((r) => r.message.type === type && (!pred || pred(r.message as never)));
         if (hit) return hit.message as never;
+        if (Date.now() > deadline) throw new Error(`mock gateway: ${type} not received; got ${received.map((r) => r.message.type).join(",")}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    },
+    async waitForRaw(type, pred, ms = 5_000) {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const hit = received.find((r) => {
+          const msg = r.message as unknown as Record<string, unknown>;
+          return msg.type === type && (!pred || pred(msg));
+        });
+        if (hit) return hit.message as unknown as Record<string, unknown>;
         if (Date.now() > deadline) throw new Error(`mock gateway: ${type} not received; got ${received.map((r) => r.message.type).join(",")}`);
         await new Promise((r) => setTimeout(r, 20));
       }

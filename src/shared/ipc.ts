@@ -1,16 +1,21 @@
 import { z } from "zod";
+import { Mention, SpaceId, SpaceRole, ThreadId } from "./spaces.js";
 
 /**
  * Поверхность IPC (design, решение 2; задача 2.3). Renderer получает только эти методы; каждый вызов main
  * проверяет по схеме. Методов чтения файлов, получения токена и произвольной отправки в шлюз нет.
  */
-/** Путь в пространстве пользователя (без служебного раздела). */
+/** Путь в пространстве пользователя или общем пространстве (без служебного раздела). */
 const spacePath = z
   .string()
   .min(1)
   .max(1024)
   .regex(/^(inbox|docs|artifacts)\//)
   .refine((p) => !p.split("/").some((s) => s === ".." || s === "."));
+
+const streamKeySchema = z.string().min(1).max(300);
+const shortText = z.string().trim().min(1).max(200);
+const memberUserId = z.string().min(1).max(200);
 
 export const MAIN_INVOKE = {
   /** Начать вход через SSO в системном браузере. */
@@ -19,10 +24,20 @@ export const MAIN_INVOKE = {
   "session.logout": z.tuple([]),
   /** Текущее состояние для интерфейса: сессия, связь, папки, признаки политики. */
   "state.get": z.tuple([]),
-  /** Отправить реплику. */
-  "dialog.send": z.tuple([z.object({ text: z.string().min(1).max(32_000), attachments: z.array(spacePath).max(10).optional() }).strict()]),
+  /** Отправить реплику в личный harness или в тред общего пространства. */
+  "dialog.send": z.tuple([
+    z
+      .object({
+        text: z.string().min(1).max(32_000),
+        attachments: z.array(spacePath).max(10).optional(),
+        spaceId: SpaceId.optional(),
+        threadId: ThreadId.optional(),
+        mentions: z.array(Mention).max(20).optional(),
+      })
+      .strict(),
+  ]),
   /** Повторить неотправленную реплику (только по действию пользователя). */
-  "dialog.retry": z.tuple([z.object({ clientMessageId: z.string().min(1).max(200) }).strict()]),
+  "dialog.retry": z.tuple([z.object({ clientMessageId: z.string().min(1).max(200), streamKey: streamKeySchema.optional() }).strict()]),
   /** Остановить задачу. */
   "task.cancel": z.tuple([z.object({ taskId: z.string().min(1).max(512) }).strict()]),
   /** Открыть папку: путь выбирает пользователь в системном диалоге, который открывает main. */
@@ -47,16 +62,60 @@ export const MAIN_INVOKE = {
   "settings.getLanguage": z.tuple([]),
   /** Открыть ожидающий запрос согласования в окне согласования. */
   "approval.open": z.tuple([z.object({ requestId: z.string().min(1).max(600) }).strict()]),
-  /** Файлы пространства: список раздела, приложить файл (системный диалог или перетаскивание), открыть, сохранить. */
-  "space.list": z.tuple([z.object({ prefix: z.enum(["inbox/", "docs/", "artifacts/"]).optional() }).strict()]),
-  "space.attachPick": z.tuple([]),
+  /** Файлы пространства (личного или общего): список раздела, приложить файл, открыть, сохранить, удалить. */
+  "space.list": z.tuple([z.object({ prefix: z.enum(["inbox/", "docs/", "artifacts/"]).optional(), spaceId: SpaceId.optional() }).strict()]),
+  "space.attachPick": z.union([
+    z.tuple([]),
+    z.tuple([z.object({ spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional() }).strict()]),
+  ]),
   /** Пути перетащенных файлов: их вычисляет preload из объектов File события drop, renderer пути не задаёт. */
-  "space.attachPaths": z.tuple([z.object({ paths: z.array(z.string().min(1).max(4096)).min(1).max(10) }).strict()]),
-  "space.open": z.tuple([z.object({ path: spacePath }).strict()]),
+  "space.attachPaths": z.tuple([
+    z.object({ paths: z.array(z.string().min(1).max(4096)).min(1).max(10), spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional() }).strict(),
+  ]),
+  "space.open": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "space.readMarkdown": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "conversations.list": z.tuple([]),
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
-  "space.save": z.tuple([z.object({ path: spacePath }).strict()]),
-  "space.delete": z.tuple([z.object({ path: spacePath }).strict()]),
+  "space.save": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "space.delete": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  /** Совместные пространства, участники, ростер, треды и закрепление артефактов (collaborative-spaces-ui). */
+  "spaces.list": z.tuple([]),
+  "spaces.get": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
+  "spaces.create": z.tuple([z.object({ title: shortText, description: z.string().max(2000).optional() }).strict()]),
+  "spaces.members.list": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
+  "spaces.members.add": z.tuple([
+    z
+      .object({
+        spaceId: SpaceId,
+        subjectType: z.literal("user").default("user"),
+        subjectId: memberUserId,
+        role: SpaceRole,
+      })
+      .strict(),
+  ]),
+  "spaces.members.updateRole": z.tuple([z.object({ spaceId: SpaceId, userId: memberUserId, role: SpaceRole }).strict()]),
+  "spaces.members.remove": z.tuple([z.object({ spaceId: SpaceId, userId: memberUserId }).strict()]),
+  "spaces.roster.get": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
+  "spaces.directory": z.union([
+    z.tuple([]),
+    z.tuple([z.object({ q: z.string().max(200).optional(), departmentId: z.number().int().positive().optional() }).strict()]),
+  ]),
+  "threads.list": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
+  "threads.create": z.tuple([z.object({ spaceId: SpaceId, title: shortText }).strict()]),
+  "threads.open": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),
+  "threads.close": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),
+  "artifacts.pin": z.tuple([
+    z
+      .object({
+        spaceId: SpaceId,
+        path: spacePath,
+        pinned: z.boolean(),
+        artifactId: z.string().min(1).max(200).optional(),
+        threadId: ThreadId.optional(),
+        tags: z.array(z.string().min(1).max(100)).max(50).optional(),
+      })
+      .strict(),
+  ]),
   /** Открыть ссылку из диалога во внешнем браузере (только http/https). */
   "link.open": z.tuple([z.object({ url: z.string().url().max(4096) }).strict()]),
 } as const;

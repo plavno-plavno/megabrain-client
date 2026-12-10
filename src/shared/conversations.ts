@@ -3,6 +3,7 @@
  * описаны здесь, а не берутся из `@megabrain/contracts`: клиент работает и с выпуском контрактов, где их ещё нет.
  */
 import { z } from "zod";
+import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
 
 const requestId = z.string().min(1).max(200);
 const conversationId = z.string().min(1).max(100);
@@ -12,6 +13,11 @@ export const ShownMessage = z.object({
   id: z.string().min(1).max(200),
   text: z.string().max(200_000),
   attachments: z.array(z.string().max(1024)).max(10).optional(),
+  spaceId: SpaceId.optional(),
+  threadId: ThreadId.optional(),
+  runId: z.string().min(1).max(200).optional(),
+  author: MessageAuthor.optional(),
+  ts: z.string().max(40).optional(),
 });
 export type ShownMessage = z.infer<typeof ShownMessage>;
 

@@ -23,6 +23,10 @@ export class ApprovalQueue {
   constructor(
     private readonly win: ApprovalWindow,
     private readonly sendDecision: (requestId: string, decision: "approve" | "reject") => boolean,
+    private readonly opts?: {
+      resolveSpace?: (a: Approval) => { spaceName?: string; threadName?: string };
+      canDecide?: (a: Approval) => boolean;
+    },
   ) {}
 
   current(): ApprovalView | null {
@@ -35,7 +39,11 @@ export class ApprovalQueue {
 
   /** Запрос сервера: окно открывается сразу. */
   addServer(a: Approval): void {
+    if (this.opts?.canDecide && !this.opts.canDecide(a)) return;
     if (this.items.some((i) => i.view.requestId === a.requestId)) return;
+    const resolved = a.spaceId ? this.opts?.resolveSpace?.(a) : undefined;
+    const spaceName = resolved?.spaceName ?? a.spaceTitle ?? a.spaceId;
+    const threadName = resolved?.threadName ?? a.threadTitle ?? a.threadId;
     const view: ApprovalView = {
       kind: "server",
       requestId: a.requestId,
@@ -44,8 +52,19 @@ export class ApprovalQueue {
       scope: a.scope,
       runId: a.runId,
       ...(a.agent ? { agent: `${a.agent.id} v${a.agent.version}` } : {}),
+      ...(a.spaceId ? { spaceId: a.spaceId } : {}),
+      ...(a.threadId ? { threadId: a.threadId } : {}),
+      ...(spaceName ? { spaceName } : {}),
+      ...(threadName ? { threadName } : {}),
+      ...(a.initiatedBy ? { initiatedBy: a.initiatedBy } : {}),
     };
-    this.items.push({ view, decide: (ok) => this.sendDecision(a.requestId, ok ? "approve" : "reject") });
+    this.items.push({
+      view,
+      decide: (ok) => {
+        if (this.opts?.canDecide && !this.opts.canDecide(a)) return false;
+        return this.sendDecision(a.requestId, ok ? "approve" : "reject");
+      },
+    });
     this.win.show();
   }
 
@@ -93,6 +112,7 @@ export class ApprovalQueue {
 
   /** Повторно открыть ожидающий запрос сервера из ленты. */
   reopen(a: Approval): void {
+    if (this.opts?.canDecide && !this.opts.canDecide(a)) return;
     this.addServer(a);
     this.win.show();
   }

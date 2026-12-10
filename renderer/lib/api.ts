@@ -2,9 +2,44 @@
 import type { ApprovalView, AttachmentEvent, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
 import type { SpaceFile } from "../../src/shared/space-files";
 import type { ConversationList, ConversationSummary } from "../../src/shared/conversations";
+import type { DialogState } from "../../src/shared/dialog";
+import type {
+  DirectoryDepartment,
+  DirectoryUser,
+  MessageAuthor,
+  SpaceAgentView,
+  SpaceConnectionView,
+  SpaceDetails,
+  SpaceDirectory,
+  SpaceMemberView,
+  SpaceRole,
+  SpaceRoster,
+  SpaceSummary,
+  ThreadSummary,
+} from "../../src/shared/spaces";
 import type { OpEntry } from "../../src/main/device/oplog";
 
-export type { ApprovalView, AttachmentEvent, LanguageView, OpEntry, UiEvent, UiSnapshot };
+export type {
+  ApprovalView,
+  AttachmentEvent,
+  DialogState,
+  DirectoryDepartment,
+  DirectoryUser,
+  LanguageView,
+  MessageAuthor,
+  OpEntry,
+  SpaceAgentView,
+  SpaceConnectionView,
+  SpaceDetails,
+  SpaceDirectory,
+  SpaceMemberView,
+  SpaceRole,
+  SpaceRoster,
+  SpaceSummary,
+  ThreadSummary,
+  UiEvent,
+  UiSnapshot,
+};
 export type SpaceFileView = SpaceFile;
 export type { ConversationList, ConversationSummary };
 
@@ -25,21 +60,36 @@ export interface MegabrainApi {
   login(): Promise<{ ok: boolean; reason?: { kind: string; message: string } }>;
   logout(): Promise<unknown>;
   getState(): Promise<UiSnapshot>;
-  sendMessage(text: string, attachments?: string[]): Promise<{ clientMessageId: string; sent: boolean }>;
-  listSpace(prefix?: "inbox/" | "docs/" | "artifacts/"): Promise<Result<SpaceFile[]>>;
+  sendMessage(text: string, attachments?: string[], space?: { spaceId?: string; threadId?: string; mentions?: string[] }): Promise<{ clientMessageId: string; sent: boolean }>;
+  listSpace(prefix?: "inbox/" | "docs/" | "artifacts/", spaceId?: string): Promise<Result<SpaceFile[]>>;
   /** Системный диалог выбора файлов; ход загрузки — событиями `attachment`. */
-  attachFiles(): Promise<string[]>;
+  attachFiles(space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
   /** Перетащенные в окно файлы. */
-  attachDropped(files: File[]): Promise<string[]>;
-  openSpaceFile(path: string): Promise<Result<void>>;
+  attachDropped(files: File[], space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
+  openSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
+  readSpaceMarkdown(path: string, spaceId?: string): Promise<Result<string>>;
   /** Диалоги пользователя: текущий и архив, новые сверху. */
   listConversations(): Promise<Result<ConversationList>>;
   /** Сделать диалог текущим; без идентификатора — начать новый. Лента меняется событием `dialog`. */
   switchConversation(conversationId?: string): Promise<Result<{ conversationId: string }>>;
-  saveSpaceFile(path: string): Promise<Result<boolean>>;
+  saveSpaceFile(path: string, spaceId?: string): Promise<Result<boolean>>;
   /** Удалить файл пространства (после подтверждения в интерфейсе). */
-  deleteSpaceFile(path: string): Promise<Result<void>>;
-  retryMessage(id: string): Promise<boolean>;
+  deleteSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
+  retryMessage(id: string, streamKey?: string): Promise<boolean>;
+  listSpaces(): Promise<Result<SpaceSummary[]>>;
+  getSpace(spaceId: string): Promise<Result<SpaceDetails>>;
+  createSpace(req: { title: string; description?: string }): Promise<Result<SpaceDetails>>;
+  listSpaceMembers(spaceId: string): Promise<Result<SpaceMemberView[]>>;
+  addSpaceMember(req: { spaceId: string; subjectType?: "user"; subjectId: string; role: SpaceRole }): Promise<Result<SpaceDetails>>;
+  updateSpaceMemberRole(req: { spaceId: string; userId: string; role: SpaceRole }): Promise<Result<SpaceDetails>>;
+  removeSpaceMember(req: { spaceId: string; userId: string }): Promise<Result<SpaceDetails>>;
+  getSpaceRoster(spaceId: string): Promise<Result<SpaceRoster>>;
+  listSpaceDirectory(req?: { q?: string; departmentId?: number }): Promise<Result<SpaceDirectory>>;
+  listThreads(spaceId: string): Promise<Result<ThreadSummary[]>>;
+  createThread(req: { spaceId: string; title: string }): Promise<Result<ThreadSummary>>;
+  openThread(req: { spaceId: string; threadId: string }): Promise<Result<{ streamKey: string; dialog: DialogState }>>;
+  closeThread(req: { spaceId: string; threadId: string }): Promise<Result<void>>;
+  pinArtifact(req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }): Promise<Result<unknown>>;
   cancelTask(taskId: string): Promise<boolean>;
   pickFolder(): Promise<PickResult>;
   closeFolder(rootId: string): Promise<boolean>;

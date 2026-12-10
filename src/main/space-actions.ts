@@ -9,6 +9,8 @@ import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
 export const MAX_ATTACHMENTS = 10;
 /** Предел скачивания файла пространства, байт. */
 const MAX_DOWNLOAD = 200 * 1024 * 1024;
+/** Предел предпросмотра Markdown-файла в интерфейсе, байт. */
+const MAX_PREVIEW = 2 * 1024 * 1024;
 /**
  * Что можно открыть системной программой сразу после скачивания. Исполняемые и скриптовые файлы (их может
  * сохранить агент) только сохраняются: открытие запустило бы их.
@@ -35,12 +37,16 @@ export class SpaceActions {
   constructor(private readonly d: SpaceActionsDeps) {}
 
   /** Файлы из системного диалога выбора. Возвращает идентификаторы вложений; ход загрузки — событиями `attachment`. */
-  async attachPicked(): Promise<string[]> {
-    return this.attachPaths(await this.d.pickFiles());
+  async attachPicked(opts?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
+    return this.attachPaths(await this.d.pickFiles(), opts);
   }
 
   /** Загрузка каждого файла в `inbox/`: состояние вложения приходит событиями, ошибка одного не мешает другим. */
-  async attachPaths(paths: readonly string[]): Promise<string[]> {
+  async attachPaths(paths: readonly string[], opts?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
+    const tag = {
+      ...(opts?.streamKey ? { streamKey: opts.streamKey } : {}),
+      ...(opts?.spaceId ? { spaceId: opts.spaceId } : {}),
+    };
     const ids: string[] = [];
     for (const p of paths.slice(0, MAX_ATTACHMENTS)) {
       const id = `a-${randomUUID()}`;
@@ -52,24 +58,24 @@ export class SpaceActions {
         if (!st.isFile()) throw new SpaceFilesError("invalid_args", "not a file");
         size = st.size;
       } catch (e) {
-        this.d.emit({ kind: "attachment", id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "not_found" });
+        this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "not_found" });
         continue;
       }
-      this.d.emit({ kind: "attachment", id, name, size, state: "uploading" });
-      void this.d.files.upload(p, size).then(
-        (f) => this.d.emit({ kind: "attachment", id, name, size: f.size, state: "ready", path: f.path }),
+      this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "uploading" });
+      void this.d.files.upload(p, size, opts?.spaceId).then(
+        (f) => this.d.emit({ kind: "attachment", ...tag, id, name, size: f.size, state: "ready", path: f.path }),
         (e: unknown) => {
           // В журнал — только код и сообщение сервера или исполнителя: ни пути, ни содержимого файла.
           console.warn(`[attach] upload failed: ${e instanceof SpaceFilesError ? e.code : "failed"}: ${e instanceof Error ? e.message : String(e)}`);
-          this.d.emit({ kind: "attachment", id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" });
+          this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" });
         },
       );
     }
     return ids;
   }
 
-  private async download(path: string): Promise<Uint8Array> {
-    const url = await this.d.files.downloadUrl(path);
+  private async download(path: string, spaceId?: string): Promise<Uint8Array> {
+    const url = await this.d.files.downloadUrl(path, spaceId);
     if (!/^https?:\/\//i.test(url)) throw new SpaceFilesError("failed", "unexpected download link");
     const res = await (this.d.fetch ?? fetch)(url, { signal: AbortSignal.timeout(5 * 60_000) });
     if (!res.ok) throw new SpaceFilesError("failed", `download failed (${res.status})`);
@@ -79,9 +85,9 @@ export class SpaceActions {
   }
 
   /** Скачать во временный каталог и открыть программой по умолчанию — только для безопасных типов. */
-  async open(path: string): Promise<void> {
+  async open(path: string, spaceId?: string): Promise<void> {
     if (!canOpen(path)) throw new SpaceFilesError("unsupported", "this file type can only be saved");
-    const data = await this.download(path);
+    const data = await this.download(path, spaceId);
     const dir = join(this.d.tempDir(), "megabrain-files", randomUUID());
     await mkdir(dir, { recursive: true });
     const target = join(dir, safeName(fileName(path)));
@@ -90,11 +96,19 @@ export class SpaceActions {
     if (err) throw new SpaceFilesError("failed", err);
   }
 
+  /** Скачать и декодировать Markdown-файл (`.md`) для предпросмотра в интерфейсе. */
+  async readMarkdown(path: string, spaceId?: string): Promise<string> {
+    if (!/\.md$/i.test(path)) throw new SpaceFilesError("unsupported", "only markdown files can be previewed");
+    const data = await this.download(path, spaceId);
+    if (data.byteLength > MAX_PREVIEW) throw new SpaceFilesError("too_large", "file is too large");
+    return new TextDecoder("utf-8").decode(data);
+  }
+
   /** Сохранить туда, куда укажет пользователь (по умолчанию — «Загрузки»). false — пользователь отменил. */
-  async save(path: string): Promise<boolean> {
+  async save(path: string, spaceId?: string): Promise<boolean> {
     const target = await this.d.pickSavePath(join(this.d.downloadsDir(), safeName(fileName(path))));
     if (!target) return false;
-    await writeFile(target, await this.download(path));
+    await writeFile(target, await this.download(path, spaceId));
     return true;
   }
 }

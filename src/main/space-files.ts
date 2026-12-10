@@ -95,28 +95,28 @@ export class SpaceFiles {
     });
   }
 
-  async list(prefix?: string): Promise<SpaceFile[]> {
-    return (await this.request({ type: "files.list", ...(prefix ? { prefix } : {}) }, "files.listing")).files;
+  async list(prefix?: string, spaceId?: string): Promise<SpaceFile[]> {
+    return (await this.request({ type: "files.list", ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }, "files.listing")).files;
   }
 
   /** Удалить файл пространства; прежние версии остаются на сервере. */
-  async delete(path: string): Promise<void> {
-    await this.request({ type: "files.delete", path }, "files.deleted");
+  async delete(path: string, spaceId?: string): Promise<void> {
+    await this.request({ type: "files.delete", path, ...(spaceId ? { spaceId } : {}) }, "files.deleted");
   }
 
-  async downloadUrl(path: string): Promise<string> {
-    return (await this.request({ type: "files.download", path }, "files.download.ready")).url;
+  async downloadUrl(path: string, spaceId?: string): Promise<string> {
+    return (await this.request({ type: "files.download", path, ...(spaceId ? { spaceId } : {}) }, "files.download.ready")).url;
   }
 
   /**
    * Загрузка файла, выбранного пользователем (диалог выбора или перетаскивание): ссылка от шлюза, отправка
    * исполнителем с проверкой закрытого списка, типа и сигнатуры, текст документа, подтверждение размера и хэша.
    */
-  async upload(absPath: string, size: number): Promise<SpaceFile> {
+  async upload(absPath: string, size: number, spaceId?: string): Promise<SpaceFile> {
     const roots = [{ id: ROOT_ID, path: dirname(absPath) }];
     const name = basename(absPath);
     const types = this.o.uploadFileTypes();
-    const ready = await this.request({ type: "files.upload", name, size }, "files.upload.ready");
+    const ready = await this.request({ type: "files.upload", name, size, ...(spaceId ? { spaceId } : {}) }, "files.upload.ready");
     const up = await this.o.executor.request({
       kind: "run",
       tool: "fs.upload",
@@ -129,7 +129,10 @@ export class SpaceFiles {
     if (!up.ok) throw new SpaceFilesError(up.error.code, up.error.message);
     const { size: sent, sha256 } = up.result as { size: number; sha256: string };
     const text = EXTRACT.test(name) ? await this.extract(roots, name) : undefined;
-    const done = await this.request({ type: "files.upload.confirm", uploadId: ready.uploadId, size: sent, sha256, ...(text ? { text } : {}) }, "files.uploaded");
+    const done = await this.request(
+      { type: "files.upload.confirm", uploadId: ready.uploadId, size: sent, sha256, ...(text ? { text } : {}), ...(spaceId ? { spaceId } : {}) },
+      "files.uploaded",
+    );
     return done.file;
   }
 

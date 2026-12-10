@@ -1,0 +1,603 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowUp, Bot, CircleCheck, CircleX, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, X } from "lucide-react";
+import { displaySpaceMemberName, resolveSpaceMember, spaceStreamKey } from "../../src/shared/spaces";
+import { api, type AttachmentEvent, type DialogState, type SpaceAgentView, type SpaceMemberView, type SpaceRole } from "@/lib/api";
+import { useT } from "@/lib/i18n";
+import { Markdown } from "@/lib/markdown";
+import { useSmoothScroll } from "@/lib/smooth-scroll";
+import { cn } from "@/lib/utils";
+import { FilePreviewPane, isMarkdownPath } from "@/components/markdown-preview";
+import { ArtifactCard, AttachmentChip, SentAttachments, useSpaceFileActions } from "@/components/space-files";
+import { Button } from "@/components/ui/button";
+import { SpiralMark } from "@/components/ui/spring-logo";
+
+const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
+const ORCHESTRATOR_AGENT_ID = "harness";
+const CTRL_HOLD_MS = 350;
+
+type TargetAgent = {
+  readonly id: string;
+  readonly title: string;
+  readonly isOrchestrator?: boolean;
+};
+
+type CtrlPickerOption = {
+  readonly id: string | null;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly isOrchestrator?: boolean;
+};
+
+function roleBadge(role: SpaceRole | undefined, t: ReturnType<typeof useT>): string | null {
+  if (role === "owner") return t("Владелец");
+  if (role === "editor") return t("Редактор");
+  if (role === "viewer") return t("Наблюдатель");
+  return null;
+}
+
+function taskStatusLabel(status: string, t: ReturnType<typeof useT>): string {
+  switch (status) {
+    case "running":
+      return t("Выполняется");
+    case "waiting_approval":
+      return t("Ждёт согласования");
+    case "completed":
+      return t("Завершена");
+    case "failed":
+      return t("Ошибка");
+    case "cancelled":
+      return t("Отменена");
+    case "expired":
+      return t("Истекла");
+    case "paused":
+      return t("Приостановлена");
+    default:
+      return status;
+  }
+}
+
+/** Многопользовательская лента треда пространства, упоминания @agent и ролевые ограничения для viewer. */
+export function SpaceThreadView({
+  spaceId,
+  threadId,
+  threadTitle,
+  spaceRole,
+  members,
+  agents,
+  dialog,
+  attachments,
+  online,
+  onRemoveAttachment,
+  onSent,
+}: {
+  spaceId: string;
+  threadId: string;
+  threadTitle: string;
+  spaceRole: SpaceRole;
+  members?: readonly SpaceMemberView[];
+  agents: readonly SpaceAgentView[];
+  dialog: DialogState;
+  attachments: readonly AttachmentEvent[];
+  online: boolean;
+  onRemoveAttachment: (id: string) => void;
+  onSent: (streamKey: string) => void;
+}) {
+  const t = useT();
+  const streamKey = spaceStreamKey(spaceId, threadId);
+  const isViewer = spaceRole === "viewer";
+  const threadAttachments = attachments.filter((a) => a.streamKey === streamKey);
+  const uploading = threadAttachments.some((a) => a.state === "uploading");
+  const ready = threadAttachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
+
+  const [text, setText] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [targetAgent, setTargetAgent] = useState<TargetAgent | null>(null);
+  const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
+  const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const files = useSpaceFileActions(setFileMsg, spaceId);
+  const openAttachmentOrArtifact = (path: string) => (isMarkdownPath(path) ? setPreviewPath(path) : files.open(path));
+  const end = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const ctrlDownRef = useRef(false);
+  const ctrlComboUsedRef = useRef(false);
+  const ctrlHoldTriggeredRef = useRef(false);
+  const ctrlHoldTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
+  const openLink = (url: string) => void api()?.openLink(url);
+
+  const clearCtrlHoldTimer = () => {
+    if (ctrlHoldTimerRef.current !== undefined) {
+      clearTimeout(ctrlHoldTimerRef.current);
+      ctrlHoldTimerRef.current = undefined;
+    }
+  };
+
+  useEffect(() => {
+    clearCtrlHoldTimer();
+    ctrlDownRef.current = false;
+    ctrlComboUsedRef.current = false;
+    ctrlHoldTriggeredRef.current = false;
+    setTargetAgent(null);
+    setCtrlPickerOpen(false);
+    setCtrlPickerIndex(0);
+    setPreviewPath(null);
+  }, [spaceId, threadId]);
+
+  useEffect(() => {
+    const resetCtrl = () => {
+      clearCtrlHoldTimer();
+      ctrlDownRef.current = false;
+      ctrlComboUsedRef.current = false;
+      ctrlHoldTriggeredRef.current = false;
+    };
+    window.addEventListener("blur", resetCtrl);
+    return () => {
+      window.removeEventListener("blur", resetCtrl);
+      resetCtrl();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
+    else void end.current?.scrollIntoView?.({ block: "end" });
+  }, [dialog.items.length, lenis]);
+
+  const activeAgents = agents.filter((a) => a.status === "active");
+  const activeIds = new Set(activeAgents.map((a) => a.agentId));
+  const hasExplicitAgentMention = Array.from(text.matchAll(/(?:^|\s)@([a-zA-Z0-9_.-]+)/g)).some((m) =>
+    Boolean(m[1] && (activeIds.has(m[1]) || m[1] === ORCHESTRATOR_AGENT_ID)),
+  );
+  const isAgentMode = targetAgent !== null || hasExplicitAgentMention;
+  const pickerOptions: CtrlPickerOption[] = [
+    { id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), subtitle: t("Общий агент треда"), isOrchestrator: true },
+    ...activeAgents.map((a) => ({ id: a.agentId, title: a.title, subtitle: `@${a.agentId}` })),
+    ...(targetAgent !== null ? [{ id: null, title: t("Обычное сообщение"), subtitle: t("Коллегам в треде") }] : []),
+  ];
+
+  const selectCtrlOption = (opt: CtrlPickerOption) => {
+    if (opt.id === null) {
+      setTargetAgent(null);
+    } else {
+      setTargetAgent({ id: opt.id, title: opt.title, ...(opt.isOrchestrator ? { isOrchestrator: true } : {}) });
+    }
+    setCtrlPickerOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const mentionMatch = /(?:^|\s)@([a-zA-Z0-9_.-]*)$/.exec(text);
+  const mentionQuery = mentionMatch?.[1]?.toLowerCase() ?? null;
+  const matchedAgents =
+    mentionQuery === null
+      ? []
+      : activeAgents.filter((a) => a.agentId.toLowerCase().includes(mentionQuery) || a.title.toLowerCase().includes(mentionQuery));
+
+  const insertMention = (agentId: string) => {
+    setText((prev) => prev.replace(/(^|\s)@[a-zA-Z0-9_.-]*$/, `$1@${agentId} `));
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (isViewer || uploading) return;
+    const v = text.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
+    if (!v) return;
+    const foundMentions: string[] = targetAgent ? [`agent:${targetAgent.id}`] : [];
+    for (const m of v.matchAll(/(?:^|\s)@([a-zA-Z0-9_.-]+)/g)) {
+      const id = m[1];
+      if (id && (activeIds.has(id) || id === ORCHESTRATOR_AGENT_ID)) {
+        const mention = `agent:${id}`;
+        if (!foundMentions.includes(mention)) foundMentions.push(mention);
+      }
+    }
+    setText("");
+    void api()?.sendMessage(
+      v,
+      ready.length > 0 ? ready : undefined,
+      foundMentions.length > 0 ? { spaceId, threadId, mentions: foundMentions } : { spaceId, threadId },
+    );
+    if (threadAttachments.length > 0) onSent(streamKey);
+  };
+
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    if (isViewer || !online) return;
+    const list = Array.from(e.dataTransfer.files);
+    if (list.length > 0) void api()?.attachDropped(list, { spaceId, streamKey });
+  };
+
+  return (
+    <div className="flex h-full min-h-0" data-testid="space-thread">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="space-thread-main">
+      <div className="border-b border-border px-6 py-3">
+        <h2 className="truncate text-sm font-medium" data-testid="thread-title">
+          {threadTitle}
+        </h2>
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" data-testid="space-thread-feed">
+        {dialog.items.length === 0 ? (
+          <div className="grid h-full place-items-center px-6 py-12 text-center text-sm text-muted-foreground" data-testid="space-thread-empty">
+            {t("В этом треде пока нет сообщений. Напишите коллегам или упомяните агента через @.")}
+          </div>
+        ) : (
+          <div className="mx-auto w-full max-w-3xl space-y-4 px-6 py-6" data-testid="thread-column">
+            {dialog.items.map((it) => {
+              switch (it.kind) {
+                case "user": {
+                  const member = resolveSpaceMember(members, it.author?.id);
+                  const authorName = displaySpaceMemberName(members, it.author?.id, it.author?.name, t("Участник"));
+                  const rLabel = roleBadge(it.author?.role ?? member?.role, t);
+                  return (
+                    <div key={`tu-${it.id}`} className="anim-rise flex items-start justify-start gap-3" data-testid="thread-msg-user" data-status={it.status}>
+                      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand/20 text-xs font-medium text-brand">
+                        {(authorName[0] ?? "?").toUpperCase()}
+                      </span>
+                      <div className="max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-sm">
+                        <div className="mb-1 flex items-center gap-2 text-xs">
+                          <span className="font-medium text-foreground" data-testid="msg-author">
+                            {authorName}
+                          </span>
+                          {rLabel ? (
+                            <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="msg-author-role">
+                              {rLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="leading-relaxed whitespace-pre-wrap">{it.text}</p>
+                        {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachmentOrArtifact} /> : null}
+                        {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
+                        {it.status === "failed" && !isViewer ? (
+                          <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
+                            {t("Не отправлено.")}
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1 underline"
+                              data-testid="thread-retry"
+                              onClick={() => void api()?.retryMessage(it.id, streamKey)}
+                            >
+                              <RotateCw className="h-3 w-3" /> {t("Повторить")}
+                            </button>
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                }
+                case "assistant":
+                  return (
+                    <div key={`ta-${it.id}`} className="anim-rise flex items-start gap-3" data-testid="thread-msg-agent" data-final={String(it.final)}>
+                      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-brand">
+                        {it.final ? <Bot className="h-4 w-4" /> : <SpiralMark spin className="h-4 w-4" />}
+                      </span>
+                      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card/50 px-4 py-3 text-sm leading-relaxed">
+                        <div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground" data-testid="agent-author">
+                            {it.author?.id === ORCHESTRATOR_AGENT_ID && (!it.author.name || it.author.name === ORCHESTRATOR_AGENT_ID)
+                              ? t("Оркестратор")
+                              : (it.author?.name ?? t("Агент"))}
+                          </span>
+                          {it.author?.agentVersion ? (
+                            <span className="rounded-full bg-accent px-2 py-0.5 font-mono text-[11px]" data-testid="agent-version">
+                              v{it.author.agentVersion}
+                            </span>
+                          ) : null}
+                        </div>
+                        <Markdown text={it.text} openLink={openLink} />
+                      </div>
+                    </div>
+                  );
+                case "tool":
+                  if (it.artifact && it.outcome === "ok") {
+                    const path = it.artifact.path;
+                    return <ArtifactCard key={`tt-${it.id}`} title={it.artifact.title} path={path} onOpen={() => openAttachmentOrArtifact(path)} onSave={() => files.save(path)} />;
+                  }
+                  return (
+                    <div key={`tt-${it.id}`} className="anim-fade ms-11 flex items-center gap-2 text-xs text-muted-foreground" data-testid="thread-tool" data-outcome={it.outcome ?? "running"}>
+                      {it.outcome === undefined ? (
+                        <SpiralMark spin className="h-3.5 w-3.5" />
+                      ) : it.outcome === "ok" ? (
+                        <CircleCheck className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <CircleX className="h-3.5 w-3.5 text-red-400" />
+                      )}
+                      <span className="font-mono">{it.summary ?? it.tool}</span>
+                      {it.outcome && it.outcome !== "ok" ? ` — ${t({ failed: "ошибка", denied: "запрещено", rejected: "отклонено", cancelled: "отменено" }[it.outcome])}` : ""}
+                    </div>
+                  );
+                case "task": {
+                  const k = dialog.tasks[it.id];
+                  if (!k) return null;
+                  const done = FINAL.has(k.status);
+                  return (
+                    <div key={`tk-${it.id}`} className="anim-rise ms-11 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="thread-task" data-status={k.status}>
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
+                        {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{k.title}</p>
+                        <p className="text-xs text-muted-foreground">{taskStatusLabel(k.status, t)}</p>
+                      </div>
+                      {!done && !isViewer ? (
+                        <Button variant="outline" className="ms-auto" data-testid="thread-task-cancel" onClick={() => void api()?.cancelTask(k.taskId)}>
+                          <Square className="h-3 w-3" /> {t("Остановить")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  );
+                }
+                case "approval": {
+                  const a = dialog.approvals[it.id];
+                  if (!a) return null;
+                  return (
+                    <div
+                      key={`tp-${it.id}`}
+                      className={cn(
+                        "anim-rise ms-11 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
+                        a.outcome === undefined ? "border-white/40 bg-white/[0.06]" : "border-border bg-card",
+                      )}
+                      data-testid="thread-approval"
+                      data-outcome={a.outcome ?? "pending"}
+                    >
+                      <ShieldCheck className={cn("h-4 w-4 shrink-0", a.outcome === undefined ? "text-brand" : "text-muted-foreground")} />
+                      <span>
+                        {t("Нужно согласование:")} <span className="font-mono">{a.tool}</span>
+                      </span>
+                      {a.outcome === undefined ? (
+                        !isViewer ? (
+                          <Button className="ms-auto" data-testid="thread-approval-open" onClick={() => void api()?.openApproval(a.requestId)}>
+                            {t("Рассмотреть")}
+                          </Button>
+                        ) : (
+                          <span className="ms-auto text-xs text-muted-foreground">{t("Ожидает решения")}</span>
+                        )
+                      ) : (
+                        <span className="ms-auto text-muted-foreground">
+                          {t({ approved: "разрешено", rejected: "отклонено", withdrawn: "снято", expired: "истекло" }[a.outcome])}
+                        </span>
+                      )}
+                    </div>
+                  );
+                }
+                default:
+                  return null;
+              }
+            })}
+            <div ref={end} />
+          </div>
+        )}
+      </div>
+
+      {isViewer ? (
+        <div className="border-t border-border bg-sidebar/50 px-6 py-3 text-xs text-muted-foreground" data-testid="viewer-readonly-notice">
+          {t("Режим только чтения: отправка сообщений и запуск агентов недоступны.")}
+        </div>
+      ) : (
+        <form
+          onSubmit={submit}
+          className="relative mx-auto w-full max-w-3xl px-6 pb-5 pt-2"
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer.types).includes("Files")) {
+              e.preventDefault();
+              setDragging(true);
+            }
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          data-testid="thread-composer"
+        >
+          {ctrlPickerOpen ? (
+            <div
+              data-testid="ctrl-agent-picker"
+              role="listbox"
+              aria-label={t("Выбор агента")}
+              className="mb-2 max-h-60 overflow-y-auto rounded-2xl border border-sky-400/50 bg-card p-1.5 shadow-lg"
+            >
+              {pickerOptions.map((opt, idx) => (
+                <button
+                  key={opt.id ?? "clear"}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === ctrlPickerIndex}
+                  data-testid="ctrl-agent-option"
+                  data-agent-id={opt.id ?? "none"}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectCtrlOption(opt);
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-start text-sm transition-colors",
+                    idx === ctrlPickerIndex ? "bg-sky-500/15 text-foreground" : "hover:bg-accent",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Bot className={cn("h-3.5 w-3.5 shrink-0", opt.id === null ? "text-muted-foreground" : "text-sky-400")} />
+                    <span className="truncate font-medium">{opt.title}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">{opt.subtitle}</span>
+                </button>
+              ))}
+            </div>
+          ) : matchedAgents.length > 0 ? (
+            <div
+              data-testid="mention-popover"
+              className="mb-2 max-h-48 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-lg"
+            >
+              {matchedAgents.map((a) => (
+                <button
+                  key={a.agentId}
+                  type="button"
+                  data-testid="mention-option"
+                  data-agent-id={a.agentId}
+                  onClick={() => insertMention(a.agentId)}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-start text-sm hover:bg-accent"
+                >
+                  <Bot className="h-3.5 w-3.5 shrink-0 text-brand" />
+                  <span className="font-mono text-xs text-brand">@{a.agentId}</span>
+                  <span className="truncate text-muted-foreground">{a.title}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {targetAgent !== null ? (
+            <div className="mb-2 flex items-center gap-2" data-testid="agent-target-badge">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-0.5 text-xs text-sky-200">
+                <Bot className="h-3.5 w-3.5 text-sky-400" />
+                <span>
+                  {t("Для агента:")} <strong>{targetAgent.title}</strong>
+                </span>
+                <kbd className="rounded bg-sky-500/20 px-1 py-0.2 font-mono text-[10px] text-sky-200">Ctrl</kbd>
+                <button
+                  type="button"
+                  data-testid="agent-target-clear"
+                  aria-label={t("Обычное сообщение")}
+                  onClick={() => {
+                    setTargetAgent(null);
+                    inputRef.current?.focus();
+                  }}
+                  className="ms-0.5 rounded-full p-0.5 text-sky-200/80 transition-colors hover:bg-sky-400/20 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            </div>
+          ) : null}
+          {fileMsg ? (
+            <p className="mb-2 text-xs text-red-300" data-testid="thread-file-msg">
+              {fileMsg}
+            </p>
+          ) : null}
+          {threadAttachments.length > 0 ? (
+            <div className="mb-2 flex flex-wrap gap-1.5" data-testid="thread-attachments">
+              {threadAttachments.map((a) => (
+                <AttachmentChip key={a.id} a={a} onRemove={() => onRemoveAttachment(a.id)} />
+              ))}
+            </div>
+          ) : null}
+          <div
+            data-testid="thread-composer-box"
+            data-agent-mode={isAgentMode ? "true" : "false"}
+            data-target-agent={targetAgent?.id ?? ""}
+            className={cn(
+              "flex items-end gap-2 rounded-3xl border bg-secondary px-3 py-2 transition-all duration-300",
+              isAgentMode ? "agent-composer-glow border-sky-400/75" : "border-input",
+              dragging && "ring-2 ring-white/50",
+            )}
+          >
+            <button
+              type="button"
+              disabled={!online}
+              onClick={() => void api()?.attachFiles({ spaceId, streamKey })}
+              data-testid="thread-attach"
+              title={t("Приложить файл")}
+              aria-label={t("Приложить файл")}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Control") {
+                  if (e.repeat || ctrlDownRef.current) return;
+                  ctrlDownRef.current = true;
+                  ctrlComboUsedRef.current = false;
+                  ctrlHoldTriggeredRef.current = false;
+                  clearCtrlHoldTimer();
+                  ctrlHoldTimerRef.current = setTimeout(() => {
+                    ctrlHoldTimerRef.current = undefined;
+                    if (ctrlDownRef.current && !ctrlComboUsedRef.current) {
+                      ctrlHoldTriggeredRef.current = true;
+                      setCtrlPickerOpen(true);
+                      setCtrlPickerIndex(0);
+                    }
+                  }, CTRL_HOLD_MS);
+                  return;
+                }
+                if (ctrlDownRef.current || e.ctrlKey) {
+                  ctrlComboUsedRef.current = true;
+                  clearCtrlHoldTimer();
+                }
+                if (ctrlPickerOpen) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setCtrlPickerIndex((prev) => (prev + 1) % pickerOptions.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setCtrlPickerIndex((prev) => (prev - 1 + pickerOptions.length) % pickerOptions.length);
+                    return;
+                  }
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const chosen = pickerOptions[ctrlPickerIndex];
+                    if (chosen) selectCtrlOption(chosen);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setCtrlPickerOpen(false);
+                    return;
+                  }
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  submit(e);
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === "Control") {
+                  clearCtrlHoldTimer();
+                  if (ctrlDownRef.current && !ctrlComboUsedRef.current && !ctrlHoldTriggeredRef.current) {
+                    if (ctrlPickerOpen) {
+                      setCtrlPickerOpen(false);
+                    } else if (targetAgent !== null) {
+                      setTargetAgent(null);
+                    } else {
+                      setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), isOrchestrator: true });
+                    }
+                  }
+                  ctrlDownRef.current = false;
+                  ctrlComboUsedRef.current = false;
+                  ctrlHoldTriggeredRef.current = false;
+                }
+              }}
+              placeholder={
+                targetAgent !== null
+                  ? t("Сообщение для агента {name} (Ctrl — обычное сообщение)…", { name: targetAgent.title })
+                  : t("Напишите в тред, нажмите Ctrl для агента или @agent…")
+              }
+              data-testid="thread-input"
+              className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
+            />
+            <Button
+              type="submit"
+              disabled={uploading || (!text.trim() && ready.length === 0)}
+              data-testid="thread-send"
+              aria-label={t("Отправить")}
+              className="h-9 w-9 shrink-0 rounded-full p-0"
+            >
+              <ArrowUp className="h-4 w-4" />
+            </Button>
+          </div>
+        </form>
+      )}
+      </div>
+      {previewPath ? (
+        <FilePreviewPane
+          path={previewPath}
+          spaceId={spaceId}
+          onClose={() => setPreviewPath(null)}
+          onOpenExternal={() => files.open(previewPath)}
+          onSave={() => files.save(previewPath)}
+        />
+      ) : null}
+    </div>
+  );
+}

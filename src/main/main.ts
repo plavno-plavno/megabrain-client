@@ -12,6 +12,8 @@ import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
 import { SpaceActions } from "./space-actions.js";
 import { SpaceFiles, SpaceFilesError } from "./space-files.js";
+import { SpacesError, SpacesService } from "./spaces.js";
+import type { SpaceRole } from "../shared/spaces.js";
 import { Conversations, ConversationsError } from "./conversations.js";
 import { tr } from "./i18n.js";
 import { LanguageService } from "./language.js";
@@ -146,6 +148,11 @@ const roots = new RootsManager({
   },
 });
 
+const canDecideApproval = (a: { spaceId?: string }): boolean => {
+  if (!a.spaceId) return true;
+  return spacesService.roleOf(a.spaceId) !== "viewer";
+};
+
 const approvals = new ApprovalQueue(
   {
     show: () => {
@@ -174,6 +181,13 @@ const approvals = new ApprovalQueue(
     },
   },
   (requestId, decision) => core.decide(requestId, decision),
+  {
+    resolveSpace: (a) => ({
+      ...(a.spaceId ? { spaceName: spacesService.titleOf(a.spaceId) ?? a.spaceTitle ?? a.spaceId } : {}),
+      ...(a.spaceId && a.threadId ? { threadName: spacesService.threadTitleOf(a.spaceId, a.threadId) ?? a.threadTitle ?? a.threadId } : {}),
+    }),
+    canDecide: canDecideApproval,
+  },
 );
 
 const oplog = fileOpLog(join(profile, "operations.jsonl"));
@@ -234,9 +248,30 @@ function refreshConversation(): void {
 }
 const conversations = new Conversations({ send: (m) => core.sendRequest(m), onSwitched: refreshConversation });
 
+const spacesService: SpacesService = new SpacesService({
+  cortex,
+  token: () => session.token,
+  send: (m) => core.sendRequest(m),
+  onSpaceRevoked: (notice) => core.revokeSpace(notice.spaceId, notice.reason, notice.role),
+});
+
 const core: ClientCore = new ClientCore({
   files: spaceFiles,
   conversations,
+  spaces: spacesService,
+  currentAuthor: (spaceId) => {
+    const acc = session.snapshot().account;
+    if (!acc) return undefined;
+    const member = spacesService.memberOf(spaceId, acc.userId);
+    const role = member?.role ?? spacesService.roleOf(spaceId);
+    return {
+      kind: "user",
+      id: acc.userId,
+      name: member?.name ?? acc.email,
+      ...(role ? { role } : {}),
+    };
+  },
+  canApprove: canDecideApproval,
   gatewayUrl: CONFIG.gatewayUrl,
   ...(CONFIG.gatewayCa ? { gatewayCa: CONFIG.gatewayCa } : {}),
   session,
@@ -270,7 +305,13 @@ async function onSignedIn(): Promise<void> {
 }
 
 function snapshot(): UiSnapshot {
-  return { status: core.status(), dialog: core.dialogState, roots: roots.list(), filesEnabled: roots.filesEnabled };
+  return {
+    status: core.status(),
+    dialog: core.dialogState,
+    dialogs: core.allDialogs(),
+    roots: roots.list(),
+    filesEnabled: roots.filesEnabled,
+  };
 }
 
 const handlers = new Map<string, (args: unknown) => unknown>();
@@ -296,24 +337,53 @@ handle("session.logout", async () => {
 });
 handle("state.get", () => snapshot());
 handle("dialog.send", (a) => {
-  const m = first<{ text: string; attachments?: string[] }>(a);
-  return core.sendMessage(m.text, m.attachments);
+  const m = first<{ text: string; attachments?: string[]; spaceId?: string; threadId?: string; mentions?: string[] }>(a);
+  return core.sendMessage(
+    m.text,
+    m.attachments,
+    m.spaceId && m.threadId ? { spaceId: m.spaceId, threadId: m.threadId, mentions: m.mentions } : undefined,
+  );
 });
 /** Файловая операция для интерфейса: результат или код ошибки (без исключения в renderer). */
 const fileResult = async <T>(fn: () => Promise<T>) => {
   try {
     return { ok: true as const, value: await fn() };
   } catch (e) {
-    const code = e instanceof SpaceFilesError || e instanceof ConversationsError ? e.code : "failed";
+    const code = e instanceof SpaceFilesError || e instanceof ConversationsError || e instanceof SpacesError || e instanceof CortexError ? e.code : "failed";
     return { ok: false as const, error: { code, message: e instanceof Error ? e.message : "failed" } };
   }
 };
-handle("space.list", (a) => fileResult(() => spaceFiles.list(first<{ prefix?: string }>(a).prefix)));
-handle("space.attachPick", () => spaceActions.attachPicked());
-handle("space.attachPaths", (a) => spaceActions.attachPaths(first<{ paths: string[] }>(a).paths));
-handle("space.open", (a) => fileResult(() => spaceActions.open(first<{ path: string }>(a).path)));
-handle("space.save", (a) => fileResult(() => spaceActions.save(first<{ path: string }>(a).path)));
-handle("space.delete", (a) => fileResult(() => spaceFiles.delete(first<{ path: string }>(a).path)));
+handle("space.list", (a) => {
+  const m = first<{ prefix?: string; spaceId?: string }>(a);
+  return fileResult(() => spaceFiles.list(m.prefix, m.spaceId));
+});
+handle("space.attachPick", (a) => {
+  const opt = Array.isArray(a) && a.length > 0 ? first<{ spaceId?: string; streamKey?: string }>(a) : undefined;
+  return spaceActions.attachPicked(opt);
+});
+handle("space.attachPaths", (a) => {
+  const m = first<{ paths: string[]; spaceId?: string; streamKey?: string }>(a);
+  return spaceActions.attachPaths(m.paths, {
+    ...(m.spaceId ? { spaceId: m.spaceId } : {}),
+    ...(m.streamKey ? { streamKey: m.streamKey } : {}),
+  });
+});
+handle("space.open", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.open(m.path, m.spaceId));
+});
+handle("space.readMarkdown", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.readMarkdown(m.path, m.spaceId));
+});
+handle("space.save", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.save(m.path, m.spaceId));
+});
+handle("space.delete", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceFiles.delete(m.path, m.spaceId));
+});
 handle("conversations.list", () => fileResult(() => conversations.list()));
 handle("conversations.switch", (a) =>
   fileResult(async () => {
@@ -323,7 +393,69 @@ handle("conversations.switch", (a) =>
     return { conversationId: r.conversationId };
   }),
 );
-handle("dialog.retry", (a) => core.retryMessage(first<{ clientMessageId: string }>(a).clientMessageId));
+handle("dialog.retry", (a) => {
+  const m = first<{ clientMessageId: string; streamKey?: string }>(a);
+  return core.retryMessage(m.clientMessageId, m.streamKey);
+});
+handle("spaces.list", () => fileResult(() => spacesService.listSpaces()));
+handle("spaces.get", (a) => fileResult(() => spacesService.getSpace(first<{ spaceId: string }>(a).spaceId)));
+handle("spaces.create", (a) =>
+  fileResult(async () => {
+    const created = await spacesService.createSpace(first<{ title: string; description?: string }>(a));
+    emit({ kind: "spaces.updated", spaceId: created.id });
+    return created;
+  }),
+);
+handle("spaces.members.list", (a) => fileResult(() => spacesService.listMembers(first<{ spaceId: string }>(a).spaceId)));
+handle("spaces.members.add", (a) =>
+  fileResult(() => {
+    const m = first<{ spaceId: string; subjectId: string; role: SpaceRole }>(a);
+    return spacesService.addMember(m.spaceId, m.subjectId, m.role);
+  }),
+);
+handle("spaces.members.updateRole", (a) =>
+  fileResult(() => {
+    const m = first<{ spaceId: string; userId: string; role: SpaceRole }>(a);
+    return spacesService.updateMemberRole(m.spaceId, m.userId, m.role);
+  }),
+);
+handle("spaces.members.remove", (a) =>
+  fileResult(() => {
+    const m = first<{ spaceId: string; userId: string }>(a);
+    return spacesService.removeMember(m.spaceId, m.userId);
+  }),
+);
+handle("spaces.roster.get", (a) => fileResult(() => spacesService.getRoster(first<{ spaceId: string }>(a).spaceId)));
+handle("spaces.directory", (a) => {
+  const req = Array.isArray(a) && a.length > 0 ? first<{ q?: string; departmentId?: number }>(a) : undefined;
+  return fileResult(() => spacesService.getDirectory(req));
+});
+handle("threads.list", (a) => fileResult(() => spacesService.listThreads(first<{ spaceId: string }>(a).spaceId)));
+handle("threads.create", (a) =>
+  fileResult(() => {
+    const m = first<{ spaceId: string; title: string }>(a);
+    return spacesService.createThread(m.spaceId, m.title);
+  }),
+);
+handle("threads.open", (a) =>
+  fileResult(() => {
+    const m = first<{ spaceId: string; threadId: string }>(a);
+    return core.subscribeThread(m.spaceId, m.threadId);
+  }),
+);
+handle("threads.close", (a) =>
+  fileResult(async () => {
+    const m = first<{ spaceId: string; threadId: string }>(a);
+    core.unsubscribeThread(m.spaceId, m.threadId);
+  }),
+);
+handle("artifacts.pin", (a) =>
+  fileResult(() =>
+    spacesService.pinArtifact(
+      first<{ spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }>(a),
+    ),
+  ),
+);
 handle("task.cancel", (a) => core.cancelTask(first<{ taskId: string }>(a).taskId));
 handle("roots.pick", () => roots.pick());
 handle("roots.close", (a) => roots.close(first<{ rootId: string }>(a).rootId));
@@ -379,7 +511,7 @@ handle("settings.getLanguage", () => language.view());
 handle("approval.open", (a) => {
   const id = first<{ requestId: string }>(a).requestId;
   const pending = core.pendingApprovals().find((x) => x.requestId === id);
-  if (!pending) return false;
+  if (!pending || !canDecideApproval(pending)) return false;
   approvals.reopen(pending);
   return true;
 });

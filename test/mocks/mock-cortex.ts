@@ -11,12 +11,42 @@ export interface DevicePolicy {
   allowRoots: boolean;
   allowWrite: boolean;
   uploadFileTypes: string[];
+  canCreateSpace?: boolean;
+}
+
+export interface MockSpaceMember {
+  userId: string;
+  email?: string;
+  name?: string;
+  displayName?: string;
+  role: "owner" | "editor" | "viewer";
+}
+
+export interface MockSpace {
+  id: string;
+  slug: string;
+  title: string;
+  description?: string;
+  status: "active" | "archived";
+  quotaBytes?: number;
+  members: MockSpaceMember[];
+  agents: Array<{ agentId: string; title?: string; status?: "active" | "stopped"; currentVersion?: number | null }>;
+  connections: Array<{ connectionId: string; title?: string; kind?: string; status?: "open" | "closed"; requiresApproval?: boolean; allowedTools?: string[] | null }>;
+}
+
+export interface MockDirectoryDept {
+  id: number;
+  name: string;
+  parentId: number | null;
+  userCount: number;
 }
 
 export interface MockUser {
   id: string;
   tenant: string;
   email: string;
+  name?: string;
+  departmentId?: number | null;
   policy: DevicePolicy;
   phone: string | null;
   channel: "email" | "whatsapp";
@@ -36,6 +66,8 @@ export interface MockCortex {
   readonly url: string;
   readonly users: Map<string, MockUser>;
   readonly devices: Map<string, Device>;
+  readonly spaces: Map<string, MockSpace>;
+  departments: MockDirectoryDept[];
   /** Кто войдёт при следующем /oauth/authorize; `deny` — SSO вернёт отказ. */
   nextLogin: { userId: string } | { deny: string };
   /** Cortex недоступен (503 на все запросы). */
@@ -80,6 +112,20 @@ export async function startMockCortex(): Promise<MockCortex> {
     ["user:7", { id: "user:7", tenant: "acme", email: "user7@example.com", policy: { allowRoots: false, allowWrite: false, uploadFileTypes: [] }, phone: null, channel: "email" }],
   ]);
   const devices = new Map<string, Device>();
+  const spaces = new Map<string, MockSpace>();
+  const sameUser = (a: string, b: string) => a === b || a.replace(/^user:/, "") === b.replace(/^user:/, "");
+  const toSpaceView = (sp: MockSpace, role: MockSpaceMember["role"]) => ({
+    id: sp.id,
+    slug: sp.slug,
+    title: sp.title,
+    ...(sp.description !== undefined ? { description: sp.description } : {}),
+    status: sp.status,
+    ...(sp.quotaBytes !== undefined ? { quotaBytes: sp.quotaBytes } : {}),
+    role,
+    members: sp.members,
+    agents: sp.agents,
+    connections: sp.connections,
+  });
   let verification: { id: string; phone: string; code: string; attempts: number } | null = null;
   const codes = new Map<string, { userId: string; challenge: string; redirectUri: string }>();
   const userTokens = new Map<string, string>(); // токен пользователя (без устройства) → userId
@@ -234,6 +280,132 @@ export async function startMockCortex(): Promise<MockCortex> {
           return json(res, 202, { queued: true });
         }
       }
+      if (u.pathname === "/api/v1/spaces" || u.pathname.startsWith("/api/v1/spaces/")) {
+        const s = bearer ? sessions.get(bearer) : undefined;
+        const user = s ? users.get(s.userId) : undefined;
+        if (!user) return json(res, 401, { code: "unauthorized" });
+        const sub = u.pathname.slice("/api/v1/spaces".length);
+        if (sub === "" && req.method === "GET") {
+          const list = [...spaces.values()]
+            .map((sp) => {
+              const member = sp.members.find((m) => sameUser(m.userId, user.id));
+              return member ? toSpaceView(sp, member.role) : null;
+            })
+            .filter((x): x is ReturnType<typeof toSpaceView> => x !== null);
+          return json(res, 200, { spaces: list });
+        }
+        if (sub === "" && req.method === "POST") {
+          if (user.policy.canCreateSpace === false) {
+            return json(res, 403, { code: "forbidden", message: "space creation is disabled" });
+          }
+          const b = await readBody(req);
+          const title = String(b.title ?? "").trim();
+          if (!title) return json(res, 422, { code: "invalid_args", message: "title is required" });
+          const id = `spc_${randomUUID().slice(0, 8)}`;
+          const slug =
+            typeof b.slug === "string" && b.slug.trim()
+              ? b.slug.trim()
+              : title
+                  .toLowerCase()
+                  .replace(/[^a-z0-9-]+/g, "-")
+                  .replace(/^-|-$/g, "") || id;
+          const sp: MockSpace = {
+            id,
+            slug,
+            title,
+            ...(typeof b.description === "string" ? { description: b.description } : {}),
+            status: "active",
+            members: [{ userId: user.id, email: user.email, role: "owner" }],
+            agents: [],
+            connections: [],
+          };
+          spaces.set(id, sp);
+          return json(res, 201, toSpaceView(sp, "owner"));
+        }
+        if (sub === "/directory" && req.method === "GET") {
+          const q = (u.searchParams.get("q") ?? "").trim().toLowerCase();
+          const depRaw = u.searchParams.get("departmentId");
+          const depId = depRaw ? Number(depRaw) : undefined;
+          const deptById = new Map(mock.departments.map((d) => [d.id, d]));
+          const inDept = (uidDept: number | null | undefined, targetDept: number): boolean => {
+            let cur = uidDept ?? null;
+            while (cur !== null) {
+              if (cur === targetDept) return true;
+              cur = deptById.get(cur)?.parentId ?? null;
+            }
+            return false;
+          };
+          const dirUsers = [...users.values()]
+            .map((usr) => {
+              const numMatch = /^(?:user:)?(\d+)$/.exec(usr.id);
+              const numericId = numMatch?.[1] ? Number(numMatch[1]) : 1;
+              const d = usr.departmentId ? deptById.get(usr.departmentId) : undefined;
+              return {
+                userId: usr.id,
+                numericId,
+                name: usr.name ?? usr.email,
+                email: usr.email,
+                departmentId: usr.departmentId ?? null,
+                departmentName: d?.name ?? null,
+              };
+            })
+            .filter((usr) => depId === undefined || inDept(usr.departmentId, depId))
+            .filter(
+              (usr) =>
+                !q ||
+                usr.name.toLowerCase().includes(q) ||
+                usr.email.toLowerCase().includes(q) ||
+                (usr.departmentName?.toLowerCase().includes(q) ?? false),
+            );
+          return json(res, 200, { departments: mock.departments, users: dirUsers });
+        }
+        const getMatch = /^\/([^/]+)$/.exec(sub);
+        if (getMatch?.[1] && req.method === "GET") {
+          const sp = spaces.get(decodeURIComponent(getMatch[1]));
+          if (!sp) return json(res, 404, { code: "not_found" });
+          const member = sp.members.find((m) => sameUser(m.userId, user.id));
+          if (!member) return json(res, 403, { code: "forbidden" });
+          return json(res, 200, toSpaceView(sp, member.role));
+        }
+        const addMemberMatch = /^\/([^/]+)\/members$/.exec(sub);
+        if (addMemberMatch?.[1] && req.method === "POST") {
+          const sp = spaces.get(decodeURIComponent(addMemberMatch[1]));
+          if (!sp) return json(res, 404, { code: "not_found" });
+          const caller = sp.members.find((m) => sameUser(m.userId, user.id));
+          if (!caller || caller.role !== "owner") return json(res, 403, { code: "forbidden" });
+          const b = await readBody(req);
+          const uid = String(b.userId ?? "");
+          const role = (b.role === "owner" || b.role === "viewer" ? b.role : "editor") as MockSpaceMember["role"];
+          const targetUser = [...users.values()].find((x) => sameUser(x.id, uid));
+          const idx = sp.members.findIndex((m) => sameUser(m.userId, uid));
+          const next: MockSpaceMember = { userId: targetUser?.id ?? uid, ...(targetUser ? { email: targetUser.email } : {}), role };
+          if (idx >= 0) sp.members[idx] = next;
+          else sp.members.push(next);
+          return json(res, 200, toSpaceView(sp, caller.role));
+        }
+        const memberMatch = /^\/([^/]+)\/members\/([^/]+)$/.exec(sub);
+        if (memberMatch?.[1] && memberMatch?.[2] && req.method === "PATCH") {
+          const sp = spaces.get(decodeURIComponent(memberMatch[1]));
+          if (!sp) return json(res, 404, { code: "not_found" });
+          const caller = sp.members.find((m) => sameUser(m.userId, user.id));
+          if (!caller || caller.role !== "owner") return json(res, 403, { code: "forbidden" });
+          const uid = decodeURIComponent(memberMatch[2]);
+          const target = sp.members.find((m) => sameUser(m.userId, uid));
+          if (!target) return json(res, 404, { code: "not_found" });
+          const b = await readBody(req);
+          target.role = (b.role === "owner" || b.role === "viewer" ? b.role : "editor") as MockSpaceMember["role"];
+          return json(res, 200, toSpaceView(sp, caller.role));
+        }
+        if (memberMatch?.[1] && memberMatch?.[2] && req.method === "DELETE") {
+          const sp = spaces.get(decodeURIComponent(memberMatch[1]));
+          if (!sp) return json(res, 404, { code: "not_found" });
+          const caller = sp.members.find((m) => sameUser(m.userId, user.id));
+          if (!caller || caller.role !== "owner") return json(res, 403, { code: "forbidden" });
+          const uid = decodeURIComponent(memberMatch[2]);
+          sp.members = sp.members.filter((m) => !sameUser(m.userId, uid));
+          return json(res, 200, toSpaceView(sp, caller.role));
+        }
+      }
       json(res, 404, { code: "not_found" });
     })().catch((e: unknown) => json(res, 500, { code: "internal", message: String(e) }));
   });
@@ -246,6 +418,8 @@ export async function startMockCortex(): Promise<MockCortex> {
     testNotifications: 0,
     users,
     devices,
+    spaces,
+    departments: [],
     nextLogin: { userId: "user:42" },
     down: false,
     sessions,
