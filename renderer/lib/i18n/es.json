@@ -274,5 +274,21 @@
   "файл не найден": "archivo no encontrado",
   "файл слишком большой": "el archivo es demasiado grande",
   "хранилище недоступно": "el almacenamiento no está disponible",
-  "хранилище паролей": "almacén de contraseñas"
+  "хранилище паролей": "almacén de contraseñas",
+  "Не удалось выбрать файл.": "No se pudo seleccionar el archivo.",
+  "Не удалось приложить файл. Выберите его через кнопку скрепки.": "No se pudo adjuntar el archivo. Selecciónelo usando el botón del clip.",
+  "Перетащите файлы сюда, чтобы приложить": "Arrastra archivos aquí para adjuntarlos",
+  "неподдерживаемый файл": "archivo no compatible",
+  "нет прав на загрузку файлов": "sin permiso para subir archivos",
+  "превышено время ожидания": "tiempo de espera agotado",
+  "Код": "Código",
+  "Не удалось сохранить изменения.": "No se pudieron guardar los cambios.",
+  "Некорректный JSON": "JSON no válido",
+  "Предпросмотр": "Vista previa",
+  "Сохранение…": "Guardando…",
+  "Сохранено": "Guardado",
+  "Сохранить в пространство": "Guardar en el espacio",
+  "Только просмотр: нет прав на изменение файла.": "Solo lectura: sin permiso para editar este archivo.",
+  "Только чтение": "Solo lectura",
+  "Форматировать": "Formatear"
 }

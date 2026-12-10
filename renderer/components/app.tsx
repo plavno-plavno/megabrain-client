@@ -5,8 +5,8 @@ import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/share
 import { PERSONAL_STREAM_KEY } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
 import { ConversationsNav } from "@/components/conversations";
-import { FilePreviewPane, isMarkdownPath } from "@/components/markdown-preview";
-import { ArtifactCard, AttachmentChip, SentAttachments, SpaceFilesPage, useSpaceFileActions } from "@/components/space-files";
+import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
+import { ArtifactCard, AttachmentChip, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { SpacesNav } from "@/components/spaces-nav";
 import { SpaceWorkspace } from "@/components/space-workspace";
 import { Button } from "@/components/ui/button";
@@ -338,7 +338,7 @@ export function App() {
           {screen === "dialog" ? (
             <Dialog
               dialog={s.dialog}
-              attachments={s.attachments.filter((x) => !x.streamKey || x.streamKey === PERSONAL_STREAM_KEY)}
+              attachments={s.attachments.filter((x) => !x.spaceId && (!x.streamKey || x.streamKey === PERSONAL_STREAM_KEY))}
               online={s.status.connection === "online"}
               onRemoveAttachment={(id) => dispatch({ kind: "attachments.remove", id })}
               onSent={() => dispatch({ kind: "attachments.clear", streamKey: PERSONAL_STREAM_KEY })}
@@ -533,11 +533,15 @@ function Dialog({
 }) {
   const t = useT();
   const [text, setText] = useState("");
-  const [dragging, setDragging] = useState(false);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const files = useSpaceFileActions(setFileMsg);
-  const openAttachmentOrArtifact = (path: string) => (isMarkdownPath(path) ? setPreviewPath(path) : files.open(path));
+  const { dragging, dropHandlers, attachDroppedFiles } = useFileDrop({
+    enabled: online,
+    onError: setFileMsg,
+    t,
+  });
+  const openAttachmentOrArtifact = (path: string) => (isTextPreviewablePath(path) ? setPreviewPath(path) : files.open(path));
   const uploading = attachments.some((a) => a.state === "uploading");
   const ready = attachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
   const end = useRef<HTMLDivElement>(null);
@@ -556,12 +560,6 @@ function Dialog({
     void api()?.sendMessage(v, ready.length > 0 ? ready : undefined);
     if (attachments.length > 0) onSent();
   };
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragging(false);
-    const list = Array.from(e.dataTransfer.files);
-    if (list.length > 0 && online) void api()?.attachDropped(list);
-  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     send(text);
@@ -570,7 +568,18 @@ function Dialog({
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="dialog-main" {...dropHandlers}>
+        {dragging && online ? (
+          <div
+            data-testid="dialog-drop-overlay"
+            className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-white/60 bg-background/80 backdrop-blur-[1px]"
+          >
+            <div className="flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium text-foreground shadow-lg">
+              <Paperclip className="h-4 w-4" />
+              <span>{t("Перетащите файлы сюда, чтобы приложить")}</span>
+            </div>
+          </div>
+        ) : null}
         <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
         <div className="flex min-h-full flex-col">
           {empty ? (
@@ -733,14 +742,6 @@ function Dialog({
       <form
         onSubmit={submit}
         className="mx-auto w-full max-w-3xl px-6 pb-5"
-        onDragOver={(e) => {
-          if (Array.from(e.dataTransfer.types).includes("Files")) {
-            e.preventDefault();
-            setDragging(true);
-          }
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
         data-testid="composer"
       >
         {fileMsg ? (
@@ -763,7 +764,12 @@ function Dialog({
         >
           <button
             type="button"
-            onClick={() => void api()?.attachFiles()}
+            onClick={() => {
+              setFileMsg(null);
+              void api()
+                ?.attachFiles()
+                ?.catch(() => setFileMsg(t("Не удалось выбрать файл.")));
+            }}
             disabled={!online || attachments.length >= 10}
             data-testid="attach"
             title={t("Приложить файлы")}
@@ -775,6 +781,13 @@ function Dialog({
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              if (!online) return;
+              const list = Array.from(e.clipboardData?.files ?? []);
+              if (list.length === 0) return;
+              e.preventDefault();
+              void attachDroppedFiles(list);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) submit(e);
             }}
@@ -799,6 +812,7 @@ function Dialog({
       {previewPath ? (
         <FilePreviewPane
           path={previewPath}
+          canEdit={online}
           onClose={() => setPreviewPath(null)}
           onOpenExternal={() => files.open(previewPath)}
           onSave={() => files.save(previewPath)}

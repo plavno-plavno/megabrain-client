@@ -15,8 +15,8 @@ export interface SecretStore {
 }
 
 export interface Cipher {
-  encrypt(plain: string): Buffer;
-  decrypt(data: Buffer): string;
+  encrypt(plain: string): Buffer | Promise<Buffer>;
+  decrypt(data: Buffer): string | Promise<string>;
 }
 
 export function memorySecretStore(): SecretStore {
@@ -29,6 +29,22 @@ export function memorySecretStore(): SecretStore {
   };
 }
 
+/** Отложенное хранилище до завершения асинхронной инициализации `safeStorage` после `app.whenReady()`. */
+export function deferredSecretStore(initial: SecretStore = memorySecretStore()): SecretStore & { attach(inner: SecretStore): void } {
+  let inner = initial;
+  return {
+    get persistent() {
+      return inner.persistent;
+    },
+    attach(next: SecretStore) {
+      inner = next;
+    },
+    get: (k) => inner.get(k),
+    set: (k, v) => inner.set(k, v),
+    delete: (k) => inner.delete(k),
+  };
+}
+
 /** Зашифрованные ключом ОС файлы в каталоге профиля; имя файла — хэш ключа, открытого текста на диске нет. */
 export function encryptedFileSecretStore(dir: string, cipher: Cipher): SecretStore {
   const file = (k: string) => join(dir, `${createHash("sha256").update(k).digest("hex").slice(0, 32)}.bin`);
@@ -38,14 +54,14 @@ export function encryptedFileSecretStore(dir: string, cipher: Cipher): SecretSto
       const data = await readFile(file(k)).catch(() => undefined);
       if (!data) return undefined;
       try {
-        return cipher.decrypt(data);
+        return await cipher.decrypt(data);
       } catch {
         return undefined; // ключ ОС сменился — секрет недоступен, нужен новый вход
       }
     },
     async set(k, v) {
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      await writeFile(file(k), cipher.encrypt(v), { mode: 0o600 });
+      await writeFile(file(k), await cipher.encrypt(v), { mode: 0o600 });
     },
     async delete(k) {
       await rm(file(k), { force: true });

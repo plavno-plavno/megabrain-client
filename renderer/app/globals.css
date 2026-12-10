@@ -739,6 +739,44 @@ html.lenis body {
   }
 }
 
+/* Подсветка и базовая тёмная тема CodeMirror 6 без inline-стилей. */
+.cm-editor {
+  height: 100%;
+  color: #f5f5f5;
+  background: #0a0a0a;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.cm-editor .cm-gutters {
+  background: #0f0f10;
+  color: #6b7280;
+  border-right: 1px solid #242424;
+}
+.cm-editor .cm-activeLine {
+  background: rgb(255 255 255 / 4%);
+}
+.tok-keyword { color: #c084fc; }
+.tok-operator { color: #93c5fd; }
+.tok-punctuation { color: #9ca3af; }
+.tok-string { color: #86efac; }
+.tok-number { color: #fdba74; }
+.tok-bool, .tok-null, .tok-atom { color: #fb923c; }
+.tok-propertyName { color: #7dd3fc; }
+.tok-variableName { color: #e5e7eb; }
+.tok-typeName, .tok-className { color: #fde047; }
+.tok-function { color: #60a5fa; }
+.tok-comment { color: #6b7280; font-style: italic; }
+.tok-heading { color: #ffffff; font-weight: 600; }
+.tok-strong { font-weight: 600; }
+.tok-emphasis { font-style: italic; }
+.tok-link { color: #38bdf8; text-decoration: underline; }
+.tok-tagName { color: #f87171; }
+.tok-attributeName { color: #fdba74; }
+.tok-attributeValue { color: #86efac; }
+.tok-meta { color: #a1a1aa; }
+.tok-invalid { color: #fca5a5; text-decoration: underline wavy #ef4444; }
+
 /* Tailwind 4 оставляет у кнопок курсор-стрелку: всё кликабельное показывает руку, недоступное — запрет. */
 @layer base {
   button:not(:disabled),

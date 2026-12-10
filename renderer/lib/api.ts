@@ -68,6 +68,8 @@ export interface MegabrainApi {
   attachDropped(files: File[], space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
   openSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
   readSpaceMarkdown(path: string, spaceId?: string): Promise<Result<string>>;
+  readSpaceText(path: string, spaceId?: string): Promise<Result<string>>;
+  writeSpaceText(path: string, content: string, spaceId?: string): Promise<Result<SpaceFile>>;
   /** Диалоги пользователя: текущий и архив, новые сверху. */
   listConversations(): Promise<Result<ConversationList>>;
   /** Сделать диалог текущим; без идентификатора — начать новый. Лента меняется событием `dialog`. */

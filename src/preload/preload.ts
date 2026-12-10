@@ -23,6 +23,9 @@ const api = {
   },
   openSpaceFile: (path: string, spaceId?: string) => invoke("space.open", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceMarkdown: (path: string, spaceId?: string) => invoke("space.readMarkdown", { path, ...(spaceId ? { spaceId } : {}) }),
+  readSpaceText: (path: string, spaceId?: string) => invoke("space.readText", { path, ...(spaceId ? { spaceId } : {}) }),
+  writeSpaceText: (path: string, content: string, spaceId?: string) =>
+    invoke("space.writeText", { path, content, ...(spaceId ? { spaceId } : {}) }),
   listConversations: () => invoke("conversations.list"),
   /** Сделать диалог текущим; без идентификатора — начать новый. */
   switchConversation: (conversationId?: string) => invoke("conversations.switch", conversationId ? { conversationId } : {}),

@@ -457,4 +457,132 @@ describe("SpaceThreadView", () => {
     expect(screen.getByTestId("msg-author").textContent).toBe("Иван Сотрудник");
     expect(screen.getByTestId("msg-author-role").textContent).toBe("Владелец");
   });
+
+  it("поддерживает drag-and-drop по всей области треда, вставку файла и выбор скрепкой", async () => {
+    const streamKey = spaceStreamKey("spc_1", "th_1");
+    const attachFiles = vi
+      .fn<NonNullable<MegabrainApi["attachFiles"]>>()
+      .mockResolvedValueOnce(["a-1"])
+      .mockRejectedValueOnce(new Error("picker failed"));
+    const attachDropped = vi
+      .fn<NonNullable<MegabrainApi["attachDropped"]>>()
+      .mockResolvedValue(["a-2"]);
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { attachFiles, attachDropped };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Вложения"
+        spaceRole="editor"
+        agents={agents}
+        dialog={emptyDialog()}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    const main = screen.getByTestId("space-thread-main");
+    const feed = screen.getByTestId("space-thread-feed");
+    const file1 = new File(["hello"], "report.md", { type: "text/markdown" });
+    const file2 = new File(["data"], "notes.txt", { type: "text/plain" });
+    const file3 = new File(["img"], "shot.png", { type: "image/png" });
+
+    // Перетаскивание на ленту (вне нижней формы) показывает оверлей и не сбрасывается при входе во вложенный узел.
+    fireEvent.dragEnter(main, { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByTestId("thread-drop-overlay")).toBeTruthy();
+    fireEvent.dragEnter(feed, { dataTransfer: { types: ["Files"] } });
+    fireEvent.dragLeave(feed, { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByTestId("thread-drop-overlay")).toBeTruthy();
+
+    fireEvent.drop(feed, { dataTransfer: { types: ["Files"], files: [file1] } });
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file1], { spaceId: "spc_1", streamKey }));
+    expect(screen.queryByTestId("thread-drop-overlay")).toBeNull();
+
+    // Drag-and-drop прямо на основную панель треда.
+    fireEvent.drop(main, { dataTransfer: { types: ["Files"], files: [file2] } });
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file2], { spaceId: "spc_1", streamKey }));
+
+    // Вставка файла из буфера обмена в поле ввода треда.
+    fireEvent.paste(screen.getByTestId("thread-input"), { clipboardData: { files: [file3] } });
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file3], { spaceId: "spc_1", streamKey }));
+
+    // Кнопка скрепки и показ ошибки при отказе диалога выбора.
+    fireEvent.click(screen.getByTestId("thread-attach"));
+    await waitFor(() => expect(attachFiles).toHaveBeenCalledWith({ spaceId: "spc_1", streamKey }));
+    fireEvent.click(screen.getByTestId("thread-attach"));
+    expect((await screen.findByTestId("thread-file-msg")).textContent).toContain("Не удалось выбрать файл.");
+
+    // Пустой результат attachDropped (нет локального пути) показывает подсказку про кнопку скрепки.
+    attachDropped.mockResolvedValueOnce([]);
+    fireEvent.drop(main, { dataTransfer: { types: ["Files"], files: [file1] } });
+    expect((await screen.findByTestId("thread-file-msg")).textContent).toContain("Выберите его через кнопку скрепки");
+  });
+
+  it("отправляет сообщение с готовым вложением и открывает .md вложение в правой split-панели 60%", async () => {
+    const streamKey = spaceStreamKey("spc_1", "th_1");
+    const sendMessage = vi.fn(async () => ({ clientMessageId: "m-att-1", sent: true }));
+    const readSpaceMarkdown = vi.fn(async () => ({ ok: true as const, value: "# Вложенный отчёт\n\nСодержимое." }));
+    const onSent = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage, readSpaceMarkdown };
+
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [
+        {
+          kind: "user",
+          id: "u-att",
+          text: "Посмотри отчёт",
+          status: "sent",
+          attachments: ["inbox/notes.md"],
+          author: { kind: "user", id: "user:2", name: "Иван" },
+        },
+      ],
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Вложения"
+        spaceRole="editor"
+        agents={agents}
+        dialog={dialog}
+        attachments={[
+          {
+            kind: "attachment",
+            id: "a-ready",
+            name: "draft.pdf",
+            size: 1024,
+            state: "ready",
+            path: "inbox/draft.pdf",
+            spaceId: "spc_1",
+            streamKey,
+          },
+        ]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={onSent}
+      />,
+    );
+
+    expect(screen.getByTestId("thread-attachments")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("thread-send"));
+    await waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith("Посмотри приложенные файлы.", ["inbox/draft.pdf"], {
+        spaceId: "spc_1",
+        threadId: "th_1",
+      }),
+    );
+    expect(onSent).toHaveBeenCalledWith(streamKey);
+
+    fireEvent.click(screen.getByTestId("sent-attachment"));
+    await waitFor(() => expect(readSpaceMarkdown).toHaveBeenCalledWith("inbox/notes.md", "spc_1"));
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((await screen.findByTestId("md-preview-content")).textContent).toContain("Содержимое.");
+  });
 });

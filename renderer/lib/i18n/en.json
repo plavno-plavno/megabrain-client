@@ -274,5 +274,21 @@
   "файл не найден": "file not found",
   "файл слишком большой": "file is too large",
   "хранилище недоступно": "storage is unavailable",
-  "хранилище паролей": "password store"
+  "хранилище паролей": "password store",
+  "Не удалось выбрать файл.": "Could not pick a file.",
+  "Не удалось приложить файл. Выберите его через кнопку скрепки.": "Could not attach the file. Select it using the paperclip button.",
+  "Перетащите файлы сюда, чтобы приложить": "Drop files here to attach",
+  "неподдерживаемый файл": "unsupported file",
+  "нет прав на загрузку файлов": "no permission to upload files",
+  "превышено время ожидания": "timed out",
+  "Код": "Code",
+  "Не удалось сохранить изменения.": "Could not save changes.",
+  "Некорректный JSON": "Invalid JSON",
+  "Предпросмотр": "Preview",
+  "Сохранение…": "Saving…",
+  "Сохранено": "Saved",
+  "Сохранить в пространство": "Save to space",
+  "Только просмотр: нет прав на изменение файла.": "Read-only: no permission to edit this file.",
+  "Только чтение": "Read-only",
+  "Форматировать": "Format"
 }

@@ -99,6 +99,16 @@ export class SpaceFiles {
     return (await this.request({ type: "files.list", ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }, "files.listing")).files;
   }
 
+  /** Записать текстовый файл пространства (создаёт новую версию). */
+  async write(path: string, content: string, mediaType?: string, spaceId?: string): Promise<SpaceFile> {
+    return (
+      await this.request(
+        { type: "files.write", path, content, ...(mediaType ? { mediaType } : {}), ...(spaceId ? { spaceId } : {}) },
+        "files.written",
+      )
+    ).file;
+  }
+
   /** Удалить файл пространства; прежние версии остаются на сервере. */
   async delete(path: string, spaceId?: string): Promise<void> {
     await this.request({ type: "files.delete", path, ...(spaceId ? { spaceId } : {}) }, "files.deleted");

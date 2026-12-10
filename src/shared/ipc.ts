@@ -74,6 +74,8 @@ export const MAIN_INVOKE = {
   ]),
   "space.open": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readMarkdown": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "space.readText": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "space.writeText": z.tuple([z.object({ path: spacePath, content: z.string().max(2_000_000), spaceId: SpaceId.optional() }).strict()]),
   "conversations.list": z.tuple([]),
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
   "space.save": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),

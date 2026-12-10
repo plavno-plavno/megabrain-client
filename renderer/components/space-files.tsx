@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, FileImage, FileSpreadsheet, FileText, Inbox, Paperclip, Presentation, RotateCw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
@@ -9,7 +9,7 @@ import { displaySpaceMemberName, type SpaceMemberView, type SpaceRole } from "..
 import type { AttachmentEvent } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
-import { FilePreviewPane, isMarkdownPath } from "@/components/markdown-preview";
+import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
 import { Page } from "@/components/page";
 
 /** Имя файла из пути пространства. */
@@ -31,7 +31,101 @@ const UPLOAD_ERRORS: Record<string, string> = {
   unavailable: "хранилище недоступно",
   not_found: "файл не найден",
   outside_roots: "файл в закрытом расположении",
+  forbidden: "нет прав на загрузку файлов",
+  invalid_args: "неподдерживаемый файл",
+  timeout: "превышено время ожидания",
 };
+
+/** Проверяет, содержит ли событие перетаскивания файлы (включая X11 `text/uri-list`). */
+export function hasDraggedFiles(dt: DataTransfer | null | undefined): boolean {
+  if (!dt) return false;
+  const types = Array.from(dt.types ?? []);
+  if (types.includes("Files") || types.includes("text/uri-list")) return true;
+  return Array.from(dt.items ?? []).some((item) => item.kind === "file");
+}
+
+/** Перетаскивание и вставка файлов для всей области чата с защитой от мигания на вложенных узлах. */
+export function useFileDrop({
+  enabled,
+  target,
+  onError,
+  t,
+}: {
+  enabled: boolean;
+  target?: { spaceId?: string; streamKey?: string };
+  onError: (message: string | null) => void;
+  t: ReturnType<typeof useT>;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const dragDepthRef = useRef(0);
+
+  useEffect(() => {
+    if (!enabled) {
+      dragDepthRef.current = 0;
+      setDragging(false);
+    }
+  }, [enabled]);
+
+  const targetSpaceId = target?.spaceId;
+  const targetStreamKey = target?.streamKey;
+  const attachDroppedFiles = useCallback(
+    async (files: readonly File[]) => {
+      if (!enabled || files.length === 0) return;
+      onError(null);
+      try {
+        const dropTarget = targetSpaceId || targetStreamKey ? { ...(targetSpaceId ? { spaceId: targetSpaceId } : {}), ...(targetStreamKey ? { streamKey: targetStreamKey } : {}) } : undefined;
+        const ids = await api()?.attachDropped(Array.from(files), dropTarget);
+        if (ids && ids.length === 0) {
+          onError(t("Не удалось приложить файл. Выберите его через кнопку скрепки."));
+        }
+      } catch {
+        onError(t("Не удалось приложить файл. Выберите его через кнопку скрепки."));
+      }
+    },
+    [enabled, onError, t, targetSpaceId, targetStreamKey],
+  );
+
+  const dropHandlers = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!enabled || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setDragging(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (!enabled || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      try {
+        e.dataTransfer.dropEffect = "copy";
+      } catch {
+        // Игнорируем ограничения синтетического DataTransfer в тестах.
+      }
+      setDragging(true);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!dragging && dragDepthRef.current === 0) return;
+      if (!hasDraggedFiles(e.dataTransfer) && !dragging) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setDragging(false);
+      if (!enabled) return;
+      const list = Array.from(e.dataTransfer?.files ?? []);
+      if (list.length > 0) void attachDroppedFiles(list);
+      else if (hasDraggedFiles(e.dataTransfer)) onError(t("Не удалось приложить файл. Выберите его через кнопку скрепки."));
+    },
+  };
+
+  const resetDragging = useCallback(() => {
+    dragDepthRef.current = 0;
+    setDragging(false);
+  }, []);
+
+  return { dragging, dropHandlers, attachDroppedFiles, resetDragging };
+}
 
 /** Открыть или сохранить файл пространства; ошибка — в `onError`. */
 export function useSpaceFileActions(onError: (message: string) => void, spaceId?: string) {
@@ -273,7 +367,7 @@ export function SpaceFilesPage({
             <li key={f.path} className="row-hover flex items-center gap-2 border-b border-border pe-3 last:border-b-0" data-testid="space-file">
               <button
                 type="button"
-                onClick={() => (isMarkdownPath(f.path) ? setPreviewPath(f.path) : actions.open(f.path))}
+                onClick={() => (isTextPreviewablePath(f.path) ? setPreviewPath(f.path) : actions.open(f.path))}
                 data-testid="space-open"
                 title={t("Открыть")}
                 className="flex min-w-0 flex-1 items-center gap-4 py-3 ps-5 text-start"
@@ -352,9 +446,11 @@ export function SpaceFilesPage({
         <FilePreviewPane
           path={previewPath}
           spaceId={spaceId}
+          canEdit={canWrite}
           onClose={() => setPreviewPath(null)}
           onOpenExternal={() => actions.open(previewPath)}
           onSave={() => actions.save(previewPath)}
+          onSaved={load}
         />
       ) : null}
     </div>

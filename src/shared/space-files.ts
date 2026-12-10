@@ -30,6 +30,7 @@ export const FilesReply = z.discriminatedUnion("type", [
     maxBytes: z.number().int().positive(),
   }),
   z.object({ type: z.literal("files.uploaded"), requestId, file: SpaceFile }),
+  z.object({ type: z.literal("files.written"), requestId, file: SpaceFile }),
   z.object({ type: z.literal("files.download.ready"), requestId, url: z.string().url().max(4096), expiresAt: z.string().max(40) }),
   z.object({ type: z.literal("files.deleted"), requestId, path: z.string().max(1024) }),
 ]);
@@ -71,6 +72,11 @@ export type UserSection = (typeof USER_SECTIONS)[number];
 
 /** Имя файла из пути пространства. */
 export const fileName = (path: string): string => path.split("/").filter(Boolean).pop() ?? path;
+
+/** Текстовые и кодовые форматы для встроенного просмотра/редактирования. */
+const TEXT_PREVIEW_EXT = /\.(md|markdown|txt|json|jsonl|ya?ml|xml|html?|css|scss|csv|tsv|log|sql|js|mjs|cjs|ts|tsx|jsx|py|sh|ini|cfg|conf|toml|rtf)$/i;
+
+export const isTextPreviewablePath = (path: string): boolean => TEXT_PREVIEW_EXT.test(path);
 
 /**
  * Возвращает в разобранное сообщение валидные поля расширения из исходного: `artifact` у `tool.finished`,

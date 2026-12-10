@@ -8,8 +8,8 @@ import { useT } from "@/lib/i18n";
 import { Markdown } from "@/lib/markdown";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { cn } from "@/lib/utils";
-import { FilePreviewPane, isMarkdownPath } from "@/components/markdown-preview";
-import { ArtifactCard, AttachmentChip, SentAttachments, useSpaceFileActions } from "@/components/space-files";
+import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
+import { ArtifactCard, AttachmentChip, SentAttachments, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 
@@ -92,14 +92,20 @@ export function SpaceThreadView({
   const ready = threadAttachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
 
   const [text, setText] = useState("");
-  const [dragging, setDragging] = useState(false);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [targetAgent, setTargetAgent] = useState<TargetAgent | null>(null);
   const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
   const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const files = useSpaceFileActions(setFileMsg, spaceId);
-  const openAttachmentOrArtifact = (path: string) => (isMarkdownPath(path) ? setPreviewPath(path) : files.open(path));
+  const canAttach = !isViewer && online;
+  const { dragging, dropHandlers, attachDroppedFiles, resetDragging } = useFileDrop({
+    enabled: canAttach,
+    target: { spaceId, streamKey },
+    onError: setFileMsg,
+    t,
+  });
+  const openAttachmentOrArtifact = (path: string) => (isTextPreviewablePath(path) ? setPreviewPath(path) : files.open(path));
   const end = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const ctrlDownRef = useRef(false);
@@ -125,7 +131,9 @@ export function SpaceThreadView({
     setCtrlPickerOpen(false);
     setCtrlPickerIndex(0);
     setPreviewPath(null);
-  }, [spaceId, threadId]);
+    setFileMsg(null);
+    resetDragging();
+  }, [resetDragging, spaceId, threadId]);
 
   useEffect(() => {
     const resetCtrl = () => {
@@ -201,17 +209,20 @@ export function SpaceThreadView({
     if (threadAttachments.length > 0) onSent(streamKey);
   };
 
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragging(false);
-    if (isViewer || !online) return;
-    const list = Array.from(e.dataTransfer.files);
-    if (list.length > 0) void api()?.attachDropped(list, { spaceId, streamKey });
-  };
-
   return (
     <div className="flex h-full min-h-0" data-testid="space-thread">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="space-thread-main">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="space-thread-main" {...dropHandlers}>
+      {dragging && canAttach ? (
+        <div
+          data-testid="thread-drop-overlay"
+          className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-sky-400/70 bg-background/80 backdrop-blur-[1px]"
+        >
+          <div className="flex items-center gap-2 rounded-full border border-sky-400/50 bg-card px-4 py-2 text-sm font-medium text-foreground shadow-lg">
+            <Paperclip className="h-4 w-4 text-sky-400" />
+            <span>{t("Перетащите файлы сюда, чтобы приложить")}</span>
+          </div>
+        </div>
+      ) : null}
       <div className="border-b border-border px-6 py-3">
         <h2 className="truncate text-sm font-medium" data-testid="thread-title">
           {threadTitle}
@@ -378,14 +389,6 @@ export function SpaceThreadView({
         <form
           onSubmit={submit}
           className="relative mx-auto w-full max-w-3xl px-6 pb-5 pt-2"
-          onDragOver={(e) => {
-            if (Array.from(e.dataTransfer.types).includes("Files")) {
-              e.preventDefault();
-              setDragging(true);
-            }
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
           data-testid="thread-composer"
         >
           {ctrlPickerOpen ? (
@@ -488,8 +491,13 @@ export function SpaceThreadView({
           >
             <button
               type="button"
-              disabled={!online}
-              onClick={() => void api()?.attachFiles({ spaceId, streamKey })}
+              disabled={!online || threadAttachments.length >= 10}
+              onClick={() => {
+                setFileMsg(null);
+                void api()
+                  ?.attachFiles({ spaceId, streamKey })
+                  ?.catch(() => setFileMsg(t("Не удалось выбрать файл.")));
+              }}
               data-testid="thread-attach"
               title={t("Приложить файл")}
               aria-label={t("Приложить файл")}
@@ -502,6 +510,13 @@ export function SpaceThreadView({
               rows={1}
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onPaste={(e) => {
+                if (!canAttach) return;
+                const list = Array.from(e.clipboardData?.files ?? []);
+                if (list.length === 0) return;
+                e.preventDefault();
+                void attachDroppedFiles(list);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Control") {
                   if (e.repeat || ctrlDownRef.current) return;
@@ -593,6 +608,7 @@ export function SpaceThreadView({
         <FilePreviewPane
           path={previewPath}
           spaceId={spaceId}
+          canEdit={!isViewer}
           onClose={() => setPreviewPath(null)}
           onOpenExternal={() => files.open(previewPath)}
           onSave={() => files.save(previewPath)}

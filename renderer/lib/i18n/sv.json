@@ -274,5 +274,21 @@
   "файл не найден": "filen hittades inte",
   "файл слишком большой": "filen är för stor",
   "хранилище недоступно": "lagringen är inte tillgänglig",
-  "хранилище паролей": "lösenordslager"
+  "хранилище паролей": "lösenordslager",
+  "Не удалось выбрать файл.": "Det gick inte att välja fil.",
+  "Не удалось приложить файл. Выберите его через кнопку скрепки.": "Det gick inte att bifoga filen. Välj den med gemknappen.",
+  "Перетащите файлы сюда, чтобы приложить": "Släpp filer här för att bifoga",
+  "неподдерживаемый файл": "filtypen stöds inte",
+  "нет прав на загрузку файлов": "saknar behörighet att ladda upp filer",
+  "превышено время ожидания": "tidsgränsen överskreds",
+  "Код": "Kod",
+  "Не удалось сохранить изменения.": "Det gick inte att spara ändringarna.",
+  "Некорректный JSON": "Ogiltig JSON",
+  "Предпросмотр": "Förhandsgranska",
+  "Сохранение…": "Sparar…",
+  "Сохранено": "Sparat",
+  "Сохранить в пространство": "Spara i utrymmet",
+  "Только просмотр: нет прав на изменение файла.": "Skrivskyddad: saknar behörighet att redigera filen.",
+  "Только чтение": "Skrivskyddad",
+  "Форматировать": "Formatera"
 }

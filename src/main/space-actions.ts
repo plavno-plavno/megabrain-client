@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { fileName } from "../shared/space-files.js";
+import { basename, extname, join } from "node:path";
+import { fileName, isTextPreviewablePath, type SpaceFile } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
 import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
 
@@ -20,7 +20,7 @@ const OPENABLE = /\.(pdf|txt|md|csv|json|xml|html?|docx?|xlsx?|pptx?|odt|ods|odp
 export const canOpen = (path: string): boolean => OPENABLE.test(path);
 
 export interface SpaceActionsDeps {
-  readonly files: Pick<SpaceFiles, "upload" | "downloadUrl">;
+  readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> & Partial<Pick<SpaceFiles, "write">>;
   readonly emit: (e: UiEvent) => void;
   /** Каталог для открываемых файлов (временный). */
   readonly tempDir: () => string;
@@ -104,12 +104,57 @@ export class SpaceActions {
     return new TextDecoder("utf-8").decode(data);
   }
 
+  /** Скачать и декодировать любой поддерживаемый текстовый файл (`.md`, `.json`, `.txt`, и др.). */
+  async readText(path: string, spaceId?: string): Promise<string> {
+    if (!isTextPreviewablePath(path)) throw new SpaceFilesError("unsupported", "file type cannot be previewed as text");
+    const data = await this.download(path, spaceId);
+    if (data.byteLength > MAX_PREVIEW) throw new SpaceFilesError("too_large", "file is too large");
+    const sample = data.subarray(0, Math.min(8192, data.byteLength));
+    if (sample.includes(0)) throw new SpaceFilesError("unsupported", "binary file cannot be previewed as text");
+    return new TextDecoder("utf-8").decode(data);
+  }
+
+  /** Записать отредактированный текстовый файл в пространство (создаёт новую версию). */
+  async writeText(path: string, content: string, spaceId?: string): Promise<SpaceFile> {
+    if (!isTextPreviewablePath(path)) throw new SpaceFilesError("unsupported", "file type cannot be edited as text");
+    if (Buffer.byteLength(content, "utf8") > MAX_PREVIEW) throw new SpaceFilesError("too_large", "file is too large");
+    if (!this.d.files.write) throw new SpaceFilesError("unavailable", "file writing is not supported");
+    return this.d.files.write(path, content, mediaTypeForTextPath(path), spaceId);
+  }
+
   /** Сохранить туда, куда укажет пользователь (по умолчанию — «Загрузки»). false — пользователь отменил. */
   async save(path: string, spaceId?: string): Promise<boolean> {
     const target = await this.d.pickSavePath(join(this.d.downloadsDir(), safeName(fileName(path))));
     if (!target) return false;
     await writeFile(target, await this.download(path, spaceId));
     return true;
+  }
+}
+
+/** MIME-тип по расширению текстового файла. */
+function mediaTypeForTextPath(path: string): string {
+  switch (extname(path).toLowerCase()) {
+    case ".md":
+    case ".markdown":
+      return "text/markdown; charset=utf-8";
+    case ".json":
+    case ".jsonl":
+      return "application/json; charset=utf-8";
+    case ".yaml":
+    case ".yml":
+      return "application/yaml; charset=utf-8";
+    case ".xml":
+      return "application/xml; charset=utf-8";
+    case ".html":
+    case ".htm":
+      return "text/html; charset=utf-8";
+    case ".css":
+    case ".scss":
+      return "text/css; charset=utf-8";
+    case ".csv":
+      return "text/csv; charset=utf-8";
+    default:
+      return "text/plain; charset=utf-8";
   }
 }
 

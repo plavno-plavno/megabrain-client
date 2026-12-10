@@ -33,6 +33,7 @@ function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; execut
         };
       if (m.type === "files.upload.confirm") return { type: "files.uploaded", requestId: id, file };
       if (m.type === "files.download") return { type: "files.download.ready", requestId: id, url: "http://127.0.0.1:18333/get", expiresAt: "x" };
+      if (m.type === "files.write") return { type: "files.written", requestId: id, file: { ...file, path: m.path, mediaType: m.mediaType ?? "text/plain" } };
       if (m.type === "files.delete") return { type: "files.deleted", requestId: id, path: m.path };
       return undefined;
     });
@@ -247,5 +248,46 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
     await actions.save("artifacts/r/out.md", "spc_1");
     expect(downloadSpy).toHaveBeenNthCalledWith(1, "docs/x.md", "spc_1");
     expect(downloadSpy).toHaveBeenNthCalledWith(2, "artifacts/r/out.md", "spc_1");
+  });
+
+  it("SpaceFiles.write, SpaceActions.readText/writeText и IPC space.readText/space.writeText", async () => {
+    const { sf, sent } = harness();
+    const written = await sf.write("docs/config.json", '{"a":1}', "application/json; charset=utf-8", "spc_1");
+    expect(written.path).toBe("docs/config.json");
+    expect(sent[0]).toMatchObject({ type: "files.write", path: "docs/config.json", content: '{"a":1}', spaceId: "spc_1" });
+
+    const writeSpy = vi.fn(async (p: string, _c: string, _mt?: string, _sid?: string) => ({ ...file, path: p }));
+    const a = new SpaceActions({
+      files: { upload: async () => file, downloadUrl: async () => "http://127.0.0.1:18333/get", write: writeSpy },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+      fetch: (async () => new Response('{"ok":true}')) as unknown as typeof fetch,
+    });
+    expect(await a.readText("docs/config.json", "spc_1")).toBe('{"ok":true}');
+    await expect(a.readText("docs/photo.png", "spc_1")).rejects.toMatchObject({ code: "unsupported" });
+
+    await a.writeText("docs/config.json", '{"ok":false}', "spc_1");
+    expect(writeSpy).toHaveBeenCalledWith("docs/config.json", '{"ok":false}', "application/json; charset=utf-8", "spc_1");
+    await expect(a.writeText("docs/big.txt", "a".repeat(2 * 1024 * 1024 + 1))).rejects.toMatchObject({ code: "too_large" });
+
+    const binActions = new SpaceActions({
+      files: { upload: async () => file, downloadUrl: async () => "http://127.0.0.1:18333/get" },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+      fetch: (async () => new Response(new Uint8Array([0x48, 0x00, 0x49]))) as unknown as typeof fetch,
+    });
+    await expect(binActions.readText("inbox/bad.txt")).rejects.toMatchObject({ code: "unsupported" });
+
+    expect(() => validateInvoke(MAIN_INVOKE, "space.readText", [{ path: "docs/config.json", spaceId: "spc_1" }])).not.toThrow();
+    expect(() => validateInvoke(MAIN_INVOKE, "space.writeText", [{ path: "docs/config.json", content: "{}", spaceId: "spc_1" }])).not.toThrow();
+    expect(() => validateInvoke(MAIN_INVOKE, "space.writeText", [{ path: ".derived/x.txt", content: "{}" }])).toThrow(IpcValidationError);
   });
 });

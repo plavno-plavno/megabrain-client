@@ -21,7 +21,7 @@ import { fileCursorStore } from "./gateway/cursor-store.js";
 import { RootsManager } from "./roots.js";
 import { CortexApi, CortexError } from "./session/cortex-api.js";
 import { LoginError, OidcLogin } from "./session/oidc.js";
-import { encryptedFileSecretStore, memorySecretStore, type SecretStore } from "./session/secret-store.js";
+import { deferredSecretStore, encryptedFileSecretStore, memorySecretStore, type SecretStore } from "./session/secret-store.js";
 import { SessionManager } from "./session/session-manager.js";
 import { createSecureWindow, openExternalSafe } from "./window.js";
 
@@ -54,11 +54,29 @@ const emit = (e: UiEvent) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(UI_EVENT_CHANNEL, e);
 };
 
-/** Хранилище ключей ОС через safeStorage; без него (или с открытым текстом на Linux) — только память. */
-function secretStore(): SecretStore {
-  const usable = safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
-  if (!usable) return memorySecretStore();
-  return encryptedFileSecretStore(join(profile, "secrets"), { encrypt: (s) => safeStorage.encryptString(s), decrypt: (b) => safeStorage.decryptString(b) });
+/**
+ * Хранилище ключей ОС через safeStorage (инициализируется после `app.whenReady()`, чтобы на Linux успел
+ * подключиться D-Bus libsecret/kwallet и асинхронный `os_crypt_async`); без него — только память.
+ */
+async function initSecretStore(): Promise<SecretStore> {
+  const hasAsync = typeof safeStorage.isAsyncEncryptionAvailable === "function";
+  const asyncAvail = hasAsync ? await safeStorage.isAsyncEncryptionAvailable().catch(() => false) : false;
+  const available = asyncAvail || safeStorage.isEncryptionAvailable();
+  if (!available) return memorySecretStore();
+  if (process.platform === "linux") {
+    const backend = safeStorage.getSelectedStorageBackend();
+    if (backend === "basic_text" || backend === "unknown") return memorySecretStore();
+  }
+  const cipher = asyncAvail
+    ? {
+        encrypt: (s: string) => safeStorage.encryptStringAsync(s),
+        decrypt: async (b: Buffer) => (await safeStorage.decryptStringAsync(b)).result,
+      }
+    : {
+        encrypt: (s: string) => safeStorage.encryptString(s),
+        decrypt: (b: Buffer) => safeStorage.decryptString(b),
+      };
+  return encryptedFileSecretStore(join(profile, "secrets"), cipher);
 }
 
 const cortex = new CortexApi(CONFIG.cortexUrl);
@@ -101,7 +119,7 @@ const refreshLanguage = (force = false) => {
 };
 
 let lastPolicy = "";
-const secrets = secretStore();
+const secrets = deferredSecretStore();
 const session = new SessionManager({
   secrets,
   deviceIds: secrets,
@@ -376,6 +394,14 @@ handle("space.readMarkdown", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
   return fileResult(() => spaceActions.readMarkdown(m.path, m.spaceId));
 });
+handle("space.readText", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.readText(m.path, m.spaceId));
+});
+handle("space.writeText", (a) => {
+  const m = first<{ path: string; content: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.writeText(m.path, m.content, m.spaceId));
+});
 handle("space.save", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
   return fileResult(() => spaceActions.save(m.path, m.spaceId));
@@ -585,6 +611,7 @@ function openMain(): void {
 
 void app.whenReady().then(async () => {
   if (!E2E) app.setAsDefaultProtocolClient("megabrain");
+  secrets.attach(await initSecretStore());
   const site = await staticSite(join(root, "renderer", "out"));
   protocol.handle(APP_SCHEME, async (req) => {
     const r = await site.serve(req.url);

@@ -274,5 +274,21 @@
   "файл не найден": "tiedostoa ei löydy",
   "файл слишком большой": "tiedosto on liian suuri",
   "хранилище недоступно": "tallennustila ei ole käytettävissä",
-  "хранилище паролей": "salasanasäilö"
+  "хранилище паролей": "salasanasäilö",
+  "Не удалось выбрать файл.": "Tiedoston valinta epäonnistui.",
+  "Не удалось приложить файл. Выберите его через кнопку скрепки.": "Tiedoston liittäminen epäonnistui. Valitse se klemmaripainikkeella.",
+  "Перетащите файлы сюда, чтобы приложить": "Pudota tiedostot tähän liittääksesi ne",
+  "неподдерживаемый файл": "tiedostoa ei tueta",
+  "нет прав на загрузку файлов": "ei oikeutta lähettää tiedostoja",
+  "превышено время ожидания": "aikakatkaisu",
+  "Код": "Koodi",
+  "Не удалось сохранить изменения.": "Muutosten tallentaminen epäonnistui.",
+  "Некорректный JSON": "Virheellinen JSON",
+  "Предпросмотр": "Esikatselu",
+  "Сохранение…": "Tallennetaan…",
+  "Сохранено": "Tallennettu",
+  "Сохранить в пространство": "Tallenna tilaan",
+  "Только просмотр: нет прав на изменение файла.": "Vain luku: ei oikeutta muokata tiedostoa.",
+  "Только чтение": "Vain luku",
+  "Форматировать": "Muotoile"
 }
