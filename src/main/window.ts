@@ -41,6 +41,7 @@ export interface WindowOptions {
   readonly title?: string;
   readonly parent?: BrowserWindow;
   readonly modal?: boolean;
+  readonly forwardConsole?: boolean;
 }
 
 /** Окно renderer'а в песочнице без Node.js (задача 2.1). */
@@ -69,6 +70,13 @@ export function createSecureWindow(o: WindowOptions): BrowserWindow {
     },
   });
   lockNavigation(win.webContents);
+  if (o.forwardConsole) {
+    win.webContents.on("console-message", (details) => {
+      if (details.level === "warning" || details.level === "error") {
+        console.warn(`[renderer:${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})`);
+      }
+    });
+  }
   win.once("ready-to-show", () => win.show());
   void win.loadURL(o.url);
   return win;

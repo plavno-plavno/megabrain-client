@@ -4,6 +4,59 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 // main дополнительно проверяет каждый вызов по схеме (src/shared/ipc.ts).
 const invoke = (channel: string, ...args: unknown[]): Promise<unknown> => ipcRenderer.invoke(channel, ...args);
 
+const MIME_EXT: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "application/pdf": ".pdf",
+  "text/markdown": ".md",
+  "application/json": ".json",
+  "text/csv": ".csv",
+  "text/plain": ".txt",
+};
+
+function fallbackFileName(file: File, index: number): string {
+  const raw = file.name.trim();
+  if (raw && /\.[a-z0-9]{1,20}$/i.test(raw)) return raw;
+  const ext = MIME_EXT[file.type.toLowerCase()] ?? "";
+  const base = raw || `pasted-file-${index + 1}`;
+  return ext && !base.toLowerCase().endsWith(ext) ? `${base}${ext}` : base;
+}
+
+async function attachDroppedFiles(files: File[], space?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
+  const target = {
+    ...(space?.spaceId ? { spaceId: space.spaceId } : {}),
+    ...(space?.streamKey ? { streamKey: space.streamKey } : {}),
+  };
+  const paths: string[] = [];
+  const buffers: { name: string; data: Uint8Array }[] = [];
+  for (const [i, f] of files.slice(0, 10).entries()) {
+    let localPath: string;
+    try {
+      localPath = webUtils.getPathForFile(f);
+    } catch {
+      localPath = "";
+    }
+    if (localPath.length > 0) {
+      paths.push(localPath);
+      continue;
+    }
+    const data = new Uint8Array(await f.arrayBuffer());
+    if (data.byteLength <= 50 * 1024 * 1024) {
+      buffers.push({ name: fallbackFileName(f, i), data });
+    }
+  }
+  const ids: string[] = [];
+  if (paths.length > 0) {
+    ids.push(...((await invoke("space.attachPaths", { paths, ...target })) as string[]));
+  }
+  if (buffers.length > 0) {
+    ids.push(...((await invoke("space.attachBuffers", { files: buffers, ...target })) as string[]));
+  }
+  return ids;
+}
+
 const api = {
   login: () => invoke("session.login"),
   logout: () => invoke("session.logout"),
@@ -14,13 +67,8 @@ const api = {
     invoke("space.list", { ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }),
   attachFiles: (space?: { spaceId?: string; streamKey?: string }) =>
     space?.spaceId || space?.streamKey ? invoke("space.attachPick", space) : invoke("space.attachPick"),
-  /** Перетащенные файлы: путь берётся из самого объекта File (у созданного в странице File пути нет). */
-  attachDropped: (files: File[], space?: { spaceId?: string; streamKey?: string }) => {
-    const paths = files.map((f) => webUtils.getPathForFile(f)).filter((p) => p.length > 0);
-    return paths.length > 0
-      ? invoke("space.attachPaths", { paths: paths.slice(0, 10), ...(space?.spaceId ? { spaceId: space.spaceId } : {}), ...(space?.streamKey ? { streamKey: space.streamKey } : {}) })
-      : Promise.resolve([]);
-  },
+  /** Перетащенные или вставленные файлы: путь берётся из File, а при его отсутствии — байты буфера. */
+  attachDropped: (files: File[], space?: { spaceId?: string; streamKey?: string }) => attachDroppedFiles(files, space),
   openSpaceFile: (path: string, spaceId?: string) => invoke("space.open", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceMarkdown: (path: string, spaceId?: string) => invoke("space.readMarkdown", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceText: (path: string, spaceId?: string) => invoke("space.readText", { path, ...(spaceId ? { spaceId } : {}) }),

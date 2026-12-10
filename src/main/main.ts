@@ -10,6 +10,7 @@ import { ClientCore } from "./core.js";
 import { fileOpLog } from "./device/oplog.js";
 import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
+import { pickFilesWithFallback } from "./file-picker.js";
 import { SpaceActions } from "./space-actions.js";
 import { SpaceFiles, SpaceFilesError } from "./space-files.js";
 import { SpacesError, SpacesService } from "./spaces.js";
@@ -52,6 +53,9 @@ let approvalWindow: BrowserWindow | undefined;
 
 const emit = (e: UiEvent) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(UI_EVENT_CHANNEL, e);
+};
+const logAttach = (msg: string) => {
+  if (!app.isPackaged && !E2E) console.log(msg);
 };
 
 /**
@@ -228,13 +232,24 @@ const spaceFiles = new SpaceFiles({
 const spaceActions = new SpaceActions({
   files: spaceFiles,
   emit,
+  log: logAttach,
   tempDir: () => app.getPath("temp"),
   downloadsDir: () => app.getPath("downloads"),
   pickFiles: async () => {
-    const r = mainWindow
-      ? await dialog.showOpenDialog(mainWindow, { title: tr("Приложить файлы"), properties: ["openFile", "multiSelections"] })
-      : await dialog.showOpenDialog({ title: tr("Приложить файлы"), properties: ["openFile", "multiSelections"] });
-    return r.canceled ? [] : r.filePaths;
+    const paths = await pickFilesWithFallback({
+      title: tr("Приложить файлы"),
+      e2e: E2E,
+      log: logAttach,
+      electronPick: async () => {
+        const r = mainWindow
+          ? await dialog.showOpenDialog(mainWindow, { title: tr("Приложить файлы"), properties: ["openFile", "multiSelections"] })
+          : await dialog.showOpenDialog({ title: tr("Приложить файлы"), properties: ["openFile", "multiSelections"] });
+        logAttach(`[attach] showOpenDialog canceled=${r.canceled} count=${r.filePaths.length}`);
+        return r.canceled ? [] : r.filePaths;
+      },
+    });
+    if (paths.length > 0 && mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
+    return paths;
   },
   pickSavePath: async (defaultPath) => {
     const r = mainWindow ? await dialog.showSaveDialog(mainWindow, { defaultPath }) : await dialog.showSaveDialog({ defaultPath });
@@ -377,11 +392,21 @@ handle("space.list", (a) => {
 });
 handle("space.attachPick", (a) => {
   const opt = Array.isArray(a) && a.length > 0 ? first<{ spaceId?: string; streamKey?: string }>(a) : undefined;
+  logAttach(`[attach] ipc space.attachPick space=${Boolean(opt?.spaceId)} stream=${Boolean(opt?.streamKey)}`);
   return spaceActions.attachPicked(opt);
 });
 handle("space.attachPaths", (a) => {
   const m = first<{ paths: string[]; spaceId?: string; streamKey?: string }>(a);
+  logAttach(`[attach] ipc space.attachPaths count=${m.paths.length} space=${Boolean(m.spaceId)} stream=${Boolean(m.streamKey)}`);
   return spaceActions.attachPaths(m.paths, {
+    ...(m.spaceId ? { spaceId: m.spaceId } : {}),
+    ...(m.streamKey ? { streamKey: m.streamKey } : {}),
+  });
+});
+handle("space.attachBuffers", (a) => {
+  const m = first<{ files: { name: string; data: Uint8Array }[]; spaceId?: string; streamKey?: string }>(a);
+  logAttach(`[attach] ipc space.attachBuffers count=${m.files.length} space=${Boolean(m.spaceId)} stream=${Boolean(m.streamKey)}`);
+  return spaceActions.attachBuffers(m.files, {
     ...(m.spaceId ? { spaceId: m.spaceId } : {}),
     ...(m.streamKey ? { streamKey: m.streamKey } : {}),
   });
@@ -600,7 +625,11 @@ app.on("second-instance", (_e, argv) => {
 });
 
 function openMain(): void {
-  mainWindow = createSecureWindow({ preload: join(root, "dist", "preload", "preload.cjs"), url: `${APP_SCHEME}://${APP_HOST}/` });
+  mainWindow = createSecureWindow({
+    preload: join(root, "dist", "preload", "preload.cjs"),
+    url: `${APP_SCHEME}://${APP_HOST}/`,
+    forwardConsole: !app.isPackaged && !E2E,
+  });
   mainWindow.on("focus", () => {
     if (session.token) refreshLanguage();
   });

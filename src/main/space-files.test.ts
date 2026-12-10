@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -289,5 +289,80 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
     expect(() => validateInvoke(MAIN_INVOKE, "space.readText", [{ path: "docs/config.json", spaceId: "spc_1" }])).not.toThrow();
     expect(() => validateInvoke(MAIN_INVOKE, "space.writeText", [{ path: "docs/config.json", content: "{}", spaceId: "spc_1" }])).not.toThrow();
     expect(() => validateInvoke(MAIN_INVOKE, "space.writeText", [{ path: ".derived/x.txt", content: "{}" }])).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "space.attachBuffers", [
+        { files: [{ name: "shot.png", data: new Uint8Array([0x89, 0x50]) }], spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" },
+      ]),
+    ).not.toThrow();
+    expect(() => validateInvoke(MAIN_INVOKE, "space.attachBuffers", [{ files: [] }])).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "space.attachBuffers", [
+        { files: Array.from({ length: 11 }, (_, i) => ({ name: `f${i}.txt`, data: new Uint8Array([1]) })) },
+      ]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "space.attachBuffers", [
+        { files: [{ name: "a.txt", data: new Uint8Array([1]) }], extra: 1 },
+      ]),
+    ).toThrow(IpcValidationError);
+  });
+
+  it("SpaceFiles.upload разрешает симлинки на файл в другом каталоге, сохраняя исходное имя", async () => {
+    const targetDir = await mkdtemp(join(tmpdir(), "mb-sym-target-"));
+    const linkDir = await mkdtemp(join(tmpdir(), "mb-sym-link-"));
+    const target = join(targetDir, "actual-name.txt");
+    const link = join(linkDir, "linked-report.txt");
+    await writeFile(target, "hello symlink");
+    await symlink(target, link);
+
+    const { sf, sent, runs } = harness();
+    await sf.upload(link, 13, "spc_1");
+
+    expect(sent[0]).toMatchObject({ type: "files.upload", name: "linked-report.txt", spaceId: "spc_1" });
+    expect(runs[0]).toMatchObject({
+      tool: "fs.upload",
+      roots: [{ id: "attach", path: targetDir }],
+      args: { root: "attach", path: "actual-name.txt" },
+    });
+  });
+
+  it("SpaceActions.attachBuffers загружает файл из памяти через временный файл, очищает его и прокидывает ошибки", async () => {
+    const events: UiEvent[] = [];
+    const seenFiles: { path: string; bytes: Uint8Array; spaceId?: string }[] = [];
+    const actions = new SpaceActions({
+      files: {
+        upload: async (absPath, _size, spaceId) => {
+          seenFiles.push({ path: absPath, bytes: await readFile(absPath), spaceId });
+          if (absPath.endsWith(".exe")) throw new SpaceFilesError("denied_by_policy", "file type is not allowed");
+          return { ...file, path: "inbox/shot.png", size: 4 };
+        },
+        downloadUrl: async () => "http://127.0.0.1:18333/get",
+      },
+      emit: (e) => events.push(e),
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+    });
+
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const ids = await actions.attachBuffers(
+      [
+        { name: "shot.png", data: png },
+        { name: "bad.exe", data: new Uint8Array([0x4d, 0x5a]) },
+      ],
+      { spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" },
+    );
+    expect(ids).toHaveLength(2);
+
+    await vi.waitFor(() => expect(events.some((e) => e.kind === "attachment" && e.name === "shot.png" && e.state === "ready")).toBe(true));
+    await vi.waitFor(() => expect(events.some((e) => e.kind === "attachment" && e.name === "bad.exe" && e.state === "failed")).toBe(true));
+
+    expect(seenFiles[0]?.bytes).toEqual(Buffer.from(png));
+    expect(seenFiles[0]?.spaceId).toBe("spc_1");
+    expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", name: "shot.png", state: "ready", path: "inbox/shot.png", spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", name: "bad.exe", state: "failed", error: "denied_by_policy", spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" }));
+    await expect(readFile(seenFiles[0]!.path)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

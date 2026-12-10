@@ -33,15 +33,37 @@ const UPLOAD_ERRORS: Record<string, string> = {
   outside_roots: "файл в закрытом расположении",
   forbidden: "нет прав на загрузку файлов",
   invalid_args: "неподдерживаемый файл",
+  internal: "не удалось загрузить",
   timeout: "превышено время ожидания",
 };
 
-/** Проверяет, содержит ли событие перетаскивания файлы (включая X11 `text/uri-list`). */
+/** Проверяет, содержит ли событие перетаскивания файлы (включая X11 `text/uri-list` и портал GNOME/GTK). */
 export function hasDraggedFiles(dt: DataTransfer | null | undefined): boolean {
   if (!dt) return false;
   const types = Array.from(dt.types ?? []);
-  if (types.includes("Files") || types.includes("text/uri-list")) return true;
+  if (
+    types.includes("Files") ||
+    types.includes("text/uri-list") ||
+    types.includes("application/vnd.portal.filetransfer") ||
+    types.includes("application/vnd.portal.files")
+  ) {
+    return true;
+  }
   return Array.from(dt.items ?? []).some((item) => item.kind === "file");
+}
+
+/** Извлекает файлы из DataTransfer (перетаскивание и буфер обмена: `.files` или `.items`). */
+export function extractTransferFiles(dt: DataTransfer | null | undefined): File[] {
+  if (!dt) return [];
+  const direct = Array.from(dt.files ?? []);
+  if (direct.length > 0) return direct;
+  const fromItems: File[] = [];
+  for (const item of Array.from(dt.items ?? [])) {
+    if (item.kind !== "file") continue;
+    const f = item.getAsFile();
+    if (f) fromItems.push(f);
+  }
+  return fromItems;
 }
 
 /** Перетаскивание и вставка файлов для всей области чата с защитой от мигания на вложенных узлах. */
@@ -113,7 +135,7 @@ export function useFileDrop({
       dragDepthRef.current = 0;
       setDragging(false);
       if (!enabled) return;
-      const list = Array.from(e.dataTransfer?.files ?? []);
+      const list = extractTransferFiles(e.dataTransfer);
       if (list.length > 0) void attachDroppedFiles(list);
       else if (hasDraggedFiles(e.dataTransfer)) onError(t("Не удалось приложить файл. Выберите его через кнопку скрепки."));
     },
@@ -148,8 +170,8 @@ export function AttachmentChip({ a, onRemove }: { a: AttachmentEvent; onRemove: 
   return (
     <span
       className={cn(
-        "anim-rise inline-flex max-w-64 items-center gap-2 rounded-full border px-3 py-1 text-xs",
-        a.state === "failed" ? "border-red-500/30 bg-red-500/10 text-red-200" : "border-input bg-secondary text-foreground/85",
+        "anim-rise inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs",
+        a.state === "failed" ? "max-w-full border-red-500/30 bg-red-500/10 text-red-200" : "max-w-64 border-input bg-secondary text-foreground/85",
       )}
       data-testid="attachment"
       data-state={a.state}
@@ -243,6 +265,12 @@ export function SpaceFilesPage({
   const [msg, setMsg] = useState<string | null>(null);
   const actions = useSpaceFileActions(setMsg, spaceId);
   const canWrite = !spaceId || spaceRole === "owner" || spaceRole === "editor";
+  const { dropHandlers } = useFileDrop({
+    enabled: canWrite && online,
+    target: spaceId ? { spaceId } : undefined,
+    onError: setMsg,
+    t,
+  });
   /** Файл, удаление которого ждёт подтверждения в его строке, и файл, который удаляется сейчас. */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -291,13 +319,6 @@ export function SpaceFilesPage({
     setPreviewPath(null);
   }, [section, spaceId]);
 
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    if (!canWrite || !online) return;
-    const list = Array.from(e.dataTransfer.files);
-    if (list.length > 0) void api()?.attachDropped(list, spaceId ? { spaceId } : undefined);
-  };
-
   return (
     <div className="flex h-full min-h-0" data-testid="space-files-split">
       <div className="min-h-0 min-w-0 flex-1">
@@ -310,13 +331,7 @@ export function SpaceFilesPage({
               : t("Ваше пространство на платформе: загруженные файлы и результаты работы агентов.")
           }
         >
-      <div
-        className="space-y-4"
-        onDragOver={(e) => {
-          if (canWrite && online && Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
-        }}
-        onDrop={onDrop}
-      >
+      <div className="space-y-4" {...dropHandlers}>
       <div className="flex items-center gap-2">
         <div role="tablist" className="flex min-w-0 flex-1 flex-wrap gap-1">
           {SECTIONS.map(({ prefix, label, icon: Icon }) => (

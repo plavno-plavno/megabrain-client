@@ -72,6 +72,26 @@ export const MAIN_INVOKE = {
   "space.attachPaths": z.tuple([
     z.object({ paths: z.array(z.string().min(1).max(4096)).min(1).max(10), spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional() }).strict(),
   ]),
+  /** Вложения из памяти (скриншоты/файлы из буфера обмена или перетаскивания без пути на диске). */
+  "space.attachBuffers": z.tuple([
+    z
+      .object({
+        files: z
+          .array(
+            z
+              .object({
+                name: z.string().min(1).max(255),
+                data: z.instanceof(Uint8Array).refine((b) => b.byteLength <= 50 * 1024 * 1024),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(10),
+        spaceId: SpaceId.optional(),
+        streamKey: streamKeySchema.optional(),
+      })
+      .strict(),
+  ]),
   "space.open": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readMarkdown": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readText": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),

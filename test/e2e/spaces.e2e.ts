@@ -55,6 +55,7 @@ test.beforeAll(async () => {
 
   gw = await startMockGateway();
   cortex = await startMockCortex();
+  cortex.users.get("user:42")!.policy.uploadFileTypes.push("md", "png");
   cortex.onSession = (token, s) => gw.addToken(token, s);
 
   gw.onRawMessage = (_sender, m, reply) => {
@@ -378,4 +379,77 @@ test("e2e-spaces-5: режим только чтения для роли viewer"
   await expect(t.page.getByTestId("space-delete")).toHaveCount(0);
   await expect(t.page.getByTestId("space-open")).toBeVisible();
   await expect(t.page.getByTestId("space-save")).toBeVisible();
+});
+
+test("e2e-spaces-6: загрузка файлов и вставка из буфера прямо в чате треда", async () => {
+  const ownNav = t.page.locator(`[data-testid="space-nav-item"][data-space-id="${createdSpaceId}"]`);
+  await ownNav.click();
+  await expect(t.page.getByTestId("space-title")).toHaveText("Q4 Launch: Romashka");
+  await t.page.getByTestId("space-tab-threads").click();
+  await expect(t.page.getByTestId("thread-composer")).toBeVisible();
+
+  // 1. Прикрепление реального .md файла через скрепку в композиторе треда.
+  const tempDir = mkdtempSync(join(tmpdir(), "mb-e2e-thread-"));
+  const mdPath = join(tempDir, "thread-brief.md");
+  writeFileSync(mdPath, "# Краткий бриф\n\nПроверить цифры Q4.\n");
+  await t.app.evaluate(({ dialog }, p) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
+  }, mdPath);
+
+  await t.page.getByTestId("thread-attach").click();
+  await gw.waitForRaw("files.upload", (m) => m.spaceId === createdSpaceId && m.name === "thread-brief.md");
+  await expect(t.page.getByTestId("attachment")).toHaveAttribute("data-state", "ready");
+  await expect(t.page.getByTestId("attachment")).toContainText("thread-brief.md");
+
+  await t.page.getByTestId("thread-input").fill("Коллеги, вот бриф треда");
+  await t.page.getByTestId("thread-send").click();
+
+  const sentWithMd = await gw.waitForRaw(
+    "user.message",
+    (m) => m.spaceId === createdSpaceId && m.text === "Коллеги, вот бриф треда" && Array.isArray(m.attachments),
+  );
+  expect(sentWithMd.threadId).toBe(createdThreadId);
+  expect(sentWithMd.attachments).toEqual(["inbox/thread-brief.md"]);
+
+  gw.publishThread(createdSpaceId, createdThreadId, {
+    type: "thread.message",
+    messageId: String(sentWithMd.clientMessageId),
+    text: "Коллеги, вот бриф треда",
+    attachments: ["inbox/thread-brief.md"],
+    author: { kind: "user", id: "user:42", name: "Иван", role: "owner" },
+  });
+
+  const sentChip = t.page.locator('[data-testid="sent-attachment"]').last();
+  await expect(sentChip).toContainText("thread-brief.md");
+  await sentChip.click();
+  const pane = t.page.getByTestId("file-preview-pane");
+  await expect(pane).toBeVisible();
+  await expect(pane).toHaveClass(/w-\[60%\]/);
+  await expect(t.page.getByRole("dialog")).toHaveCount(0);
+  await t.page.getByTestId("md-preview-close").click();
+  await expect(pane).toHaveCount(0);
+
+  // 2. Вставка скриншота из буфера обмена (in-memory PNG без пути на диске) через space.attachBuffers.
+  await t.page.getByTestId("thread-input").evaluate((el) => {
+    const dt = new DataTransfer();
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    dt.items.add(new File([pngBytes], "screenshot.png", { type: "image/png" }));
+    const ev = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    el.dispatchEvent(ev);
+  });
+
+  await gw.waitForRaw("files.upload", (m) => m.spaceId === createdSpaceId && m.name === "screenshot.png");
+  await expect(t.page.getByTestId("attachment")).toHaveAttribute("data-state", "ready");
+  await expect(t.page.getByTestId("attachment")).toContainText("screenshot.png");
+
+  await t.page.getByTestId("thread-send").click();
+  const sentWithPng = await gw.waitForRaw(
+    "user.message",
+    (m) =>
+      m.spaceId === createdSpaceId &&
+      Array.isArray(m.attachments) &&
+      (m.attachments as string[]).includes("inbox/screenshot.png"),
+  );
+  expect(sentWithPng.threadId).toBe(createdThreadId);
 });

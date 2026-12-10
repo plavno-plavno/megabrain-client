@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { fileName, isTextPreviewablePath, type SpaceFile } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
@@ -30,6 +30,7 @@ export interface SpaceActionsDeps {
   readonly pickSavePath: (defaultPath: string) => Promise<string | undefined>;
   readonly openPath: (path: string) => Promise<string>;
   readonly fetch?: typeof fetch;
+  readonly log?: (msg: string) => void;
 }
 
 /** Действия пользователя с файлами пространства: приложить, открыть, сохранить. */
@@ -47,6 +48,7 @@ export class SpaceActions {
       ...(opts?.streamKey ? { streamKey: opts.streamKey } : {}),
       ...(opts?.spaceId ? { spaceId: opts.spaceId } : {}),
     };
+    this.d.log?.(`[attach] attachPaths count=${paths.length} space=${Boolean(opts?.spaceId)} stream=${Boolean(opts?.streamKey)}`);
     const ids: string[] = [];
     for (const p of paths.slice(0, MAX_ATTACHMENTS)) {
       const id = `a-${randomUUID()}`;
@@ -58,18 +60,62 @@ export class SpaceActions {
         if (!st.isFile()) throw new SpaceFilesError("invalid_args", "not a file");
         size = st.size;
       } catch (e) {
+        const code = e instanceof SpaceFilesError ? e.code : ((e as NodeJS.ErrnoException)?.code ?? "not_found");
+        console.warn(`[attach] stat failed: ${code}`);
         this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "not_found" });
         continue;
       }
+      this.d.log?.(`[attach] uploading size=${size} space=${Boolean(opts?.spaceId)}`);
       this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "uploading" });
       void this.d.files.upload(p, size, opts?.spaceId).then(
-        (f) => this.d.emit({ kind: "attachment", ...tag, id, name, size: f.size, state: "ready", path: f.path }),
+        (f) => {
+          this.d.log?.(`[attach] upload ready size=${f.size} space=${Boolean(opts?.spaceId)}`);
+          this.d.emit({ kind: "attachment", ...tag, id, name, size: f.size, state: "ready", path: f.path });
+        },
         (e: unknown) => {
           // В журнал — только код и сообщение сервера или исполнителя: ни пути, ни содержимого файла.
           console.warn(`[attach] upload failed: ${e instanceof SpaceFilesError ? e.code : "failed"}: ${e instanceof Error ? e.message : String(e)}`);
           this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" });
         },
       );
+    }
+    return ids;
+  }
+
+  /** Загрузка вложений из памяти (скриншот/файл из буфера обмена или перетаскивания без пути на диске). */
+  async attachBuffers(
+    files: readonly { name: string; data: Uint8Array }[],
+    opts?: { spaceId?: string; streamKey?: string },
+  ): Promise<string[]> {
+    const tag = {
+      ...(opts?.streamKey ? { streamKey: opts.streamKey } : {}),
+      ...(opts?.spaceId ? { spaceId: opts.spaceId } : {}),
+    };
+    this.d.log?.(`[attach] attachBuffers count=${files.length} space=${Boolean(opts?.spaceId)} stream=${Boolean(opts?.streamKey)}`);
+    const ids: string[] = [];
+    for (const f of files.slice(0, MAX_ATTACHMENTS)) {
+      const id = `a-${randomUUID()}`;
+      ids.push(id);
+      const name = safeName(f.name);
+      const size = f.data.byteLength;
+      this.d.log?.(`[attach] uploading buffer size=${size} space=${Boolean(opts?.spaceId)}`);
+      this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "uploading" });
+      const dir = join(this.d.tempDir(), "megabrain-attach", randomUUID());
+      const tmpPath = join(dir, name);
+      void mkdir(dir, { recursive: true })
+        .then(() => writeFile(tmpPath, f.data))
+        .then(() => this.d.files.upload(tmpPath, size, opts?.spaceId))
+        .then(
+          (uploaded) => {
+            this.d.log?.(`[attach] upload ready size=${uploaded.size} space=${Boolean(opts?.spaceId)}`);
+            this.d.emit({ kind: "attachment", ...tag, id, name, size: uploaded.size, state: "ready", path: uploaded.path });
+          },
+          (e: unknown) => {
+            console.warn(`[attach] upload failed: ${e instanceof SpaceFilesError ? e.code : "failed"}: ${e instanceof Error ? e.message : String(e)}`);
+            this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" });
+          },
+        )
+        .finally(() => rm(dir, { recursive: true, force: true }).catch(() => undefined));
     }
     return ids;
   }

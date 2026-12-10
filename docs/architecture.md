@@ -28,7 +28,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `retryMessage` | `dialog.retry` | Повторить неотправленную реплику по действию пользователя |
 | `listSpace` | `space.list` | Файлы раздела пространства на платформе (`inbox/`, `docs/`, `artifacts/`); `.derived/` не виден |
 | `attachFiles` | `space.attachPick` | Приложить файлы в личное или совместное пространство |
-| `attachDropped` | `space.attachPaths` | Приложить перетащенные файлы: путь preload берёт из объекта `File` события drop (`webUtils.getPathForFile`), renderer пути не задаёт |
+| `attachDropped` | `space.attachPaths` | Приложить перетащенные или вставленные файлы: путь берёт preload (`webUtils.getPathForFile`) или байты через `space.attachBuffers`, renderer пути не задаёт |
 | `openSpaceFile` | `space.open` | Скачать файл пространства во временный каталог и открыть; исполняемые типы только сохраняются |
 | `readSpaceMarkdown` | `space.readMarkdown` | Скачать и декодировать Markdown-файл (`.md`) пространства для предпросмотра в приложении |
 | `readSpaceText` | `space.readText` | Скачать и декодировать текстовый или кодовый файл пространства для редактора и предпросмотра |

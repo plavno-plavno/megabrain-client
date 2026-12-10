@@ -6,7 +6,7 @@ import { PERSONAL_STREAM_KEY } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
 import { ConversationsNav } from "@/components/conversations";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
-import { ArtifactCard, AttachmentChip, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
+import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { SpacesNav } from "@/components/spaces-nav";
 import { SpaceWorkspace } from "@/components/space-workspace";
 import { Button } from "@/components/ui/button";
@@ -125,9 +125,12 @@ function reduce(s: State, a: Action): State {
     case "attachments.clear":
       return {
         ...s,
-        attachments: s.attachments.filter((x) =>
-          a.streamKey ? x.streamKey !== a.streamKey : x.streamKey !== undefined && x.streamKey !== PERSONAL_STREAM_KEY,
-        ),
+        attachments: s.attachments.filter((x) => {
+          if (!a.streamKey || a.streamKey === PERSONAL_STREAM_KEY) {
+            return x.streamKey !== undefined && x.streamKey !== PERSONAL_STREAM_KEY;
+          }
+          return x.streamKey !== a.streamKey;
+        }),
       };
   }
 }
@@ -783,7 +786,7 @@ function Dialog({
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
               if (!online) return;
-              const list = Array.from(e.clipboardData?.files ?? []);
+              const list = extractTransferFiles(e.clipboardData);
               if (list.length === 0) return;
               e.preventDefault();
               void attachDroppedFiles(list);

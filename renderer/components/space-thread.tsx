@@ -9,7 +9,7 @@ import { Markdown } from "@/lib/markdown";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { cn } from "@/lib/utils";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
-import { ArtifactCard, AttachmentChip, SentAttachments, useFileDrop, useSpaceFileActions } from "@/components/space-files";
+import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 
@@ -512,7 +512,7 @@ export function SpaceThreadView({
               onChange={(e) => setText(e.target.value)}
               onPaste={(e) => {
                 if (!canAttach) return;
-                const list = Array.from(e.clipboardData?.files ?? []);
+                const list = extractTransferFiles(e.clipboardData);
                 if (list.length === 0) return;
                 e.preventDefault();
                 void attachDroppedFiles(list);

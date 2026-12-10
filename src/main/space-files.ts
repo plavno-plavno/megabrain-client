@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
 import { FilesReply, type SpaceFile } from "../shared/space-files.js";
@@ -123,14 +124,16 @@ export class SpaceFiles {
    * исполнителем с проверкой закрытого списка, типа и сигнатуры, текст документа, подтверждение размера и хэша.
    */
   async upload(absPath: string, size: number, spaceId?: string): Promise<SpaceFile> {
-    const roots = [{ id: ROOT_ID, path: dirname(absPath) }];
+    const resolvedPath = await realpath(absPath).catch(() => absPath);
+    const roots = [{ id: ROOT_ID, path: dirname(resolvedPath) }];
     const name = basename(absPath);
+    const execPath = basename(resolvedPath);
     const types = this.o.uploadFileTypes();
     const ready = await this.request({ type: "files.upload", name, size, ...(spaceId ? { spaceId } : {}) }, "files.upload.ready");
     const up = await this.o.executor.request({
       kind: "run",
       tool: "fs.upload",
-      args: { root: ROOT_ID, path: name, uploadUrl: ready.url, targetPath: ready.targetPath, expiresAt: ready.expiresAt, maxBytes: ready.maxBytes },
+      args: { root: ROOT_ID, path: execPath, uploadUrl: ready.url, targetPath: ready.targetPath, expiresAt: ready.expiresAt, maxBytes: ready.maxBytes },
       roots,
       timeoutMs: 10 * 60_000,
       ...(types ? { uploadFileTypes: types } : {}),
@@ -138,7 +141,7 @@ export class SpaceFiles {
     if (up.kind !== "result") throw new SpaceFilesError("failed", "executor did not answer");
     if (!up.ok) throw new SpaceFilesError(up.error.code, up.error.message);
     const { size: sent, sha256 } = up.result as { size: number; sha256: string };
-    const text = EXTRACT.test(name) ? await this.extract(roots, name) : undefined;
+    const text = EXTRACT.test(name) ? await this.extract(roots, execPath) : undefined;
     const done = await this.request(
       { type: "files.upload.confirm", uploadId: ready.uploadId, size: sent, sha256, ...(text ? { text } : {}), ...(spaceId ? { spaceId } : {}) },
       "files.uploaded",

@@ -519,6 +519,26 @@ describe("SpaceThreadView", () => {
     attachDropped.mockResolvedValueOnce([]);
     fireEvent.drop(main, { dataTransfer: { types: ["Files"], files: [file1] } });
     expect((await screen.findByTestId("thread-file-msg")).textContent).toContain("Выберите его через кнопку скрепки");
+
+    // Drag-and-drop / paste через `.items` (когда `.files` пуст) и типы портала GNOME (`application/vnd.portal.filetransfer`).
+    fireEvent.dragEnter(main, { dataTransfer: { types: ["application/vnd.portal.filetransfer"] } });
+    expect(screen.getByTestId("thread-drop-overlay")).toBeTruthy();
+    fireEvent.drop(main, {
+      dataTransfer: {
+        types: ["application/vnd.portal.filetransfer"],
+        files: [],
+        items: [{ kind: "file", getAsFile: () => file1 }],
+      },
+    });
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file1], { spaceId: "spc_1", streamKey }));
+
+    fireEvent.paste(screen.getByTestId("thread-input"), {
+      clipboardData: {
+        files: [],
+        items: [{ kind: "file", getAsFile: () => file3 }],
+      },
+    });
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file3], { spaceId: "spc_1", streamKey }));
   });
 
   it("отправляет сообщение с готовым вложением и открывает .md вложение в правой split-панели 60%", async () => {
