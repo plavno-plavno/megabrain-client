@@ -1,7 +1,7 @@
 /**
- * Закрытый список (спека `local-access-security`, design, решение 7): ключи SSH и GPG, облачные и кластерные
- * учётные данные, хранилища паролей и связки ключей, профили браузеров, системные каталоги. Действует при любой
- * политике устройства и любых открытых папках; с сервера не сужается.
+ * Hard denylist (spec `local-access-security`, design, decision 7): SSH and GPG keys, cloud and cluster
+ * credentials, password stores and keychains, browser profiles, system directories. Enforced under any
+ * device policy and any opened folders; cannot be narrowed by the server.
  */
 import { posix, win32 } from "node:path";
 
@@ -12,7 +12,7 @@ export interface DenyContext {
   readonly home: string;
 }
 
-/** Каталоги и файлы, запрещённые по имени в любом месте пути. */
+/** Directories and files forbidden by name anywhere in a path. */
 const NAME_RULES: readonly { re: RegExp; category: DenyCategory }[] = [
   { re: /^\.ssh$/i, category: "keys" },
   { re: /^\.gnupg$/i, category: "keys" },
@@ -36,7 +36,7 @@ const NAME_RULES: readonly { re: RegExp; category: DenyCategory }[] = [
   { re: /^user data$/i, category: "browser_profile" },
 ];
 
-/** Пары «родитель/каталог» — только в таком сочетании (например, `Google/Chrome`, `Microsoft/Credentials`). */
+/** Parent/directory pairs — matched only in that exact combination (e.g., `Google/Chrome`, `Microsoft/Credentials`). */
 const PAIR_RULES: readonly { parent: RegExp; name: RegExp; category: DenyCategory }[] = [
   { parent: /^google$/i, name: /^(chrome|chrome beta|chrome canary)$/i, category: "browser_profile" },
   { parent: /^microsoft$/i, name: /^(edge|credentials|protect|vault|crypto|systemcertificates)$/i, category: "password_store" },
@@ -52,25 +52,25 @@ function systemCategory(p: string, ctx: DenyContext): DenyCategory | null {
     const drive = /^[a-z]:\\/.exec(n)?.[0] ?? "";
     const rest = n.slice(drive.length);
     if (/^(windows|program files|program files \(x86\)|programdata|system volume information|\$recycle\.bin|recovery|boot)(\\|$)/.test(rest)) return "system";
-    if (n === drive) return "system"; // корень диска целиком
+    if (n === drive) return "system"; // entire drive root
     return null;
   }
   const list = ctx.platform === "darwin" ? SYSTEM_DARWIN : SYSTEM_POSIX;
   const norm = posix.normalize(p);
   if (norm === "/") return "system";
-  // Домашние каталоги под /var, /opt и т. п. редки, но домашний каталог пользователя всегда разрешён к рассмотрению.
+  // Home directories under /var, /opt, etc. are rare, but the user's home directory is always eligible for consideration.
   if (ctx.home && (norm === ctx.home || norm.startsWith(`${ctx.home}/`))) return null;
   const cmp = ctx.platform === "darwin" ? (a: string) => a.toLowerCase() : (a: string) => a;
   for (const d of list) if (cmp(norm) === cmp(d) || cmp(norm).startsWith(`${cmp(d)}/`)) return "system";
   return null;
 }
 
-/** Компоненты пути для проверки по имени. */
+/** Path components for name-based checking. */
 function components(p: string, ctx: DenyContext): string[] {
   return (ctx.platform === "win32" ? win32.normalize(p).split(/[\\/]+/) : posix.normalize(p).split("/")).filter(Boolean);
 }
 
-/** Категория закрытого списка для канонического абсолютного пути или null. */
+/** Denylist category for a canonical absolute path, or null. */
 export function denyCategory(absPath: string, ctx: DenyContext): DenyCategory | null {
   const sys = systemCategory(absPath, ctx);
   if (sys) return sys;
@@ -83,13 +83,13 @@ export function denyCategory(absPath: string, ctx: DenyContext): DenyCategory | 
   return null;
 }
 
-/** Проверка одного имени при обходе каталога (`fs.list`, `fs.search`): запрещённые объекты не попадают в выдачу. */
+/** Single-name check during directory traversal (`fs.list`, `fs.search`): forbidden entries are excluded from results. */
 export function deniedEntry(parentAbs: string, name: string, ctx: DenyContext): boolean {
   const sep = ctx.platform === "win32" ? "\\" : "/";
   return denyCategory(`${parentAbs.replace(/[\\/]+$/, "")}${sep}${name}`, ctx) !== null;
 }
 
-/** Открыть папку целиком из закрытого списка нельзя; домашняя папка целиком — с предупреждением (задача 6.5). */
+/** Cannot open an entire denylisted folder; opening the entire home directory requires a warning (task 6.5). */
 export function rootOpenCheck(
   absPath: string,
   ctx: DenyContext,

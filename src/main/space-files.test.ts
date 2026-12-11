@@ -12,7 +12,7 @@ import { SpaceFiles, SpaceFilesError } from "./space-files.js";
 
 const file = { path: "inbox/offer.pdf", size: 3, mediaType: "application/pdf", createdAt: "2026-12-09T10:00:00.000Z", author: { user: "user:2" } };
 
-/** Шлюз-заглушка: отвечает на `files.*` по типу запроса. */
+/** Stub gateway: responds to `files.*` based on request type. */
 function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; executor?: (m: Omit<RunRequest, "id">) => ExecutorResponse } = {}) {
   const sent: Record<string, unknown>[] = [];
   const runs: Omit<RunRequest, "id">[] = [];
@@ -80,10 +80,10 @@ describe("conversation: Файлы и вложения", () => {
     expect(f.path).toBe("inbox/offer.pdf");
     expect(sent.map((m) => m.type)).toEqual(["files.upload", "files.upload.confirm"]);
     expect(sent[0]).toMatchObject({ name: "offer.pdf", size: 3 });
-    // Файл читает исполнитель: корень — папка файла, проверка типов по политике устройства.
+    // The worker reads the file: root is the file's directory, and types are checked against device policy.
     expect(runs[0]).toMatchObject({ tool: "fs.upload", roots: [{ id: "attach", path: "/home/u/Документы" }], uploadFileTypes: ["pdf", "txt"] });
     expect(runs[0]?.args).toMatchObject({ root: "attach", path: "offer.pdf", uploadUrl: "http://127.0.0.1:18333/put", targetPath: "inbox/offer.pdf" });
-    // Текст документа собран из частей fs.read и ушёл вместе с подтверждением размера и хэша.
+    // Document text is assembled from fs.read chunks and sent along with size and hash verification.
     expect(sent[1]).toMatchObject({ uploadId: "u1", size: 3, sha256: "a".repeat(64), text: "Коммерческое предложение" });
   });
 
@@ -127,7 +127,7 @@ describe("conversation: Файлы и вложения", () => {
     });
     let s = applyDialogEvent(emptyDialog(), finished);
     expect(s.items[0]).toMatchObject({ kind: "tool", artifact: { path: "artifacts/harness/r/report.md", title: "Сводка" } });
-    // Поле вне схемы не переносится.
+    // Out-of-schema field is not forwarded.
     expect(withExtensions({ type: "tool.finished" }, { artifact: { path: 1 } })).toEqual({ type: "tool.finished" });
 
     const snap = withExtensions(
@@ -359,10 +359,88 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
     await vi.waitFor(() => expect(events.some((e) => e.kind === "attachment" && e.name === "shot.png" && e.state === "ready")).toBe(true));
     await vi.waitFor(() => expect(events.some((e) => e.kind === "attachment" && e.name === "bad.exe" && e.state === "failed")).toBe(true));
 
-    expect(seenFiles[0]?.bytes).toEqual(Buffer.from(png));
-    expect(seenFiles[0]?.spaceId).toBe("spc_1");
+    const seenPng = seenFiles.find((f) => f.path.endsWith("shot.png"));
+    expect(seenPng?.bytes).toEqual(Buffer.from(png));
+    expect(seenPng?.spaceId).toBe("spc_1");
     expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", name: "shot.png", state: "ready", path: "inbox/shot.png", spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" }));
     expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", name: "bad.exe", state: "failed", error: "denied_by_policy", spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" }));
-    await expect(readFile(seenFiles[0]!.path)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(seenPng!.path)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("SpaceActions: downloadHtml (<=10 МБ), readReport (<=2 МБ), readThumbnail (PNG/JPEG/WebP, отклонение SVG, <=512 КБ) и openHtmlInBrowser", async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+    const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const validReport = JSON.stringify({
+      status: "passed",
+      kind: "presentation",
+      iterations: 2,
+      maxIterations: 3,
+      build: { electron: "45.7.0", bytes: 1024 },
+      checks: { errors: 0, warnings: 0, viewports: [{ name: "desktop", pass: true }] },
+    });
+
+    const payloads = new Map<string, Uint8Array>([
+      ["http://127.0.0.1/deck.html", Buffer.from("<!doctype html><html><body>OK</body></html>")],
+      ["http://127.0.0.1/huge.html", new Uint8Array(10 * 1024 * 1024 + 1)],
+      ["http://127.0.0.1/deck.report.json", Buffer.from(validReport)],
+      ["http://127.0.0.1/huge.report.json", new Uint8Array(2 * 1024 * 1024 + 1)],
+      ["http://127.0.0.1/broken.report.json", Buffer.from("{not json")],
+      ["http://127.0.0.1/thumb.png", pngBytes],
+      ["http://127.0.0.1/thumb.jpg", jpgBytes],
+      ["http://127.0.0.1/thumb.webp", webpBytes],
+      ["http://127.0.0.1/evil.svg", svgBytes],
+      ["http://127.0.0.1/spoofed.png", svgBytes],
+      ["http://127.0.0.1/huge.png", new Uint8Array(512 * 1024 + 1)],
+    ]);
+
+    const openedPaths: string[] = [];
+    const actions = new SpaceActions({
+      files: {
+        upload: async () => file,
+        downloadUrl: async (p) => `http://127.0.0.1/${p.split("/").pop()}`,
+      },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async (p) => {
+        openedPaths.push(p);
+        return "";
+      },
+      fetch: (async (url: string) => new Response(new Uint8Array(payloads.get(url) ?? new Uint8Array()))) as unknown as typeof fetch,
+    });
+
+    // downloadHtml
+    const html = await actions.downloadHtml("artifacts/r/deck.html", "spc_1");
+    expect(Buffer.from(html).toString("utf8")).toContain("OK");
+    await expect(actions.downloadHtml("artifacts/r/huge.html")).rejects.toMatchObject({ code: "too_large" });
+    await expect(actions.downloadHtml("docs/notes.md")).rejects.toMatchObject({ code: "unsupported" });
+
+    // readReport
+    const rep = await actions.readReport("artifacts/r/deck.report.json", "spc_1");
+    expect(rep.status).toBe("passed");
+    expect(rep.build?.electron).toBe("45.7.0");
+    await expect(actions.readReport("artifacts/r/huge.report.json")).rejects.toMatchObject({ code: "too_large" });
+    await expect(actions.readReport("artifacts/r/broken.report.json")).rejects.toMatchObject({ code: "invalid_report" });
+
+    // readThumbnail: PNG, JPEG, WebP succeed; SVG, spoofed extension, and >512 KB fail.
+    expect(await actions.readThumbnail("artifacts/r/thumb.png")).toMatch(/^data:image\/png;base64,/);
+    expect(await actions.readThumbnail("artifacts/r/thumb.jpg")).toMatch(/^data:image\/jpeg;base64,/);
+    expect(await actions.readThumbnail("artifacts/r/thumb.webp")).toMatch(/^data:image\/webp;base64,/);
+    await expect(actions.readThumbnail("artifacts/r/evil.svg")).rejects.toMatchObject({ code: "unsupported" });
+    await expect(actions.readThumbnail("artifacts/r/spoofed.png")).rejects.toMatchObject({ code: "unsupported" });
+    await expect(actions.readThumbnail("artifacts/r/huge.png")).rejects.toMatchObject({ code: "too_large" });
+
+    // openHtmlInBrowser requires explicit confirmation and writes temp copy into megabrain-pages/.
+    await expect(actions.openHtmlInBrowser("artifacts/r/deck.html", false)).rejects.toMatchObject({ code: "confirmation_required" });
+    expect(openedPaths).toHaveLength(0);
+    await actions.openHtmlInBrowser("artifacts/r/deck.html", true, "spc_1");
+    expect(openedPaths).toHaveLength(1);
+    expect(openedPaths[0]).toContain("megabrain-pages");
+    expect(openedPaths[0]).toMatch(/deck\.html$/);
+    expect(await readFile(openedPaths[0]!, "utf8")).toContain("OK");
   });
 });

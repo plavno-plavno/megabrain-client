@@ -1,28 +1,51 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, ExternalLink, FileImage, FileSpreadsheet, FileText, Inbox, Paperclip, Presentation, RotateCw, Sparkles, Trash2, Upload, X } from "lucide-react";
-import { api, type SpaceFileView } from "@/lib/api";
+import {
+  Clock,
+  Columns2,
+  Download,
+  ExternalLink,
+  FileBarChart2,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  GitBranch,
+  Globe,
+  Inbox,
+  LayoutDashboard,
+  Paperclip,
+  Presentation,
+  RotateCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { api, type ArtifactPageMeta, type ArtifactPageStatus, type SpaceFileView } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
-import { cn, fileName } from "@/lib/utils";
-import { displaySpaceMemberName, type SpaceMemberView, type SpaceRole } from "../../src/shared/spaces";
+import { cn, fileName, isHtmlPath } from "@/lib/utils";
+import { PAGE_STATUS_LABELS, pageKindLabel } from "../../src/shared/page-agent";
+import { displaySpaceMemberName, resolveSpaceMember, type SpaceMemberView, type SpaceRole } from "../../src/shared/spaces";
 import type { AttachmentEvent } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
 import { Page } from "@/components/page";
+import { UserAvatar } from "@/components/user-avatar";
 
-/** Имя файла из пути пространства. */
+/** Extracts file name from a workspace path. */
 export { fileName };
 
-/** Размер в КБ/МБ для подписи. */
+/** Formats file size in KB/MB for display. */
 export function formatSize(bytes: number, t: ReturnType<typeof useT>): string {
   if (bytes < 1024) return t("{n} Б", { n: bytes });
   if (bytes < 1024 * 1024) return t("{n} КБ", { n: Math.round(bytes / 1024) });
   return t("{n} МБ", { n: (bytes / 1024 / 1024).toFixed(1) });
 }
 
-/** Ошибки загрузки — понятным текстом. */
+/** Maps upload errors to human-readable messages. */
 const UPLOAD_ERRORS: Record<string, string> = {
   denied_by_policy: "тип файла запрещён политикой устройства",
   too_large: "файл слишком большой",
@@ -37,7 +60,7 @@ const UPLOAD_ERRORS: Record<string, string> = {
   timeout: "превышено время ожидания",
 };
 
-/** Проверяет, содержит ли событие перетаскивания файлы (включая X11 `text/uri-list` и портал GNOME/GTK). */
+/** Checks whether a drag event contains files (including X11 `text/uri-list` and GNOME/GTK portal). */
 export function hasDraggedFiles(dt: DataTransfer | null | undefined): boolean {
   if (!dt) return false;
   const types = Array.from(dt.types ?? []);
@@ -52,7 +75,7 @@ export function hasDraggedFiles(dt: DataTransfer | null | undefined): boolean {
   return Array.from(dt.items ?? []).some((item) => item.kind === "file");
 }
 
-/** Извлекает файлы из DataTransfer (перетаскивание и буфер обмена: `.files` или `.items`). */
+/** Extracts files from DataTransfer (drag-and-drop and clipboard: `.files` or `.items`). */
 export function extractTransferFiles(dt: DataTransfer | null | undefined): File[] {
   if (!dt) return [];
   const direct = Array.from(dt.files ?? []);
@@ -66,7 +89,7 @@ export function extractTransferFiles(dt: DataTransfer | null | undefined): File[
   return fromItems;
 }
 
-/** Перетаскивание и вставка файлов для всей области чата с защитой от мигания на вложенных узлах. */
+/** Drag-and-drop and paste file handling for the entire chat area, preventing flicker across nested nodes. */
 export function useFileDrop({
   enabled,
   target,
@@ -120,7 +143,7 @@ export function useFileDrop({
       try {
         e.dataTransfer.dropEffect = "copy";
       } catch {
-        // Игнорируем ограничения синтетического DataTransfer в тестах.
+        // Ignore synthetic DataTransfer limitations in tests.
       }
       setDragging(true);
     },
@@ -149,7 +172,7 @@ export function useFileDrop({
   return { dragging, dropHandlers, attachDroppedFiles, resetDragging };
 }
 
-/** Открыть или сохранить файл пространства; ошибка — в `onError`. */
+/** Open or save a workspace file; errors are passed to `onError`. */
 export function useSpaceFileActions(onError: (message: string) => void, spaceId?: string) {
   const t = useT();
   const report = useCallback(
@@ -164,7 +187,7 @@ export function useSpaceFileActions(onError: (message: string) => void, spaceId?
   };
 }
 
-/** Вложение в поле ввода: имя, размер, состояние загрузки, удаление. */
+/** Input box attachment pill: name, size, upload state, removal. */
 export function AttachmentChip({ a, onRemove }: { a: AttachmentEvent; onRemove: () => void }) {
   const t = useT();
   return (
@@ -187,7 +210,7 @@ export function AttachmentChip({ a, onRemove }: { a: AttachmentEvent; onRemove: 
   );
 }
 
-/** Файлы, приложенные к отправленной реплике. */
+/** Files attached to a sent message. */
 export function SentAttachments({ paths, onOpen }: { paths: readonly string[]; onOpen: (path: string) => void }) {
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -208,31 +231,118 @@ export function SentAttachments({ paths, onOpen }: { paths: readonly string[]; o
   );
 }
 
-/** Карточка артефакта, который сохранил агент. */
-export function ArtifactCard({ title, path, onOpen, onSave }: { title: string; path: string; onOpen: () => void; onSave: () => void }) {
+function pageKindIcon(kind: string | undefined): typeof Sparkles {
+  switch (kind?.toLowerCase()) {
+    case "presentation":
+      return Presentation;
+    case "dashboard":
+      return LayoutDashboard;
+    case "diagram":
+      return GitBranch;
+    case "report":
+      return FileBarChart2;
+    case "comparison":
+    case "comparison-matrix":
+      return Columns2;
+    case "timeline":
+      return Clock;
+    default:
+      return Globe;
+  }
+}
+
+function pageStatusClass(status: ArtifactPageStatus): string {
+  switch (status) {
+    case "passed":
+      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+    case "passed_with_warnings":
+      return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+    case "best_effort":
+      return "border-orange-500/30 bg-orange-500/10 text-orange-200";
+  }
+}
+
+/** Card for an artifact saved by the agent (supports extended HTML page metadata). */
+export function ArtifactCard({
+  title,
+  path,
+  page,
+  onOpen,
+  onSave,
+}: {
+  title: string;
+  path: string;
+  page?: ArtifactPageMeta;
+  onOpen: () => void;
+  onSave: () => void;
+}) {
   const t = useT();
+  const Icon = page ? pageKindIcon(page.kind) : Sparkles;
   return (
-    <div className="anim-rise row-hover ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="artifact">
+    <div
+      className={cn(
+        "anim-rise row-hover ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm",
+        page && "cursor-pointer",
+      )}
+      data-testid="artifact"
+      data-page-kind={page?.kind ?? ""}
+      data-page-status={page?.status ?? ""}
+      onClick={page ? onOpen : undefined}
+    >
       <span className="row-thumb grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand/20">
-        <Sparkles className="h-4 w-4 text-brand" />
+        <Icon className="h-4 w-4 text-brand" />
       </span>
       <div className="row-title min-w-0 flex-1">
-        <p className="truncate font-medium">{title}</p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className="truncate font-medium">{title}</p>
+          {page ? (
+            <span
+              data-testid="artifact-page-kind"
+              className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground"
+            >
+              {t(pageKindLabel(page.kind))}
+            </span>
+          ) : null}
+          {page ? (
+            <span
+              data-testid="artifact-page-status"
+              data-status={page.status}
+              className={cn("inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", pageStatusClass(page.status))}
+            >
+              <ShieldCheck className="h-3 w-3" />
+              {t(PAGE_STATUS_LABELS[page.status])}
+            </span>
+          ) : null}
+        </div>
         <p className="truncate text-xs text-muted-foreground" title={path}>
           {fileName(path)}
         </p>
       </div>
-      <Button variant="outline" onClick={onOpen} data-testid="artifact-open">
+      <Button
+        variant="outline"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+        data-testid="artifact-open"
+      >
         <ExternalLink className="h-3.5 w-3.5" /> {t("Открыть")}
       </Button>
-      <Button variant="outline" onClick={onSave} data-testid="artifact-save">
+      <Button
+        variant="outline"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSave();
+        }}
+        data-testid="artifact-save"
+      >
         <Download className="h-3.5 w-3.5" /> {t("Сохранить")}
       </Button>
     </div>
   );
 }
 
-/** Значок по типу файла. */
+/** Icon based on file type. */
 function fileIcon(f: SpaceFileView): typeof FileText {
   if (f.author.agent) return Sparkles;
   if (/spreadsheet|excel|csv/.test(f.mediaType) || /\.(xlsx?|csv)$/i.test(f.path)) return FileSpreadsheet;
@@ -247,7 +357,7 @@ const SECTIONS: readonly { prefix: "inbox/" | "docs/" | "artifacts/"; label: str
   { prefix: "docs/", label: "Документы", icon: FileText },
 ];
 
-/** Экран «Файлы»: личное или совместное пространство на платформе — входящие, результаты агентов, документы. */
+/** Files screen: personal or shared platform workspace — inbox, agent outputs, and documents. */
 export function SpaceFilesPage({
   online,
   spaceId,
@@ -271,10 +381,18 @@ export function SpaceFilesPage({
     onError: setMsg,
     t,
   });
-  /** Файл, удаление которого ждёт подтверждения в его строке, и файл, который удаляется сейчас. */
+  /** File awaiting inline deletion confirmation, and file currently being deleted. */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ path: string; reportPath?: string } | null>(null);
+  const findPairedReportPath = useCallback(
+    (htmlPath: string): string | undefined => {
+      if (!isHtmlPath(htmlPath) || !files) return undefined;
+      const candidate = htmlPath.replace(/\.html?$/i, ".report.json");
+      return files.some((x) => x.path === candidate) ? candidate : undefined;
+    },
+    [files],
+  );
   const remove = (path: string) => {
     if (!canWrite) return;
     setDeleting(path);
@@ -304,7 +422,7 @@ export function SpaceFilesPage({
   useEffect(() => {
     if (online) load();
   }, [load, online]);
-  // Загруженный через «Загрузить» файл появляется в списке входящих нужного пространства.
+  // File uploaded via "Upload" appears in the inbox list of the target workspace.
   useEffect(
     () =>
       api()?.onEvent((e) => {
@@ -316,7 +434,7 @@ export function SpaceFilesPage({
   );
   useEffect(() => {
     setConfirming(null);
-    setPreviewPath(null);
+    setPreviewTarget(null);
   }, [section, spaceId]);
 
   return (
@@ -382,7 +500,14 @@ export function SpaceFilesPage({
             <li key={f.path} className="row-hover flex items-center gap-2 border-b border-border pe-3 last:border-b-0" data-testid="space-file">
               <button
                 type="button"
-                onClick={() => (isTextPreviewablePath(f.path) ? setPreviewPath(f.path) : actions.open(f.path))}
+                onClick={() => {
+                  if (isTextPreviewablePath(f.path)) {
+                    const paired = findPairedReportPath(f.path);
+                    setPreviewTarget({ path: f.path, ...(paired ? { reportPath: paired } : {}) });
+                  } else {
+                    actions.open(f.path);
+                  }
+                }}
                 data-testid="space-open"
                 title={t("Открыть")}
                 className="flex min-w-0 flex-1 items-center gap-4 py-3 ps-5 text-start"
@@ -397,7 +522,23 @@ export function SpaceFilesPage({
                   <span className="block truncate text-xs text-muted-foreground">
                     {formatSize(f.size, t)} · {new Date(f.createdAt).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
                     {spaceId && f.author.user ? (
-                      <span data-testid="file-author-user"> · {displaySpaceMemberName(members, f.author.user, f.author.user)}</span>
+                      (() => {
+                        const authorMember = resolveSpaceMember(members, f.author.user);
+                        const authorName = displaySpaceMemberName(members, f.author.user, f.author.user);
+                        return (
+                          <span data-testid="file-author-user" className="inline-flex items-center gap-1 align-middle">
+                            <span>·</span>
+                            <UserAvatar
+                              name={authorName}
+                              email={authorMember?.email}
+                              avatarUrl={authorMember?.avatarUrl}
+                              seed={f.author.user}
+                              size="xs"
+                            />
+                            <span>{authorName}</span>
+                          </span>
+                        );
+                      })()
                     ) : null}
                     {f.author.agent ? <span data-testid="file-author-agent"> · {t("агент {agent}", { agent: f.author.agent })}</span> : null}
                   </span>
@@ -457,14 +598,15 @@ export function SpaceFilesPage({
       </div>
         </Page>
       </div>
-      {previewPath ? (
+      {previewTarget ? (
         <FilePreviewPane
-          path={previewPath}
+          path={previewTarget.path}
           spaceId={spaceId}
           canEdit={canWrite}
-          onClose={() => setPreviewPath(null)}
-          onOpenExternal={() => actions.open(previewPath)}
-          onSave={() => actions.save(previewPath)}
+          reportPath={previewTarget.reportPath}
+          onClose={() => setPreviewTarget(null)}
+          onOpenExternal={() => actions.open(previewTarget.path)}
+          onSave={() => actions.save(previewTarget.path)}
           onSaved={load}
         />
       ) : null}

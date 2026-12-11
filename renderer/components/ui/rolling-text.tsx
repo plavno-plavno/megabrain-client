@@ -1,7 +1,7 @@
 /**
- * Перекат букв при наведении на родителя с классом `roll`: каждая буква уезжает вверх, на её место
- * выезжает копия, с задержкой 25 мс между буквами (стили — globals.css, `.roll-char`).
- * Для экранного диктора текст читается один раз: копии скрыты.
+ * Letter roll on hovering a parent with the `roll` class: each letter slides up while a duplicate
+ * slides into its place, staggered by 25 ms per letter (styles in globals.css, `.roll-char`).
+ * Screen readers read the text once: the duplicates are hidden.
  */
 export function RollingText({ text, className }: { text: string; className?: string }) {
   return (
@@ -22,7 +22,7 @@ export function RollingText({ text, className }: { text: string; className?: str
   );
 }
 
-/** Заголовок, проявляющийся из-под маски по словам. */
+/** Heading that reveals word-by-word from behind a mask. */
 export function MaskedHeading({ text, className, as: Tag = "h2" }: { text: string; className?: string; as?: "h1" | "h2" }) {
   return (
     <Tag className={className} aria-label={text}>

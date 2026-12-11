@@ -1,30 +1,26 @@
 import { z } from "zod";
-import { Mention, SpaceId, SpaceRole, ThreadId } from "./spaces.js";
+import { PagePreviewBounds, PagePreviewId, SpacePath } from "./page-agent.js";
+import { Mention, SpaceId, SpaceRole, ThreadId, ThreadNotifyMode } from "./spaces.js";
 
 /**
- * Поверхность IPC (design, решение 2; задача 2.3). Renderer получает только эти методы; каждый вызов main
- * проверяет по схеме. Методов чтения файлов, получения токена и произвольной отправки в шлюз нет.
+ * IPC surface (design, decision 2; task 2.3). Renderer receives only these methods; main validates
+ * every call against a schema. There are no methods to read files, retrieve tokens, or send arbitrary requests to the gateway.
  */
-/** Путь в пространстве пользователя или общем пространстве (без служебного раздела). */
-const spacePath = z
-  .string()
-  .min(1)
-  .max(1024)
-  .regex(/^(inbox|docs|artifacts)\//)
-  .refine((p) => !p.split("/").some((s) => s === ".." || s === "."));
+/** Path in the user's space or a shared space (excluding the system section). */
+const spacePath = SpacePath;
 
 const streamKeySchema = z.string().min(1).max(300);
 const shortText = z.string().trim().min(1).max(200);
 const memberUserId = z.string().min(1).max(200);
 
 export const MAIN_INVOKE = {
-  /** Начать вход через SSO в системном браузере. */
+  /** Start SSO sign-in in the system browser. */
   "session.login": z.tuple([]),
-  /** Выйти: токен удаляется из хранилища ключей, соединение закрывается. */
+  /** Sign out: removes the token from the keychain and closes the connection. */
   "session.logout": z.tuple([]),
-  /** Текущее состояние для интерфейса: сессия, связь, папки, признаки политики. */
+  /** Current UI state: session, connection, folders, policy flags. */
   "state.get": z.tuple([]),
-  /** Отправить реплику в личный harness или в тред общего пространства. */
+  /** Send a message to the personal harness or a shared space thread. */
   "dialog.send": z.tuple([
     z
       .object({
@@ -36,43 +32,43 @@ export const MAIN_INVOKE = {
       })
       .strict(),
   ]),
-  /** Повторить неотправленную реплику (только по действию пользователя). */
+  /** Retry an unsent message (only on user action). */
   "dialog.retry": z.tuple([z.object({ clientMessageId: z.string().min(1).max(200), streamKey: streamKeySchema.optional() }).strict()]),
-  /** Остановить задачу. */
+  /** Stop the task. */
   "task.cancel": z.tuple([z.object({ taskId: z.string().min(1).max(512) }).strict()]),
-  /** Открыть папку: путь выбирает пользователь в системном диалоге, который открывает main. */
+  /** Open a folder: the user selects the path in a system dialog opened by main. */
   "roots.pick": z.tuple([]),
-  /** Закрыть открытую папку. */
+  /** Close an opened folder. */
   "roots.close": z.tuple([z.object({ rootId: z.string().min(1).max(100) }).strict()]),
-  /** Выключатель доступа к файлам. */
+  /** File access kill switch. */
   "files.setEnabled": z.tuple([z.object({ enabled: z.boolean() }).strict()]),
-  /** Журнал локальных операций. */
+  /** Local operations log. */
   "opslog.list": z.tuple([]),
-  /** Настройки внешнего канала уведомлений (хранятся в профиле cortex). */
+  /** External notification channel settings (stored in the cortex profile). */
   "settings.getNotifications": z.tuple([]),
   "settings.saveNotifications": z.tuple([z.object({ channel: z.enum(["email", "whatsapp"]) }).strict()]),
-  /** Мастер уведомлений: вход в ящик Gmail или Outlook (в системном браузере), подтверждение номера кодом, пробное уведомление. */
+  /** Notifications wizard: sign in to Gmail or Outlook mailbox (in system browser), verify phone number with code, send test notification. */
   "settings.connectMailbox": z.tuple([z.object({ provider: z.enum(["google", "microsoft"]) }).strict()]),
   "settings.disconnectMailbox": z.tuple([]),
   "settings.startPhoneVerification": z.tuple([z.object({ phone: z.string().min(1).max(32) }).strict()]),
   "settings.confirmPhone": z.tuple([z.object({ verificationId: z.string().uuid(), code: z.string().regex(/^\d{6}$/) }).strict()]),
   "settings.removePhone": z.tuple([]),
   "settings.testNotification": z.tuple([]),
-  /** Язык интерфейса: из профиля в cortex, до входа — последний известный или язык ОС. Смена приходит событием `language`. */
+  /** UI language: from cortex profile, or last known / OS language before sign-in. Changes arrive via the `language` event. */
   "settings.getLanguage": z.tuple([]),
-  /** Открыть ожидающий запрос согласования в окне согласования. */
+  /** Open a pending approval request in the approval window. */
   "approval.open": z.tuple([z.object({ requestId: z.string().min(1).max(600) }).strict()]),
-  /** Файлы пространства (личного или общего): список раздела, приложить файл, открыть, сохранить, удалить. */
+  /** Space files (personal or shared): list section, attach file, open, save, delete. */
   "space.list": z.tuple([z.object({ prefix: z.enum(["inbox/", "docs/", "artifacts/"]).optional(), spaceId: SpaceId.optional() }).strict()]),
   "space.attachPick": z.union([
     z.tuple([]),
     z.tuple([z.object({ spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional() }).strict()]),
   ]),
-  /** Пути перетащенных файлов: их вычисляет preload из объектов File события drop, renderer пути не задаёт. */
+  /** Paths of dropped files: computed by preload from File objects of the drop event; renderer never supplies paths. */
   "space.attachPaths": z.tuple([
     z.object({ paths: z.array(z.string().min(1).max(4096)).min(1).max(10), spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional() }).strict(),
   ]),
-  /** Вложения из памяти (скриншоты/файлы из буфера обмена или перетаскивания без пути на диске). */
+  /** In-memory attachments (screenshots/files from clipboard or drag-and-drop without an on-disk path). */
   "space.attachBuffers": z.tuple([
     z
       .object({
@@ -100,7 +96,7 @@ export const MAIN_INVOKE = {
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
   "space.save": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.delete": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
-  /** Совместные пространства, участники, ростер, треды и закрепление артефактов (collaborative-spaces-ui). */
+  /** Collaborative spaces, members, roster, threads, and artifact pinning (collaborative-spaces-ui). */
   "spaces.list": z.tuple([]),
   "spaces.get": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
   "spaces.create": z.tuple([z.object({ title: shortText, description: z.string().max(2000).optional() }).strict()]),
@@ -126,6 +122,21 @@ export const MAIN_INVOKE = {
   "threads.create": z.tuple([z.object({ spaceId: SpaceId, title: shortText }).strict()]),
   "threads.open": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),
   "threads.close": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),
+  "threads.delete": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),
+  "spaces.unreadSync": z.tuple([]),
+  "threads.markRead": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId, seq: z.number().int().nonnegative() }).strict()]),
+  "threads.readers": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId, seq: z.number().int().positive() }).strict()]),
+  "threads.setNotifyMode": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId, mode: ThreadNotifyMode }).strict()]),
+  "ui.setActiveView": z.tuple([
+    z
+      .object({
+        focused: z.boolean(),
+        screen: z.string().min(1).max(100),
+        spaceId: SpaceId.optional(),
+        threadId: ThreadId.optional(),
+      })
+      .strict(),
+  ]),
   "artifacts.pin": z.tuple([
     z
       .object({
@@ -138,27 +149,49 @@ export const MAIN_INVOKE = {
       })
       .strict(),
   ]),
-  /** Открыть ссылку из диалога во внешнем браузере (только http/https). */
+  /** Open a link from a conversation in the external browser (http/https only). */
   "link.open": z.tuple([z.object({ url: z.string().url().max(4096) }).strict()]),
+  /** Isolated HTML page preview (`WebContentsView` managed in main). */
+  "pagePreview.open": z.tuple([
+    z
+      .object({
+        path: spacePath,
+        spaceId: SpaceId.optional(),
+        expectedSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+        reportPath: spacePath.optional(),
+      })
+      .strict(),
+  ]),
+  "pagePreview.setBounds": z.tuple([z.object({ previewId: PagePreviewId, bounds: PagePreviewBounds }).strict()]),
+  "pagePreview.setVisible": z.tuple([z.object({ previewId: PagePreviewId, visible: z.boolean() }).strict()]),
+  "pagePreview.reload": z.tuple([z.object({ previewId: PagePreviewId }).strict()]),
+  "pagePreview.focus": z.tuple([z.object({ previewId: PagePreviewId }).strict()]),
+  "pagePreview.close": z.tuple([z.object({ previewId: PagePreviewId }).strict()]),
+  "pagePreview.readSource": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "pagePreview.readReport": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "pagePreview.openInBrowser": z.tuple([
+    z.object({ path: spacePath, spaceId: SpaceId.optional(), confirmed: z.literal(true) }).strict(),
+  ]),
+  "pagePreview.readThumbnail": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
 } as const;
 
-/** Окно согласования получает отдельный, ещё более узкий набор. */
+/** The approval window receives a separate, even narrower set. */
 export const APPROVAL_INVOKE = {
   "approval.current": z.tuple([]),
   "approval.decide": z.tuple([z.object({ decision: z.enum(["approve", "reject"]) }).strict()]),
-  /** Язык интерфейса (тот же, что у главного окна). */
+  /** UI language (same as the main window). */
   "approval.language": z.tuple([]),
 } as const;
 
 export type MainChannel = keyof typeof MAIN_INVOKE;
 export type ApprovalChannel = keyof typeof APPROVAL_INVOKE;
 
-/** Канал событий main → renderer. */
+/** Event channel from main to renderer. */
 export const UI_EVENT_CHANNEL = "ui.event";
 
 export class IpcValidationError extends Error {}
 
-/** Проверка вызова IPC: неизвестный канал и аргументы вне схемы отклоняются. */
+/** IPC call validation: unknown channels and out-of-schema arguments are rejected. */
 export function validateInvoke<T extends Record<string, z.ZodType>>(table: T, channel: string, args: unknown[]): z.infer<T[keyof T]> {
   if (!Object.hasOwn(table, channel)) throw new IpcValidationError(`unknown channel: ${channel}`);
   const r = (table[channel as keyof T] as z.ZodType).safeParse(args);

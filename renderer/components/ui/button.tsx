@@ -4,15 +4,15 @@ import { RollingText } from "./rolling-text";
 
 type Variant = "default" | "outline" | "ghost" | "destructive";
 const styles: Record<Variant, string> = {
-  // Белая кнопка: при наведении из центра заливается чёрным, текст инвертируется.
+  // White button: fills with black from the center on hover, inverting the text.
   default: "fill-hover border border-white bg-white text-black [--fill:#000] [--fill-fg:#fff]",
-  // Контурная: заливается белым.
+  // Outlined: fills with white.
   outline: "fill-hover border border-input bg-transparent text-foreground [--fill:#fff] [--fill-fg:#000]",
   ghost: "text-foreground/85 transition-colors hover:bg-accent hover:text-foreground",
   destructive: "fill-hover border border-destructive bg-transparent text-destructive [--fill:var(--destructive)] [--fill-fg:#000]",
 };
 
-/** Кнопка; строковая подпись перекатывается по буквам при наведении. */
+/** Button; string label rolls letter-by-letter on hover. */
 export function Button({ variant = "default", className, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
   return (
     <button

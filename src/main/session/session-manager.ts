@@ -20,11 +20,11 @@ export interface SessionSnapshot {
   readonly state: SessionState;
   readonly account?: Account;
   readonly deviceId?: string;
-  /** Политика устройства; undefined — не получена: клиент работает как диалог без локальных инструментов. */
+  /** Device policy; undefined if not yet received: client operates in chat-only mode without local tools. */
   readonly policy?: DevicePolicy;
-  /** Причина последнего выхода или отказа входа — для экрана входа. */
+  /** Reason for the last sign-out or sign-in failure — for the sign-in screen. */
   readonly reason?: { readonly kind: string; readonly message: string };
-  /** Хранилище ключей недоступно: токен живёт только до закрытия приложения. */
+  /** Keychain unavailable: the token lives only until the app closes. */
   readonly ephemeral: boolean;
 }
 
@@ -33,18 +33,18 @@ export interface SessionManagerOptions {
   readonly cortex: CortexApi;
   readonly oidc: OidcLogin;
   readonly device: { readonly name: string; readonly platform: string };
-  /** Хранилище `deviceId` по учётной записи: переживает выход (идентификатор устройства постоянен). */
+  /** Per-account `deviceId` store: survives sign-out (device identifier is persistent). */
   readonly deviceIds: SecretStore;
   readonly onChange?: (s: SessionSnapshot) => void;
-  /** За сколько до истечения обновлять токен. */
+  /** How early before expiration to refresh the token. */
   readonly refreshAheadMs?: number;
 }
 
 const SESSION_KEY = "session";
 
 /**
- * Сессия пользователя в main: вход через SSO, регистрация устройства в cortex, политика устройства, обновление
- * и удаление токена (спеки `gateway-connection`, `device-policy`). Токен не покидает main.
+ * User session in main: SSO sign-in, device registration in cortex, device policy, token refresh
+ * and removal (`gateway-connection`, `device-policy` specs). The token never leaves main.
  */
 export class SessionManager {
   private session: StoredSession | undefined;
@@ -69,7 +69,7 @@ export class SessionManager {
     };
   }
 
-  /** Повторный запуск: сохранённый токен — без нового входа; политика запрашивается обновлением токена. */
+  /** Subsequent launch: saved token — no re-authentication; policy is fetched via token refresh. */
   async restore(): Promise<boolean> {
     const raw = await this.o.secrets.get(SESSION_KEY);
     if (!raw) return false;
@@ -78,7 +78,7 @@ export class SessionManager {
       await this.refresh();
     } catch (e) {
       if (!(e instanceof CortexError) || e.status === 0 || e.status >= 500) {
-        // Cortex недоступен: сессия продолжается, пока действует токен; политики нет — без локальных инструментов.
+        // Cortex unavailable: session continues while the token is valid; no policy — local tools disabled.
         if (this.session.expiresAt <= Date.now()) {
           await this.clear({ kind: "expired", message: "Сессия истекла, войдите снова" });
           return false;
@@ -96,7 +96,7 @@ export class SessionManager {
     return true;
   }
 
-  /** Вход через SSO организации, регистрация устройства, политика до первого `client.hello`. */
+  /** Organization SSO sign-in, device registration, and policy fetch before the first `client.hello`. */
   async login(): Promise<void> {
     this.reason = undefined;
     this.setState("signing_in");
@@ -128,7 +128,7 @@ export class SessionManager {
     }
   }
 
-  /** Обновление токена; изменённая политика действует со следующего локального вызова. */
+  /** Token refresh; an updated policy takes effect starting with the next local call. */
   async refresh(): Promise<void> {
     const s = this.session;
     if (!s) return;
@@ -140,12 +140,12 @@ export class SessionManager {
     this.scheduleRefresh();
   }
 
-  /** Выход пользователя: токен удаляется из хранилища ключей. */
+  /** User sign-out: the token is removed from the keychain. */
   async logout(): Promise<void> {
     await this.clear(undefined);
   }
 
-  /** Шлюз отклонил токен (истёк или отозван): без повторов, токен удаляется, экран входа. */
+  /** Gateway rejected the token (expired or revoked): no retries, token is removed, return to sign-in screen. */
   async invalidate(reason: "expired" | "revoked" | "unauthorized"): Promise<void> {
     await this.clear({ kind: reason, message: reason === "revoked" ? "Сессия отозвана. Войдите снова или обратитесь к администратору." : "Сессия истекла, войдите снова" });
   }
@@ -160,7 +160,7 @@ export class SessionManager {
   }
 
   private async deviceIdFor(a: Account): Promise<string> {
-    // Свой deviceId на каждую пару «установка + пользователь».
+    // Separate deviceId per "installation + user" pair.
     const key = `device:${a.tenant}:${a.userId}`;
     const existing = await this.o.deviceIds.get(key);
     if (existing) return existing;
@@ -177,7 +177,7 @@ export class SessionManager {
     this.refreshTimer = setTimeout(() => {
       this.refresh().catch(async (e: unknown) => {
         if (e instanceof CortexError && (e.status === 401 || e.status === 403)) await this.invalidate("revoked");
-        else this.scheduleRefresh(30_000); // cortex недоступен: последняя полученная политика продолжает действовать
+        else this.scheduleRefresh(30_000); // cortex unavailable: the last received policy remains in effect
       });
     }, delay);
     this.refreshTimer.unref?.();

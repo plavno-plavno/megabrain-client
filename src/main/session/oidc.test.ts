@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { LoginError, OIDC_REDIRECT_URI, OidcLogin } from "./oidc.js";
 
-/** Cortex-заглушка `/oauth/handoff`: результат появляется после `ready()`. */
+/** Cortex `/oauth/handoff` stub: the result becomes available after `ready()`. */
 function setup() {
   let result: Record<string, string> | undefined;
   const calls: { client_id: string; state: string }[] = [];
@@ -34,7 +34,7 @@ describe("Возврат из браузера без ссылки прилож�
     await expect(p).resolves.toMatchObject({ code: "c-1" });
     const n = t.calls.length;
     await new Promise((r) => setTimeout(r, 30));
-    expect(t.calls.length).toBe(n); // после входа опрос прекращён
+    expect(t.calls.length).toBe(n); // polling stopped after sign-in
   });
 
   it("ответ с чужим state не принимается; отказ провайдера — ошибка входа", async () => {

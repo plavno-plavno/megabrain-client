@@ -182,7 +182,7 @@ describe("ClientCore & SpacesService: мультипоточность и изо
     await new Promise((r) => setTimeout(r, 40));
     expect(core.dialogStateFor(streamKey).items).toHaveLength(0);
 
-    // Повторная подписка и удаление прав участника сервером (space.member_removed).
+    // Resubscription and member permission removal by the server (space.member_removed).
     await core.subscribeThread("spc_1", "th_2");
     await gw.waitForRaw("space.subscribe", (m) => m.spaceId === "spc_1" && m.threadId === "th_2");
     gw.publishThread("spc_1", "th_2", {
@@ -227,7 +227,7 @@ describe("ClientCore & SpacesService: мультипоточность и изо
     });
     expect(calls).toEqual([]);
 
-    // Для личного потока локальные вызовы продолжают работать как раньше.
+    // For the personal stream, local calls continue to work as before.
     expect(gw.deviceCall((await session.snapshot().deviceId) as string, { callId: "dc-personal-1", tool: "fs.list", args: { root: "r1", path: "." }, deadline })).toBe(true);
     await until(() => calls.includes("dc-personal-1"));
   });

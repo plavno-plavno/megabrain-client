@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-// Статический экспорт: в приложении нет сервера Next, данные renderer получает через preload (design, решение 10).
+// Static export: the app has no Next server; the renderer receives data via preload (design, decision 10).
 const config: NextConfig = {
   output: "export",
   images: { unoptimized: true },

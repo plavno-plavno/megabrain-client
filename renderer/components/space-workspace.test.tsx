@@ -184,4 +184,80 @@ describe("SpaceWorkspace", () => {
     const titles = screen.getAllByTestId("thread-item").map((el) => el.textContent);
     expect(titles[0]).toContain("Новый тред #2");
   });
+
+  it("позволяет удалить тред с подтверждением (owner/editor) и скрывает удаление для viewer", async () => {
+    const deleteThread = vi.fn(async () => ({ ok: true as const, value: undefined }));
+    const openThread = vi.fn(async ({ spaceId, threadId }: { spaceId: string; threadId: string }) => ({
+      ok: true as const,
+      value: { streamKey: spaceStreamKey(spaceId, threadId), dialog: emptyDialog() },
+    }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      getSpace: async () => ({ ok: true, value: sampleSpace("editor") }),
+      listThreads: async () => ({
+        ok: true,
+        value: [
+          { id: "th_1", spaceId: "spc_1", title: "Первый", updatedAt: "2026-12-10T10:00:00Z", messageCount: 0 },
+          { id: "th_2", spaceId: "spc_1", title: "Второй", updatedAt: "2026-12-10T10:05:00Z", messageCount: 0 },
+        ],
+      }),
+      openThread,
+      closeThread: async () => ({ ok: true, value: undefined }),
+      deleteThread,
+    };
+
+    render(
+      <SpaceWorkspace
+        spaceId="spc_1"
+        online
+        dialogs={{}}
+        attachments={[]}
+        onThreadLoaded={vi.fn()}
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    const deleteBtns = await screen.findAllByTestId("thread-delete");
+    expect(deleteBtns).toHaveLength(2);
+
+    fireEvent.click(deleteBtns[0]!);
+    expect(screen.getByTestId("thread-delete-box")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("thread-delete-cancel"));
+    expect(screen.queryByTestId("thread-delete-box")).toBeNull();
+    expect(deleteThread).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getAllByTestId("thread-delete")[0]!);
+    fireEvent.click(screen.getByTestId("thread-delete-confirm"));
+
+    await waitFor(() => expect(deleteThread).toHaveBeenCalledWith({ spaceId: "spc_1", threadId: "th_1" }));
+    await waitFor(() => expect(screen.getAllByTestId("thread-item")).toHaveLength(1));
+    expect((await screen.findByTestId("thread-title")).textContent).toBe("Второй");
+
+    cleanup();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      getSpace: async () => ({ ok: true, value: sampleSpace("viewer") }),
+      listThreads: async () => ({
+        ok: true,
+        value: [{ id: "th_1", spaceId: "spc_1", title: "Первый", updatedAt: "2026-12-10T10:00:00Z", messageCount: 0 }],
+      }),
+      openThread,
+      closeThread: async () => ({ ok: true, value: undefined }),
+      deleteThread,
+    };
+
+    render(
+      <SpaceWorkspace
+        spaceId="spc_1"
+        online
+        dialogs={{}}
+        attachments={[]}
+        onThreadLoaded={vi.fn()}
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    await screen.findByTestId("thread-item");
+    expect(screen.queryAllByTestId("thread-delete")).toEqual([]);
+  });
 });

@@ -2,44 +2,56 @@ import { randomUUID } from "node:crypto";
 import { PROTOCOL_VERSION, type ClientHello, type LocalToolName, type ServerMessage } from "@megabrain/contracts";
 import { applyDialogEvent, emptyDialog, pendingApprovals, type Approval, type DialogEvent, type DialogState } from "../shared/dialog.js";
 import type { ShownMessage } from "../shared/conversations.js";
-import { PERSONAL_STREAM_KEY, spaceStreamKey, type MessageAuthor, type SpaceRole } from "../shared/spaces.js";
+import {
+  PERSONAL_STREAM_KEY,
+  computeOtherReadWatermark,
+  spaceStreamKey,
+  type MessageAuthor,
+  type SpaceRole,
+  type SpaceUnreadSummary,
+  type ThreadActivityEvent,
+  type ThreadNotifyMode,
+  type ThreadReadWatermarkEvent,
+} from "../shared/spaces.js";
 import type { AppStatus, UiEvent } from "../shared/ui.js";
 import { GatewayConnection, type ConnectionStatus, type GatewayMessage, type GatewayThreadSubscription } from "./gateway/connection.js";
 import { asMultiCursorStore, type CursorStore, type MultiCursorStore } from "./gateway/cursor-store.js";
 import type { SessionManager } from "./session/session-manager.js";
 import { tr } from "./i18n.js";
 
-/** Файловые инструменты этапа 1 (спека `local-fs-tools`). */
+/** Phase 1 file tools (spec `local-fs-tools`). */
 export const STAGE1_TOOLS: readonly LocalToolName[] = ["fs.list", "fs.stat", "fs.search", "fs.read", "fs.upload"];
 
-/** Возможности ОС, которые даёт Electron (в тестах подменяются). */
+/** OS capabilities provided by Electron (mocked in tests). */
 export interface Platform {
-  /** Системное уведомление ОС; `onClick` — переход в приложение. */
+  /** OS system notification; `onClick` focuses the application. */
   notify(title: string, body: string, onClick?: () => void): void;
-  /** Окно приложения в фокусе. */
+  /** Whether the application window is focused. */
   isFocused(): boolean;
-  /** Событие для интерфейса. */
+  /** Event for the UI. */
   emit(e: UiEvent): void;
-  /** Показать окно согласования для запроса (под управлением main). */
+  /** Show the approval window for a request (managed by main). */
   showApproval(a: Approval): void;
-  /** Запрос снят (решён на другом устройстве, отменён, истёк) — закрыть его окно. */
+  /** Display the unread message count on the app badge / tray. */
+  setBadgeCount?(count: number): void;
+  /** Request to close the approval window (decided on another device, cancelled, expired). */
   closeApproval(requestId: string): void;
 }
 
-/** Открытые папки и доступ к файлам: объявляются в `client.hello` (группа 6, 7.4). */
+/** Shared folders and file access: advertised in `client.hello` (group 6, 7.4). */
 export interface RootsProvider {
-  /** Действующие папки (доступные, при разрешении политики и включённом доступе к файлам). */
+  /** Active folders (accessible, when permitted by policy and file access is enabled). */
   announced(): ClientHello["roots"];
 }
 
-/** Обработка `device.call` (группа 8). */
+/** Handling of `device.call` (group 8). */
 export interface DeviceCallHandler {
   handle(call: Extract<ServerMessage, { type: "device.call" }>, send: (m: import("@megabrain/contracts").DeviceResult) => boolean): void;
-  /** Сессия закончилась: идущие вызовы прерываются, новые не исполняются. */
+  /** Session ended: in-flight calls are aborted, new ones are not executed. */
   abortAll(reason: string): void;
 }
 
-/** Ответы на запросы вне потока диалога (`files.*`, `conversations.*`) и их ошибки. */
+/** Responses and errors for out-of-stream requests (`files.*`, `conversations.*`). */
 export interface RequestChannel {
   onRaw(raw: unknown): boolean;
   onError(e: { code: string; message: string; ref?: string }): boolean;
@@ -55,16 +67,22 @@ export interface ClientCoreOptions {
   readonly roots: RootsProvider;
   readonly device: DeviceCallHandler;
   readonly backoff?: { readonly baseMs?: number; readonly maxMs?: number };
-  /** Ответы и ошибки файловых запросов (`files.*`). */
+  /** Responses and errors for file requests (`files.*`). */
   readonly files?: RequestChannel;
-  /** Диалоги пользователя (`conversations.*`, событие `conversation.switched`). */
+  /** User conversations (`conversations.*`, `conversation.switched` event). */
   readonly conversations?: RequestChannel;
-  /** Пространства и треды (`threads.*`, `artifacts.pin`, события доступа). */
+  /** Spaces and threads (`threads.*`, `artifacts.pin`, access events). */
   readonly spaces?: RequestChannel;
-  /** Профиль автора текущей сессии для локального оптимистичного рендера реплики в треде. */
+  /** Current session author profile for optimistic local rendering of a thread message. */
   readonly currentAuthor?: (spaceId: string) => MessageAuthor | undefined;
-  /** Проверка права принять решение по согласованию (например, запрет для viewer). */
+  /** Permission check for making an approval decision (e.g., forbidden for viewer). */
   readonly canApprove?: (a: Approval) => boolean;
+  /** Human-readable Space name by spaceId for OS notifications. */
+  readonly spaceTitleOf?: (spaceId: string) => string | undefined;
+  /** Human-readable thread name by `(spaceId, threadId)` for OS notifications. */
+  readonly threadTitleOf?: (spaceId: string, threadId: string) => string | undefined;
+  /** Callback invoked when summary counters need to be synced after a server/connection event. */
+  readonly onSyncUnread?: () => void;
 }
 
 interface UnsentMessage {
@@ -77,8 +95,8 @@ interface UnsentMessage {
 }
 
 /**
- * Ядро main: сессия → соединение со шлюзом → ленты личного диалога и тредов пространств, задачи,
- * уведомления, согласования; `device.call` передаётся конвейеру локальных инструментов (изолированно от Spaces).
+ * Main process core: session -> gateway connection -> personal conversation and space thread feeds, tasks,
+ * notifications, approvals; `device.call` is routed to the local tools pipeline (isolated from Spaces).
  */
 export class ClientCore {
   private conn: GatewayConnection | undefined;
@@ -86,10 +104,15 @@ export class ClientCore {
   private readonly dialogs = new Map<string, DialogState>([[PERSONAL_STREAM_KEY, emptyDialog()]]);
   private readonly activeThreads = new Map<string, GatewayThreadSubscription>();
   private connection: ConnectionStatus = { state: "idle", attempt: 0 };
-  /** Неотправленные реплики по `clientMessageId`: повтор — только по действию пользователя. */
+  /** Unsent messages keyed by `clientMessageId`: retries occur only on explicit user action. */
   private readonly unsent = new Map<string, UnsentMessage>();
-  /** Отправленные решения: `approval.decision` уходит ровно один раз. */
+  /** Submitted decisions: `approval.decision` is sent exactly once. */
   private readonly decided = new Set<string>();
+  private readonly unreadBySpace = new Map<string, SpaceUnreadSummary>();
+  private readonly threadNotifyModes = new Map<string, ThreadNotifyMode>();
+  private readonly notifyBurst = new Map<string, number>();
+  private windowFocused = true;
+  private activeView: { screen: string; spaceId?: string; threadId?: string } = { screen: "dialog" };
 
   constructor(private readonly o: ClientCoreOptions) {}
 
@@ -109,14 +132,19 @@ export class ClientCore {
     const s = this.o.session.snapshot();
     const policy = s.policy as { allowRoots: boolean; canCreateSpace?: boolean } | null;
     return {
-      session: { state: s.state, ...(s.account ? { email: s.account.email } : {}), ...(s.reason ? { reason: s.reason } : {}), ephemeral: s.ephemeral },
+      session: {
+        state: s.state,
+        ...(s.account ? { userId: s.account.userId, email: s.account.email } : {}),
+        ...(s.reason ? { reason: s.reason } : {}),
+        ephemeral: s.ephemeral,
+      },
       connection: this.connection.state,
       ...(this.connection.error ? { connectionError: this.connection.error } : {}),
       policy: policy ? { allowRoots: policy.allowRoots, ...(policy.canCreateSpace !== undefined ? { canCreateSpace: policy.canCreateSpace } : {}) } : null,
     };
   }
 
-  /** Сессия появилась (вход или повторный запуск): открыть соединение. */
+  /** Session established (login or relaunch): open connection. */
   async connect(): Promise<void> {
     const s = this.o.session.snapshot();
     if (s.state !== "signed_in" || !s.account || !s.deviceId) return;
@@ -134,8 +162,10 @@ export class ClientCore {
       onRaw: (raw: unknown) => this.channels().some((c) => c.onRaw(raw)),
       onStatus: (st) => {
         if (st.state !== "online") for (const c of this.channels()) c.abortAll("connection lost");
+        const becameOnline = st.state === "online" && this.connection.state !== "online";
         this.connection = st;
         this.emitStatus();
+        if (becameOnline) this.o.onSyncUnread?.();
       },
       onSessionInvalid: (reason) => void this.endSession(reason),
       ...(this.o.backoff ? { backoff: this.o.backoff } : {}),
@@ -144,19 +174,19 @@ export class ClientCore {
     this.emitStatus();
   }
 
-  /** `client.hello`: инструменты объявляются только при непустом списке действующих папок. */
+  /** `client.hello`: tools are declared only when the list of active folders is non-empty. */
   hello(deviceId: string): ClientHello {
     const roots = this.o.session.snapshot().policy?.allowRoots ? this.o.roots.announced() : [];
     return { type: "client.hello", protocol: PROTOCOL_VERSION, deviceId, capabilities: roots.length > 0 ? [...STAGE1_TOOLS] : [], roots };
   }
 
-  /** Повторный `client.hello` при изменении папок, политики или выключателя доступа к файлам. */
+  /** Re-send `client.hello` when folders, policy, or the file access toggle changes. */
   announce(): void {
     this.conn?.sendHello();
     this.emitStatus();
   }
 
-  /** Открыть тред пространства и подписаться на его поток по сохранённому курсору. */
+  /** Open a space thread and subscribe to its stream using the saved cursor. */
   async subscribeThread(spaceId: string, threadId: string): Promise<{ streamKey: string; dialog: DialogState }> {
     const streamKey = spaceStreamKey(spaceId, threadId);
     const existing = this.dialogs.get(streamKey);
@@ -175,7 +205,7 @@ export class ClientCore {
     return { streamKey, dialog: this.dialogStateFor(streamKey) };
   }
 
-  /** Отписаться от треда пространства и при необходимости сбросить локальное состояние/курсор. */
+  /** Unsubscribe from a space thread and optionally reset local state/cursor. */
   unsubscribeThread(spaceId: string, threadId: string, clearCursor = false): void {
     const streamKey = spaceStreamKey(spaceId, threadId);
     this.activeThreads.delete(streamKey);
@@ -187,7 +217,7 @@ export class ClientCore {
     }
   }
 
-  /** Обработка отзыва прав или архивации пространства. */
+  /** Handle permission revocation or space archival. */
   revokeSpace(spaceId: string, reason: "member_removed" | "role_changed" | "archived" | "forbidden", role?: SpaceRole): void {
     const dropStreams = reason === "member_removed" || reason === "archived" || reason === "forbidden";
     for (const [streamKey, sub] of [...this.activeThreads.entries()]) {
@@ -242,14 +272,14 @@ export class ClientCore {
     return { clientMessageId: id, sent: this.trySend(id, msg) };
   }
 
-  /** Запрос в шлюз вне потока диалога (`files.*`, `conversations.*`, `threads.*`, `artifacts.pin`); false — нет связи. */
+  /** Send an out-of-band gateway request (`files.*`, `conversations.*`, `threads.*`, `artifacts.pin`); returns false if disconnected. */
   sendRequest(m: Record<string, unknown>): boolean {
     return this.conn?.sendRaw(m) ?? false;
   }
 
   /**
-   * Показать текущий диалог, полученный с сервера (переключение или смена на другом устройстве): лента заменяется
-   * его репликами, ожидающие согласования и задачи остаются.
+   * Display the current conversation fetched from the server (switched locally or on another device): the feed
+   * is replaced with its messages, while pending approvals and tasks remain.
    */
   showConversation(messages: readonly ShownMessage[]): void {
     const personal = this.dialogStateFor(PERSONAL_STREAM_KEY);
@@ -268,7 +298,7 @@ export class ClientCore {
     return [this.o.files, this.o.conversations, this.o.spaces].filter((c): c is RequestChannel => c !== undefined);
   }
 
-  /** Ручной повтор неотправленной реплики с тем же идентификатором (повтор не создаёт второй реплики на сервере). */
+  /** Manual retry of an unsent message with the same ID (retrying does not create a duplicate message on the server). */
   retryMessage(clientMessageId: string, streamKey?: string): boolean {
     const msg = this.unsent.get(clientMessageId);
     if (msg === undefined || (streamKey !== undefined && msg.streamKey !== streamKey)) return false;
@@ -286,19 +316,22 @@ export class ClientCore {
       ...(msg.threadId ? { threadId: msg.threadId } : {}),
       ...(msg.mentions?.length ? { mentions: msg.mentions } : {}),
     };
+    const isSpace = Boolean(msg.spaceId && msg.threadId);
     const sent = this.conn?.sendRaw(payload) ?? false;
     if (sent) this.unsent.delete(id);
     else this.unsent.set(id, msg);
-    this.applyLocal({ type: "local.status", id, status: sent ? "sent" : "failed" }, msg.streamKey);
+    // For Space threads, `"sent"` (✓) confirmation arrives only from the server along with `seq`.
+    if (!sent) this.applyLocal({ type: "local.status", id, status: "failed" }, msg.streamKey);
+    else if (!isSpace) this.applyLocal({ type: "local.status", id, status: "sent" }, msg.streamKey);
     return sent;
   }
 
-  /** Отмена задачи — только по явному действию пользователя; статус меняется по `task.update` сервера. */
+  /** Task cancellation occurs only on explicit user action; status updates via server `task.update`. */
   cancelTask(taskId: string): boolean {
     return this.conn?.send({ type: "task.cancel", taskId }) ?? false;
   }
 
-  /** Решение пользователя в окне согласования: ровно один раз на запрос и не для роли viewer. */
+  /** User decision in the approval dialog: sent exactly once per request and disallowed for the viewer role. */
   decide(requestId: string, decision: "approve" | "reject"): boolean {
     let found: Approval | undefined;
     for (const d of this.dialogs.values()) {
@@ -324,7 +357,7 @@ export class ClientCore {
     return out;
   }
 
-  /** Выход пользователя: локальные вызовы прекращаются, соединение закрывается, токен удаляется. */
+  /** User sign-out: local calls stop, connection closes, and token is removed. */
   async logout(): Promise<void> {
     this.o.device.abortAll("signed out");
     for (const c of this.channels()) c.abortAll("signed out");
@@ -335,7 +368,7 @@ export class ClientCore {
     this.resetDialog();
   }
 
-  /** Закрытие приложения: соединение закрывается, задачи не отменяются (спека «Задача не зависит от клиента»). */
+  /** App close: connection closes, tasks are not cancelled (spec "Task is client-independent"). */
   shutdown(): void {
     this.o.device.abortAll("app closing");
     this.conn?.stop();
@@ -356,14 +389,122 @@ export class ClientCore {
     this.activeThreads.clear();
     this.unsent.clear();
     this.decided.clear();
+    this.unreadBySpace.clear();
+    this.threadNotifyModes.clear();
+    this.notifyBurst.clear();
+    this.o.platform.setBadgeCount?.(0);
     this.o.platform.emit({ kind: "dialog.reset" });
     this.emitStatus();
+  }
+
+  setWindowFocused(focused: boolean): void {
+    this.windowFocused = focused;
+  }
+
+  setActiveView(view: { screen: string; focused: boolean; spaceId?: string; threadId?: string }): void {
+    this.windowFocused = view.focused;
+    this.activeView = {
+      screen: view.screen,
+      ...(view.spaceId ? { spaceId: view.spaceId } : {}),
+      ...(view.threadId ? { threadId: view.threadId } : {}),
+    };
+  }
+
+  rememberThreadModes(threads: readonly { spaceId: string; id: string; notifyMode?: ThreadNotifyMode }[]): void {
+    for (const th of threads) {
+      if (th.notifyMode) this.threadNotifyModes.set(spaceStreamKey(th.spaceId, th.id), th.notifyMode);
+    }
+  }
+
+  setThreadNotifyModeLocal(spaceId: string, threadId: string, mode: ThreadNotifyMode): void {
+    this.threadNotifyModes.set(spaceStreamKey(spaceId, threadId), mode);
+  }
+
+  applyUnreadSnapshot(spaces: readonly SpaceUnreadSummary[]): void {
+    this.unreadBySpace.clear();
+    for (const s of spaces) this.unreadBySpace.set(s.spaceId, s);
+    this.o.platform.emit({ kind: "unread.snapshot", spaces });
+    this.refreshDockBadge();
+  }
+
+  handleThreadActivity(ev: ThreadActivityEvent): void {
+    const selfId = this.o.session.snapshot().account?.userId;
+    const key = spaceStreamKey(ev.spaceId, ev.threadId);
+    const mode = ev.notifyMode ?? this.threadNotifyModes.get(key) ?? "all";
+    this.o.platform.emit({ kind: "thread.activity", event: ev });
+
+    if (selfId && ev.author.id === selfId) return;
+
+    const readingNow =
+      this.windowFocused &&
+      this.activeView.screen === `space:${ev.spaceId}` &&
+      this.activeView.spaceId === ev.spaceId &&
+      this.activeView.threadId === ev.threadId;
+
+    const isMentioned = Boolean(selfId && ev.mentionedUserIds.includes(selfId));
+    if (!readingNow) {
+      const prev = this.unreadBySpace.get(ev.spaceId) ?? { spaceId: ev.spaceId, unreadCount: 0, unreadMentions: 0 };
+      const addUnread = mode === "muted" ? 0 : mode === "mentions" ? (isMentioned ? 1 : 0) : 1;
+      const addMention = isMentioned ? 1 : 0;
+      if (addUnread > 0 || addMention > 0) {
+        this.unreadBySpace.set(ev.spaceId, {
+          spaceId: ev.spaceId,
+          unreadCount: prev.unreadCount + addUnread,
+          unreadMentions: prev.unreadMentions + addMention,
+          latestMsgAt: ev.ts,
+        });
+        this.o.platform.emit({ kind: "unread.snapshot", spaces: [...this.unreadBySpace.values()] });
+        this.refreshDockBadge();
+      }
+    }
+
+    const shouldNotify = !readingNow && (mode === "all" || (mode === "mentions" && isMentioned));
+    if (shouldNotify) {
+      const now = Date.now();
+      const last = this.notifyBurst.get(key) ?? 0;
+      if (now - last >= 4000) {
+        this.notifyBurst.set(key, now);
+        const spTitle = this.o.spaceTitleOf?.(ev.spaceId);
+        const thTitle = this.o.threadTitleOf?.(ev.spaceId, ev.threadId);
+        const title = spTitle && thTitle ? `${spTitle} · ${thTitle}` : thTitle ?? spTitle ?? tr("Новое сообщение");
+        const body = ev.preview ? `${ev.author.name}: ${ev.preview}` : ev.author.name;
+        this.o.platform.notify(title, body, () => {
+          this.o.platform.emit({ kind: "navigate", spaceId: ev.spaceId, threadId: ev.threadId, focusMessageId: ev.messageId });
+        });
+      }
+    }
+  }
+
+  handleThreadReadWatermark(ev: ThreadReadWatermarkEvent): void {
+    const selfId = this.o.session.snapshot().account?.userId;
+    this.o.platform.emit({ kind: "thread.read_watermark", event: ev });
+    const streamKey = spaceStreamKey(ev.spaceId, ev.threadId);
+    if (this.dialogs.has(streamKey) || this.activeThreads.has(streamKey)) {
+      const other = computeOtherReadWatermark(selfId, ev.maxReadSeq, ev.maxReadByUser, ev.secondReadSeq);
+      this.applyLocal(
+        {
+          type: "local.watermark",
+          ...(selfId && ev.readerUserId === selfId ? { lastReadSeq: ev.readerLastReadSeq } : {}),
+          otherReadWatermark: other,
+        },
+        streamKey,
+      );
+    }
+    if (selfId && ev.readerUserId === selfId) {
+      this.o.onSyncUnread?.();
+    }
+  }
+
+  private refreshDockBadge(): void {
+    let total = 0;
+    for (const s of this.unreadBySpace.values()) total += s.unreadCount;
+    this.o.platform.setBadgeCount?.(total);
   }
 
   private onServerMessage(m: GatewayMessage, streamKey: string): void {
     switch (m.type) {
       case "device.call":
-        // Локальный вызов — только в действующей сессии и только для личного потока (изоляция Spaces от fs.*).
+        // Local calls are allowed only in an active session and only for the personal stream (isolating Spaces from fs.*).
         if (this.o.session.snapshot().state !== "signed_in") return;
         if ((m as { spaceId?: unknown }).spaceId !== undefined || streamKey !== PERSONAL_STREAM_KEY) {
           this.conn?.send({
@@ -414,7 +555,7 @@ export class ClientCore {
         return;
       case "stream.snapshot":
         for (const a of pendingApprovals(before)) if (!next.approvals[a.requestId] || next.approvals[a.requestId]?.outcome) p.closeApproval(a.requestId);
-        // После перезапуска или долгого разрыва ожидающие запросы приходят в снимке — окно открывается для них.
+        // After a restart or prolonged disconnect, pending requests arrive in the snapshot — the dialog opens for them.
         for (const a of pendingApprovals(next)) {
           if (!before.approvals[a.requestId] && !this.decided.has(a.requestId) && (!this.o.canApprove || this.o.canApprove(a))) {
             p.showApproval(a);
@@ -426,7 +567,10 @@ export class ClientCore {
     }
   }
 
-  private applyLocal(e: Extract<DialogEvent, { type: "local.user" | "local.status" }>, streamKey: string = PERSONAL_STREAM_KEY): void {
+  private applyLocal(
+    e: Extract<DialogEvent, { type: "local.user" | "local.status" | "local.watermark" }>,
+    streamKey: string = PERSONAL_STREAM_KEY,
+  ): void {
     const next = applyDialogEvent(this.dialogStateFor(streamKey), e);
     this.dialogs.set(streamKey, next);
     this.o.platform.emit({ kind: "dialog", event: e, ...(streamKey !== PERSONAL_STREAM_KEY ? { streamKey } : {}) });

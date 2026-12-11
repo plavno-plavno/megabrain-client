@@ -1,0 +1,58 @@
+{
+  "status": "passed_with_warnings",
+  "kind": "presentation",
+  "iterations": 2,
+  "maxIterations": 3,
+  "manifest": {
+    "title": "Итоги квартала Q4",
+    "kind": "presentation",
+    "description": "Интерактивная презентация для команды"
+  },
+  "build": {
+    "electron": "45.7.0",
+    "bytes": 2048,
+    "durationMs": 420,
+    "sandboxVersion": "1.0.0"
+  },
+  "checks": {
+    "errors": 0,
+    "warnings": 1,
+    "axe": {
+      "violations": 0,
+      "passes": 18,
+      "incomplete": 0
+    },
+    "viewports": [
+      {
+        "name": "desktop",
+        "width": 1280,
+        "height": 720,
+        "pass": true,
+        "errors": 0,
+        "warnings": 1,
+        "detail": "<script>window.__xss=1</script> Допустимое предупреждение"
+      }
+    ]
+  },
+  "behave": {
+    "pass": true,
+    "passed": 2,
+    "failed": 0,
+    "scenarios": [
+      { "name": "Переключение слайдов стрелками", "pass": true },
+      { "name": "Заметки докладчика по клавише n", "pass": true }
+    ]
+  },
+  "visual": {
+    "overall": 4.5,
+    "pass": true,
+    "summary": "Чёткая типографика и контраст.",
+    "scores": {
+      "hierarchy": 4.6,
+      "contrast": 4.8
+    },
+    "findings": [
+      "<img src=x onerror=alert(1)> Хорошая композиция слайдов"
+    ]
+  }
+}

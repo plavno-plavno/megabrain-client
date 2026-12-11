@@ -10,7 +10,7 @@ import {
 } from "../../shared/spaces.js";
 import { LoginError, OIDC_CLIENT_ID, OIDC_REDIRECT_URI } from "./oidc.js";
 
-/** Политика устройства по роли (cortex `device-registry`): только сужает доступ. */
+/** Role-based device policy (cortex `device-registry`): can only restrict access. */
 export const DevicePolicy = z.object({
   allowRoots: z.boolean(),
   allowWrite: z.boolean(),
@@ -29,16 +29,16 @@ export const NotificationSettings = z.object({
   phone: z.string().nullable(),
   channel: z.enum(["email", "whatsapp"]),
   whatsappAvailable: z.boolean().default(false),
-  /** Подключённый для уведомлений ящик Gmail или Outlook. */
+  /** Gmail or Outlook mailbox connected for notifications. */
   mailbox: z
     .object({ provider: MailProvider, address: z.string(), state: z.enum(["connected", "reauth_required"]) })
     .nullable()
     .default(null),
-  /** Провайдеры почты, настроенные в установке. */
+  /** Mail providers configured for this deployment. */
   mailProviders: z.array(MailProvider).default([]),
 });
 export type NotificationSettings = z.infer<typeof NotificationSettings>;
-/** Настройки пользователя: язык интерфейса, список языков установки и языки с письмом справа налево. */
+/** User settings: UI language, list of deployment languages, and right-to-left languages. */
 export const UserSettings = z.object({ language: z.string(), languages: z.array(z.string()).default([]), rtl: z.array(z.string()).default([]) });
 
 export interface SessionTokens {
@@ -47,20 +47,20 @@ export interface SessionTokens {
   readonly expiresAt: number;
 }
 
-/** Cortex отклонил запрос: `status` и код ответа. */
+/** Cortex rejected the request: `status` and response code. */
 export class CortexError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
-    /** Сколько попыток ввода кода осталось (подтверждение номера). */
+    /** Remaining verification code attempts (phone number confirmation). */
     readonly attemptsLeft?: number,
   ) {
     super(message);
   }
 }
 
-/** HTTP-клиент cortex для входа, регистрации устройства, политики и профиля (адреса — docs/cortex-api.md). */
+/** Cortex HTTP client for sign-in, device registration, policy, and profile (endpoints — docs/cortex-api.md). */
 export class CortexApi {
   constructor(
     private readonly baseUrl: string,
@@ -117,7 +117,7 @@ export class CortexApi {
     return this.call("/api/v1/me/notifications", { method: "GET", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
   }
 
-  /** Канал уведомлений; новый номер сохраняется только через подтверждение кодом. */
+  /** Notification channel; a new phone number is saved only after code verification. */
   saveNotifications(token: string, s: { channel: "email" | "whatsapp" }) {
     return this.call(
       "/api/v1/me/notifications",
@@ -126,7 +126,7 @@ export class CortexApi {
     );
   }
 
-  /** Адрес входа в ящик у провайдера: клиент открывает его в системном браузере. */
+  /** Provider mailbox sign-in URL: the client opens it in the system browser. */
   startMailbox(token: string, provider: "google" | "microsoft") {
     return this.call(`/api/v1/me/mailbox/${provider}/start`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }, z.object({ url: z.string().url() }));
   }
@@ -156,7 +156,7 @@ export class CortexApi {
     return this.call("/api/v1/me/phone", { method: "DELETE", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
   }
 
-  /** Язык интерфейса из профиля пользователя (переводы — на клиенте, cortex хранит код). */
+  /** UI language from the user profile (translations live on the client; cortex stores the code). */
   getSettings(token: string) {
     return this.call("/api/v1/me/settings", { method: "GET", headers: { authorization: `Bearer ${token}` } }, UserSettings);
   }

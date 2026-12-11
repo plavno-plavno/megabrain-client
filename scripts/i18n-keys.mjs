@@ -1,19 +1,19 @@
-// Ключи переводов клиента: все строковые литералы с кириллицей в коде интерфейса (комментарии не считаются).
-// `node scripts/i18n-keys.mjs` — список ключей в renderer/lib/i18n/keys.json и отчёт, каких переводов не хватает;
-// `--check` — ненулевой выход, если в каком-то словаре нет ключа или кириллица в JSX осталась без t() (для CI).
-// Словари общие для renderer и main (src/main/i18n.ts). Тексты для модели и сервера (результаты инструментов,
-// конвейер устройства, протокол) не переводятся и сюда не попадают.
+// Client translation keys: all string literals containing Cyrillic in UI code (comments excluded).
+// `node scripts/i18n-keys.mjs` writes the key list to renderer/lib/i18n/keys.json and reports missing translations;
+// `--check` exits non-zero if any dictionary is missing a key or Cyrillic remains in JSX outside t() (for CI).
+// Dictionaries are shared between renderer and main (src/main/i18n.ts). Strings for the model and server (tool outputs,
+// device pipeline, protocol) are not translated and do not belong here.
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-// renderer целиком и main/shared — строки, которые видит пользователь: уведомления ОС, системные диалоги,
-// заголовки окон, причины выхода и ошибки, которые renderer показывает через t().
+// All of renderer plus main/shared — user-facing strings: OS notifications, system dialogs,
+// window titles, exit reasons, and errors rendered via t().
 const DIRS = ["renderer/app", "renderer/components", "renderer/lib", "src/main", "src/shared"];
 const SKIP = [
   /\.(test|e2e|int\.test)\.tsx?$/,
-  // Конвейер устройства, исполнитель и шлюз: тексты уходят модели и серверу.
+  // Device pipeline, runner, and gateway: strings go to the model and server.
   /^src\/main\/device\//,
   /^src\/main\/gateway\//,
   /^src\/main\/executor-host\.ts$/,
@@ -48,7 +48,7 @@ for (const f of files) {
       if (!keys.has(text)) keys.set(text, at);
       if (ts.isJsxText(n)) unwrapped.push(`${at}: ${text}`);
     }
-    // Шаблон с кириллицей — фраза, собранная по частям: её нужно перевести целиком через t("… {x} …", { x }).
+    // Template literal with Cyrillic means a piecewise phrase: translate it as a whole via t("… {x} …", { x }).
     if ((ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) && CYR.test(n.text)) {
       unwrapped.push(`${path.relative(root, f)}:${src.getLineAndCharacterOfPosition(n.getStart()).line + 1}: \`${n.text}\``);
     }
@@ -59,7 +59,7 @@ for (const f of files) {
 const sorted = [...keys.keys()].sort();
 fs.writeFileSync(path.join(root, I18N, "keys.json"), JSON.stringify(Object.fromEntries(sorted.map((k) => [k, keys.get(k)])), null, 2) + "\n");
 let missing = 0;
-// Подстановки {x} в переводе — те же, что в ключе.
+// Placeholders {x} in a translation must match those in the key.
 const vars = (s) =>
   [...s.matchAll(/\{(\w+)\}/g)]
     .map((m) => m[1])

@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyDialog } from "../../src/shared/dialog";
 import type { MegabrainApi, SpaceSummary, UiSnapshot } from "@/lib/api";
+import { FilePreviewPane } from "./markdown-preview";
+import { PagePreviewOcclusionProvider } from "./page-preview-occlusion";
 import { App } from "./app";
 import { SpacesNav } from "./spaces-nav";
 
@@ -55,14 +57,14 @@ describe("SpacesNav и боковая панель пространств", () =
     expect(screen.getByTestId("nav-log")).toBeTruthy();
     expect(screen.getByTestId("nav-settings")).toBeTruthy();
     expect(await screen.findByTestId("space-nav-item")).toBeTruthy();
-    expect(screen.getByTestId("space-badge").textContent).toBe("3");
+    expect(screen.getByTestId("space-badge").textContent).toBe("2");
   });
 
   it("collaborative-spaces-ui: Отображение списка пространств и переключение между ними", async () => {
     const onSelect = vi.fn();
     const spaces: SpaceSummary[] = [
       { id: "spc_1", title: "Продажи", description: "", status: "active", role: "owner", unreadCount: 1, activeRunsCount: 1 },
-      { id: "spc_2", title: "Разработка", description: "", status: "active", role: "editor", unreadCount: 0, activeRunsCount: 0 },
+      { id: "spc_2", title: "Разработка", description: "", status: "active", role: "editor", unreadCount: 0, activeRunsCount: 2 },
     ];
     (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
       listSpaces: async () => ({ ok: true, value: spaces }),
@@ -72,7 +74,8 @@ describe("SpacesNav и боковая панель пространств", () =
     const items = await screen.findAllByTestId("space-nav-item");
     expect(items).toHaveLength(2);
     expect(items[0]?.getAttribute("aria-current")).toBe("page");
-    expect(screen.getByTestId("space-badge").textContent).toBe("2");
+    expect(screen.getAllByTestId("space-badge")).toHaveLength(1);
+    expect(screen.getByTestId("space-badge").textContent).toBe("1");
 
     fireEvent.click(items[1]!);
     expect(onSelect).toHaveBeenCalledWith("spc_2");
@@ -127,5 +130,42 @@ describe("SpacesNav и боковая панель пространств", () =
     expect(screen.getByTestId("space-create-hint")).toBeTruthy();
     fireEvent.click(btn);
     expect(screen.queryByTestId("create-space-modal")).toBeNull();
+  });
+
+  it("открытие create-space-modal скрывает активный WebContentsView предпросмотра через PagePreviewOcclusionContext", async () => {
+    const setPagePreviewVisible = vi.fn(async () => true);
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpaces: async () => ({ ok: true, value: [] }),
+      openPagePreview: vi.fn(async () => ({
+        ok: true as const,
+        value: { previewId: "p-abcdef0123456789", electronVersion: "45.7.0", sha256: "d".repeat(64), bytes: 512 },
+      })),
+      setPagePreviewBounds: vi.fn(async () => true),
+      setPagePreviewVisible,
+      closePagePreview: vi.fn(async () => true),
+      onEvent: () => () => undefined,
+    };
+
+    render(
+      <PagePreviewOcclusionProvider>
+        <SpacesNav online activeSpaceId={null} canCreate onSelect={vi.fn()} />
+        <FilePreviewPane path="docs/draft.html" onClose={vi.fn()} />
+      </PagePreviewOcclusionProvider>,
+    );
+
+    await waitFor(() =>
+      expect(setPagePreviewVisible).toHaveBeenLastCalledWith({ previewId: "p-abcdef0123456789", visible: true }),
+    );
+
+    fireEvent.click(screen.getByTestId("space-create-btn"));
+    expect(screen.getByTestId("create-space-modal")).toBeTruthy();
+    await waitFor(() =>
+      expect(setPagePreviewVisible).toHaveBeenLastCalledWith({ previewId: "p-abcdef0123456789", visible: false }),
+    );
+
+    fireEvent.click(screen.getByTestId("create-space-cancel"));
+    await waitFor(() =>
+      expect(setPagePreviewVisible).toHaveBeenLastCalledWith({ previewId: "p-abcdef0123456789", visible: true }),
+    );
   });
 });

@@ -30,7 +30,7 @@ export interface EditorLanguage {
   readonly extension: Extension;
 }
 
-/** Определяет язык подсветки CodeMirror 6 и подпись по расширению файла. */
+/** Resolves the CodeMirror 6 highlighting language and label from the file extension. */
 export function languageForPath(path: string): EditorLanguage {
   const m = /\.([a-z0-9]+)$/i.exec(path);
   const ext = m?.[1]?.toLowerCase() ?? "";
@@ -78,8 +78,8 @@ export function languageForPath(path: string): EditorLanguage {
 }
 
 /**
- * Статическая тёмная тема и цвета `.tok-*` для `classHighlighter`.
- * Монтируется в `ShadowRoot.adoptedStyleSheets` (в браузере) без inline `<style>` под строгим CSP `style-src 'self'`.
+ * Static dark theme and `.tok-*` colors for `classHighlighter`.
+ * Mounted into `ShadowRoot.adoptedStyleSheets` (in browser) without inline `<style>` under strict CSP `style-src 'self'`.
  */
 const DARK_EDITOR_THEME = EditorView.theme(
   {
@@ -186,11 +186,27 @@ const DARK_EDITOR_THEME = EditorView.theme(
   { dark: true },
 );
 
-/** Универсальный редактор текста и кода на базе CodeMirror 6 с подсветкой синтаксиса. */
+const LARGE_READONLY_BYTES = 2 * 1024 * 1024;
+const LONG_LINE_THRESHOLD = 10_000;
+
+function hasVeryLongLine(text: string): boolean {
+  let start = 0;
+  while (start < text.length) {
+    const nl = text.indexOf("\n", start);
+    const end = nl === -1 ? text.length : nl;
+    if (end - start > LONG_LINE_THRESHOLD) return true;
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return false;
+}
+
+/** General-purpose text and code editor powered by CodeMirror 6 with syntax highlighting. */
 export function CodeEditor({
   value,
   path,
   readOnly = false,
+  largeFile = false,
   onChange,
   onSave,
   className,
@@ -198,6 +214,7 @@ export function CodeEditor({
   value: string;
   path: string;
   readOnly?: boolean;
+  largeFile?: boolean;
   onChange?: (next: string) => void;
   onSave?: () => void;
   className?: string;
@@ -211,13 +228,14 @@ export function CodeEditor({
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   const lang = languageForPath(path);
+  const lightReadOnly = readOnly && (largeFile || value.length > LARGE_READONLY_BYTES || hasVeryLongLine(value));
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
-    // В Chromium/Electron монтируем в ShadowRoot, чтобы `style-mod` использовал `adoptedStyleSheets`
-    // без создания inline `<style>` под CSP `style-src 'self'`.
+    // In Chromium/Electron, mount into ShadowRoot so `style-mod` uses `adoptedStyleSheets`
+    // without injecting inline `<style>` under CSP `style-src 'self'`.
     const supportsAdopted =
       typeof host.attachShadow === "function" &&
       typeof CSSStyleSheet === "function" &&
@@ -249,13 +267,12 @@ export function CodeEditor({
           highlightActiveLineGutter(),
           highlightSpecialChars(),
           history(),
-          foldGutter(),
+          ...(lightReadOnly ? [] : [foldGutter()]),
           drawSelection(),
           indentOnInput(),
           bracketMatching(),
           highlightActiveLine(),
-          highlightSelectionMatches(),
-          EditorView.lineWrapping,
+          ...(lightReadOnly ? [] : [highlightSelectionMatches(), EditorView.lineWrapping]),
           syntaxHighlighting(classHighlighter),
           DARK_EDITOR_THEME,
           lang.extension,
@@ -285,7 +302,7 @@ export function CodeEditor({
       view.destroy();
       viewRef.current = null;
     };
-  }, [lang.extension, path, readOnly]);
+  }, [lang.extension, lightReadOnly, path, readOnly]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -302,6 +319,7 @@ export function CodeEditor({
       data-testid="code-editor"
       data-language={lang.label}
       data-readonly={String(readOnly)}
+      data-light-mode={String(lightReadOnly)}
       className={className ?? "h-full min-h-0 w-full"}
     />
   );

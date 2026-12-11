@@ -6,7 +6,7 @@ import { ClientCore, type ClientCoreOptions } from "./core.js";
 
 const summary = (id: string, title: string) => ({ id, title, updatedAt: "2026-12-09T10:00:00.000Z", messageCount: 2 });
 
-/** Шлюз-заглушка: отвечает на `conversations.*` по типу запроса. */
+/** Stub gateway: replies to `conversations.*` by request type. */
 function harness(reply?: (m: Record<string, unknown>) => unknown) {
   const sent: Record<string, unknown>[] = [];
   const onSwitched = vi.fn();

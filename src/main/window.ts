@@ -1,7 +1,7 @@
 import { BrowserWindow, shell, type WebContents } from "electron";
 import { APP_ORIGIN } from "./app-protocol.js";
 
-/** Внешние ссылки — только http(s), и только в системном браузере (задача 2.2). */
+/** External links — http(s) only, opened exclusively in the system browser (task 2.2). */
 export function openExternalSafe(url: string): boolean {
   let u: URL;
   try {
@@ -14,7 +14,7 @@ export function openExternalSafe(url: string): boolean {
   return true;
 }
 
-/** Запрет навигации, новых окон и webview: окно приложения остаётся на своём интерфейсе (спека `local-access-security`). */
+/** Disallows navigation, new windows, and webviews: the app window stays on its own UI (spec `local-access-security`). */
 export function lockNavigation(wc: WebContents): void {
   wc.on("will-navigate", (e, url) => {
     if (new URL(url).origin === APP_ORIGIN) return;
@@ -44,14 +44,14 @@ export interface WindowOptions {
   readonly forwardConsole?: boolean;
 }
 
-/** Окно renderer'а в песочнице без Node.js (задача 2.1). */
+/** Sandboxed renderer window without Node.js (task 2.1). */
 export function createSecureWindow(o: WindowOptions): BrowserWindow {
   const win = new BrowserWindow({
     width: o.width ?? 1100,
     height: o.height ?? 760,
     title: o.title ?? "megabrain",
     show: false,
-    // Меню приложения не нужно в окне; цвет фона совпадает с тёмной темой, чтобы не мигало белым при загрузке.
+    // Application menu is not needed in the window; background color matches the dark theme to prevent a white flash on load.
     autoHideMenuBar: true,
     backgroundColor: "#262624",
     ...(o.parent ? { parent: o.parent, modal: o.modal ?? false } : {}),

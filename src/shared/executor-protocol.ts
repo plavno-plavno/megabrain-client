@@ -1,4 +1,4 @@
-/** Сообщения main ↔ исполнитель (utilityProcess). Исполнитель не имеет токена и сети к шлюзу (design, решение 1). */
+/** Messages between main and worker (utilityProcess). The worker has neither a token nor network access to the gateway (design, decision 1). */
 export interface RunRequest {
   readonly kind: "run";
   readonly id: string;

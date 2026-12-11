@@ -1,7 +1,7 @@
 /**
- * Файловые инструменты этапа 1 в процессе исполнителя (задачи 8.4–8.8, 9.3, 9.4): `fs.list`, `fs.stat`,
- * `fs.search`, `fs.read`, `fs.upload`. Исполнитель сам повторяет проверку пути (design, решение 1) и не возвращает
- * содержимого сверх запрошенного.
+ * Phase 1 file tools in the executor process (tasks 8.4–8.8, 9.3, 9.4): `fs.list`, `fs.stat`,
+ * `fs.search`, `fs.read`, `fs.upload`. The executor re-validates paths itself (design, decision 1) and never returns
+ * more content than requested.
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -14,19 +14,19 @@ import { openVerified, PathError, resolveInRoots, type OpenRoot, type ResolvedPa
 import { extOf, extractText, looksBinary, UnsupportedFormatError } from "./extract.js";
 import { signatureMatches } from "./signature.js";
 
-/** Начальные пределы (design, решение 6; test-plan, критерий 8). */
+/** Default limits (design, decision 6; test-plan, criterion 8). */
 export const LIMITS = {
   readChars: 262_144,
   listPage: 1000,
   searchMatches: 200,
   searchMs: 10_000,
-  /** Файлы больше этого при поиске по содержимому пропускаются. */
+  /** Files larger than this are skipped during content search. */
   searchFileBytes: 5 * 1024 * 1024,
-  /** Документ больше этого не разбирается (защита процесса исполнителя). */
+  /** Documents larger than this are not parsed (protects the executor process). */
   extractBytes: 50 * 1024 * 1024,
 } as const;
 
-/** Каталоги зависимостей и служебные, которые поиск пропускает. */
+/** Dependency and service directories skipped during search. */
 const SKIP_DIRS = new Set(["node_modules", ".git", ".svn", ".hg", "__pycache__", ".venv", "venv", ".tox", ".cache", "dist", "build", ".next", "target", ".gradle", ".idea"]);
 
 export class ToolError extends Error {
@@ -42,9 +42,9 @@ export interface ToolContext {
   readonly roots: readonly OpenRoot[];
   readonly deny: DenyContext;
   readonly signal: AbortSignal;
-  /** Расширения, разрешённые политикой к отправке (`*` — любые). */
+  /** Extensions allowed for upload by policy (`*` for any). */
   readonly uploadFileTypes?: readonly string[];
-  /** Для тестов гонки. */
+  /** For race condition tests. */
   readonly betweenCheckAndOpen?: () => Promise<void>;
 }
 
@@ -118,14 +118,14 @@ async function fsSearch(args: unknown, ctx: ToolContext) {
     }
     for await (const ent of handle) {
       if (ctx.signal.aborted || Date.now() - started > LIMITS.searchMs) {
-        // Время вышло — возвращается найденное к этому моменту с отметкой о неполноте.
+        // Timed out — return matches found so far marked as truncated.
         truncated = true;
         break outer;
       }
       if (deniedEntry(dir.abs, ent.name, ctx.deny)) continue;
       const abs = join(dir.abs, ent.name);
       const rel = posix.join(dir.rel, ent.name);
-      if (ent.isSymbolicLink()) continue; // ссылки при обходе не раскрываются
+      if (ent.isSymbolicLink()) continue; // symlinks are not followed during traversal
       if (ent.isDirectory()) {
         if (SKIP_DIRS.has(ent.name)) continue;
         if (ent.name.toLocaleLowerCase().includes(q)) matches.push({ path: rel, kind: "dir" });
@@ -146,7 +146,7 @@ async function fsSearch(args: unknown, ctx: ToolContext) {
   return { matches: matches.slice(0, limit), truncated };
 }
 
-/** Потоковый поиск по содержимому текстового файла; фрагмент — окружение совпадения. */
+/** Streaming content search in a text file; snippet captures surrounding context of the match. */
 async function contentMatch(abs: string, q: string): Promise<string | null> {
   const st = await stat(abs);
   if (st.size > LIMITS.searchFileBytes || st.size === 0) return null;
@@ -200,20 +200,20 @@ async function fsRead(args: unknown, ctx: ToolContext) {
     total,
     truncated: end < total,
     mediaType: extracted.mediaType,
-    // Метаданные для аудита: нормализованный путь и хэш файла (задача 8.8).
+    // Audit metadata: normalized path and file hash (task 8.8).
     path: r.rel,
     sha256: createHash("sha256").update(data).digest("hex"),
   };
 }
 
-/** Проверка расширения по политике — до согласования, без открытия файла (задача 9.5, шаг 1). */
+/** Policy extension check — before approval, without opening the file (task 9.5, step 1). */
 export function uploadExtensionAllowed(path: string, types: readonly string[] | undefined): boolean {
   if (!types || types.length === 0) return false;
   if (types.includes("*")) return true;
   return types.map((t) => t.toLowerCase().replace(/^\./, "")).includes(extOf(path));
 }
 
-/** Проверка `fs.upload` до согласования: путь, закрытый список, тип, размер. Файл не открывается. */
+/** Pre-approval check for `fs.upload`: path, blocklist, type, size. Does not open the file. */
 export async function uploadPrecheck(args: unknown, ctx: ToolContext): Promise<{ path: string; size: number; target: string; absPath: string }> {
   const a = LOCAL_TOOL_SCHEMAS["fs.upload"].args.parse(args);
   const r = await resolveArgs(ctx, a.root, a.path);
@@ -224,7 +224,7 @@ export async function uploadPrecheck(args: unknown, ctx: ToolContext): Promise<{
   return { path: r.rel, size: r.stats.size, target: a.targetPath, absPath: r.real };
 }
 
-/** Отправка после согласия пользователя: сигнатура, потоковая загрузка с подсчётом хэша (задачи 9.3–9.5). */
+/** Upload after user approval: signature check, streaming upload with hash calculation (tasks 9.3–9.5). */
 async function fsUpload(args: unknown, ctx: ToolContext) {
   const a = LOCAL_TOOL_SCHEMAS["fs.upload"].args.parse(args);
   await uploadPrecheck(args, ctx);
@@ -235,7 +235,7 @@ async function fsUpload(args: unknown, ctx: ToolContext) {
   try {
     const head = Buffer.alloc(Math.min(8192, r.stats.size));
     await fh.read(head, 0, head.length, 0);
-    // Расхождение расширения и содержимого — отказ по политике; ни один байт не передан.
+    // Extension/content mismatch — rejected by policy; zero bytes transferred.
     if (!signatureMatches(extOf(r.real), head)) throw new ToolError("denied_by_policy", "file content does not match its type");
     const before = await fh.stat();
     const hash = createHash("sha256");
@@ -262,7 +262,7 @@ async function fsUpload(args: unknown, ctx: ToolContext) {
     }
     if (!res.ok) throw new ToolError("failed", `upload rejected by storage (${res.status})`);
     const after = await stat(r.real);
-    // Файл изменился во время отправки — ошибка, загрузка не подтверждается.
+    // File changed during upload — error, upload is not confirmed.
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || size !== before.size) throw new ToolError("failed", "file changed during upload");
     return { size, sha256: hash.digest("hex") };
   } finally {

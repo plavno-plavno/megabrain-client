@@ -1,4 +1,4 @@
-# Сборки этапа 1 — для внутреннего пилота, без подписи и автообновления (design, Non-Goals).
+# Phase 1 builds are for internal pilot only, without signing or auto-update (design, Non-Goals).
 appId: ai.plavno.megabrain
 productName: megabrain
 directories:

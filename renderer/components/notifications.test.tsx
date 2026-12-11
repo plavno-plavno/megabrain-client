@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MegabrainApi, NotificationSettings } from "@/lib/api";
 import { NotificationPrompt, Settings } from "./notifications";
 
-// Мастер уведомлений (cortex change notification-setup-wizard, задачи 4.2–4.3). Заглушка повторяет контракт cortex:
-// номер — только через код, код 6 цифр, 5 попыток; ящик подключается входом в браузере.
+// Notification wizard (cortex change notification-setup-wizard, tasks 4.2–4.3). Stub mirrors the cortex contract:
+// phone via verification code only, 6-digit code, 5 attempts; mailbox connects via browser sign-in.
 let profile: NotificationSettings;
 let calls: string[];
 const CODE = "482913";

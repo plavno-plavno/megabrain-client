@@ -317,13 +317,13 @@ describe("SpaceThreadView", () => {
     expect(box.getAttribute("data-agent-mode")).toBe("false");
     expect(box.className).not.toContain("agent-composer-glow");
 
-    // Ctrl+C не должен включать режим агента
+    // Ctrl+C must not toggle agent mode
     fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
     fireEvent.keyDown(input, { key: "c", ctrlKey: true });
     fireEvent.keyUp(input, { key: "Control" });
     expect(box.getAttribute("data-agent-mode")).toBe("false");
 
-    // Короткое нажатие Ctrl включает оркестратор с мягким голубым свечением
+    // Short Ctrl tap activates the orchestrator with a soft blue glow
     fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
     fireEvent.keyUp(input, { key: "Control" });
     expect(box.getAttribute("data-agent-mode")).toBe("true");
@@ -341,7 +341,7 @@ describe("SpaceThreadView", () => {
       }),
     );
 
-    // Повторное нажатие Ctrl возвращает обычное сообщение коллегам
+    // Pressing Ctrl again switches back to a regular message to colleagues
     fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
     fireEvent.keyUp(input, { key: "Control" });
     expect(box.getAttribute("data-agent-mode")).toBe("false");
@@ -414,7 +414,7 @@ describe("SpaceThreadView", () => {
       }),
     );
 
-    // Очистка и явное @упоминание в тексте тоже включает голубое свечение
+    // Clearing and an explicit @mention in text also enable the blue glow
     fireEvent.click(screen.getByTestId("agent-target-clear"));
     expect(box.getAttribute("data-agent-mode")).toBe("false");
     fireEvent.change(input, { target: { value: "Привет @sales-report" } });
@@ -458,6 +458,45 @@ describe("SpaceThreadView", () => {
     expect(screen.getByTestId("msg-author-role").textContent).toBe("Владелец");
   });
 
+  it("заменяет user:ID и убирает префикс контекста в устаревшем заголовке карточки задачи треда", () => {
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [{ kind: "task", id: "t-legacy" }],
+      tasks: {
+        "t-legacy": {
+          taskId: "t-legacy",
+          kind: "agent_run",
+          title: "Контекст переписки в треде:\n[user:2]: привет\n[harness]: Привет! Чем помочь?",
+          status: "completed",
+        },
+      },
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Регламент"
+        spaceRole="editor"
+        members={[
+          { userId: "user:2", ref: "user:2", email: "employee@acme.local", name: "Иван Сотрудник", active: true, role: "owner" },
+        ]}
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    const taskText = screen.getByTestId("thread-task").textContent ?? "";
+    expect(taskText).toContain("[Иван Сотрудник]: привет");
+    expect(taskText).toContain("[Оркестратор]: Привет! Чем помочь?");
+    expect(taskText).not.toContain("Контекст переписки в треде:");
+    expect(taskText).not.toContain("user:2");
+  });
+
   it("поддерживает drag-and-drop по всей области треда, вставку файла и выбор скрепкой", async () => {
     const streamKey = spaceStreamKey("spc_1", "th_1");
     const attachFiles = vi
@@ -490,7 +529,7 @@ describe("SpaceThreadView", () => {
     const file2 = new File(["data"], "notes.txt", { type: "text/plain" });
     const file3 = new File(["img"], "shot.png", { type: "image/png" });
 
-    // Перетаскивание на ленту (вне нижней формы) показывает оверлей и не сбрасывается при входе во вложенный узел.
+    // Dragging over the feed (outside the bottom composer) shows an overlay and does not reset when entering a nested node.
     fireEvent.dragEnter(main, { dataTransfer: { types: ["Files"] } });
     expect(screen.getByTestId("thread-drop-overlay")).toBeTruthy();
     fireEvent.dragEnter(feed, { dataTransfer: { types: ["Files"] } });
@@ -501,26 +540,26 @@ describe("SpaceThreadView", () => {
     await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file1], { spaceId: "spc_1", streamKey }));
     expect(screen.queryByTestId("thread-drop-overlay")).toBeNull();
 
-    // Drag-and-drop прямо на основную панель треда.
+    // Drag-and-drop directly onto the main thread panel.
     fireEvent.drop(main, { dataTransfer: { types: ["Files"], files: [file2] } });
     await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file2], { spaceId: "spc_1", streamKey }));
 
-    // Вставка файла из буфера обмена в поле ввода треда.
+    // Pasting a file from the clipboard into the thread input field.
     fireEvent.paste(screen.getByTestId("thread-input"), { clipboardData: { files: [file3] } });
     await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file3], { spaceId: "spc_1", streamKey }));
 
-    // Кнопка скрепки и показ ошибки при отказе диалога выбора.
+    // Paperclip button and error display when the picker dialog rejects.
     fireEvent.click(screen.getByTestId("thread-attach"));
     await waitFor(() => expect(attachFiles).toHaveBeenCalledWith({ spaceId: "spc_1", streamKey }));
     fireEvent.click(screen.getByTestId("thread-attach"));
     expect((await screen.findByTestId("thread-file-msg")).textContent).toContain("Не удалось выбрать файл.");
 
-    // Пустой результат attachDropped (нет локального пути) показывает подсказку про кнопку скрепки.
+    // Empty attachDropped result (no local path) shows a hint about the paperclip button.
     attachDropped.mockResolvedValueOnce([]);
     fireEvent.drop(main, { dataTransfer: { types: ["Files"], files: [file1] } });
     expect((await screen.findByTestId("thread-file-msg")).textContent).toContain("Выберите его через кнопку скрепки");
 
-    // Drag-and-drop / paste через `.items` (когда `.files` пуст) и типы портала GNOME (`application/vnd.portal.filetransfer`).
+    // Drag-and-drop / paste via `.items` (when `.files` is empty) and GNOME portal types (`application/vnd.portal.filetransfer`).
     fireEvent.dragEnter(main, { dataTransfer: { types: ["application/vnd.portal.filetransfer"] } });
     expect(screen.getByTestId("thread-drop-overlay")).toBeTruthy();
     fireEvent.drop(main, {
@@ -604,5 +643,112 @@ describe("SpaceThreadView", () => {
     expect(pane.className).toContain("w-[60%]");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect((await screen.findByTestId("md-preview-content")).textContent).toContain("Содержимое.");
+  });
+
+  it("page-generation-progress: Клик по карточке HTML-артефакта открывает встроенный предпросмотр", async () => {
+    const openPagePreview = vi.fn(async () => ({
+      ok: true as const,
+      value: { previewId: "p-0123456789abcdef", electronVersion: "45.7.0", sha256: "c".repeat(64), bytes: 4096 },
+    }));
+    const setPagePreviewBounds = vi.fn(async () => true);
+    const setPagePreviewVisible = vi.fn(async () => true);
+    const closePagePreview = vi.fn(async () => true);
+    const readPageReport = vi.fn(async () => ({
+      ok: true as const,
+      value: { status: "passed" as const, kind: "presentation", build: { electron: "45.7.0" } },
+    }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      openPagePreview,
+      setPagePreviewBounds,
+      setPagePreviewVisible,
+      closePagePreview,
+      readPageReport,
+      onEvent: () => () => undefined,
+    };
+
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [
+        {
+          kind: "page_progress",
+          id: "run_p1",
+          runId: "run_p1",
+          parentRunId: "parent_p1",
+          phase: "done",
+          completedSteps: ["analyze", "plan", "generate", "behavior", "check", "visual"],
+          iteration: 1,
+          maxIterations: 3,
+          collapsed: true,
+        },
+        {
+          kind: "tool",
+          id: "tc_page_1",
+          tool: "page.create@1",
+          outcome: "ok",
+          artifact: {
+            path: "artifacts/page-builder/run_p1/deck.html",
+            title: "Презентация стратегии",
+            mediaType: "text/html",
+            page: {
+              sha256: "c".repeat(64),
+              status: "passed",
+              electron: "45.7.0",
+              reportPath: "artifacts/page-builder/run_p1/deck.report.json",
+              kind: "presentation",
+            },
+          },
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Стратегия"
+        spaceRole="editor"
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("page-progress-card").dataset.collapsed).toBe("true");
+    expect(screen.getByTestId("artifact-page-kind").textContent).toBe("Презентация");
+
+    fireEvent.click(screen.getByTestId("artifact"));
+    await waitFor(() =>
+      expect(openPagePreview).toHaveBeenCalledWith({
+        path: "artifacts/page-builder/run_p1/deck.html",
+        spaceId: "spc_1",
+        expectedSha256: "c".repeat(64),
+        reportPath: "artifacts/page-builder/run_p1/deck.report.json",
+      }),
+    );
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("space-thread-main").className).toContain("overflow-x-hidden");
+
+    // Switching threads closes the preview pane and disposes WebContentsView.
+    rerender(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_2"
+        threadTitle="Другой тред"
+        spaceRole="editor"
+        agents={agents}
+        dialog={emptyDialog()}
+        attachments={[]}
+        online
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByTestId("file-preview-pane")).toBeNull());
+    expect(closePagePreview).toHaveBeenCalledWith("p-0123456789abcdef");
   });
 });

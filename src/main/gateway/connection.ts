@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 import { ServerMessage, StreamEvent, type ClientHello, type ClientMessage } from "@megabrain/contracts";
+import { PageProgressEvent } from "../../shared/page-agent.js";
 import { withExtensions } from "../../shared/space-files.js";
 import { parseSpaceStreamKey, PERSONAL_STREAM_KEY, spaceStreamKey, ThreadMessageEvent } from "../../shared/spaces.js";
 import { backoffDelay } from "./backoff.js";
@@ -14,7 +15,7 @@ export interface ConnectionStatus {
 }
 export type SessionInvalidReason = "expired" | "revoked" | "unauthorized";
 
-export type GatewayMessage = ServerMessage | ThreadMessageEvent;
+export type GatewayMessage = ServerMessage | ThreadMessageEvent | PageProgressEvent;
 
 export interface GatewayThreadSubscription {
   readonly spaceId: string;
@@ -24,21 +25,21 @@ export interface GatewayThreadSubscription {
 
 export interface GatewayConnectionOptions {
   readonly url: string;
-  /** Токен берётся в момент подключения; без токена соединение не открывается. */
+  /** Token is fetched at connection time; connection is not opened without a token. */
   readonly token: () => string | undefined;
-  /** `client.hello` собирается в момент отправки: актуальные папки и инструменты. */
+  /** `client.hello` is assembled at send time with up-to-date folders and tools. */
   readonly hello: () => ClientHello;
   readonly cursor: CursorStore | MultiCursorStore;
-  /** Активные подписки тредов пространств для восстановления при открытии соединения. */
+  /** Active space thread subscriptions to restore when the connection opens. */
   readonly subscriptions?: () => readonly GatewayThreadSubscription[];
-  /** Обработка сообщения шлюза. Курсор события сохраняется после успешной обработки. */
+  /** Handle a gateway message. The event cursor is persisted after successful processing. */
   readonly onMessage: (m: GatewayMessage, streamKey: string) => void | Promise<void>;
-  /** Сообщение вне потока диалога (ответы `files.*`, `threads.*`): true — обработано, дальше не идёт. */
+  /** Out-of-band message (`files.*`, `threads.*` responses): true if handled and should not propagate further. */
   readonly onRaw?: (raw: unknown) => boolean;
   readonly onStatus?: (s: ConnectionStatus) => void;
-  /** Шлюз отклонил токен: переподключение прекращено (спека «Реакция на недействительную сессию»). */
+  /** Gateway rejected the token: reconnection stopped (spec "Reaction to invalid session"). */
   readonly onSessionInvalid?: (reason: SessionInvalidReason) => void;
-  /** Доверенный сертификат (только тесты и пилот со своим УЦ). */
+  /** Trusted certificate (only for tests and pilot deployments with a custom CA). */
   readonly ca?: string;
   readonly backoff?: { readonly baseMs?: number; readonly maxMs?: number };
 }
@@ -58,10 +59,10 @@ function resolveStreamKey(m: { streamKey?: unknown; spaceId?: unknown; threadId?
 }
 
 /**
- * Единственное соединение main со шлюзом: исходящий wss, `client.hello` → `stream.resume { cursor }` +
- * восстановление активных `space.subscribe { spaceId, threadId, cursor }`, переподключение с нарастающей
- * задержкой, повторно доставленные события не показываются второй раз в каждом потоке.
- * Входящих соединений клиент не принимает (спека `gateway-connection`).
+ * Single main-to-gateway connection: outbound wss, `client.hello` -> `stream.resume { cursor }` +
+ * restoration of active `space.subscribe { spaceId, threadId, cursor }`, exponential backoff reconnection,
+ * and per-stream deduplication of redelivered events.
+ * The client accepts no inbound connections (spec `gateway-connection`).
  */
 export class GatewayConnection {
   private ws: WebSocket | undefined;
@@ -70,7 +71,7 @@ export class GatewayConnection {
   private running = false;
   private status: ConnectionStatus = { state: "idle", attempt: 0 };
   private queue: Promise<void> = Promise.resolve();
-  /** Последние обработанные курсоры по `streamKey`: повтор после переподключения не показывается дважды. */
+  /** Last processed cursors keyed by `streamKey`: redeliveries after reconnect are not shown twice. */
   private readonly seenByStream = new Map<string, Set<string>>();
   private readonly cursorStore: MultiCursorStore;
 
@@ -86,7 +87,7 @@ export class GatewayConnection {
     return this.status.state === "online";
   }
 
-  /** Сбросить дедупликацию потока при повторном чтении истории треда в пустой локальный диалог. */
+  /** Reset stream deduplication when re-fetching thread history into an empty local conversation. */
   forgetStream(streamKey: string): void {
     this.seenByStream.delete(streamKey);
   }
@@ -98,7 +99,7 @@ export class GatewayConnection {
     this.connect();
   }
 
-  /** Закрыть соединение и прекратить переподключение (выход, отзыв сессии). */
+  /** Close connection and stop reconnecting (sign-out, session revocation). */
   stop(): void {
     this.running = false;
     clearTimeout(this.timer);
@@ -109,21 +110,21 @@ export class GatewayConnection {
     this.setStatus({ state: "idle", attempt: 0 });
   }
 
-  /** Отправить сообщение; false — соединения нет (реплика помечается неотправленной). */
+  /** Send a message; returns false if disconnected (message is marked unsent). */
   send(m: ClientMessage): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.status.state !== "online") return false;
     this.ws.send(JSON.stringify(m));
     return true;
   }
 
-  /** Отправить расширенное сообщение протокола (`space.subscribe`, `threads.*`, `user.message` в Space и др.). */
+  /** Send an extended protocol message (`space.subscribe`, `threads.*`, `user.message` in Space, etc.). */
   sendRaw(m: Record<string, unknown>): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.status.state !== "online") return false;
     this.ws.send(JSON.stringify(m));
     return true;
   }
 
-  /** Повторный `client.hello` при смене папок, политики или выключателя доступа к файлам. */
+  /** Re-send `client.hello` when folders, policy, or the file access toggle changes. */
   sendHello(): boolean {
     return this.send(this.o.hello());
   }
@@ -175,18 +176,22 @@ export class GatewayConnection {
       let raw: unknown;
       try {
         raw = JSON.parse(data.toString());
-        // Ответы `files.*`, `threads.*` и события доступа — в обработчики каналов.
+        // `files.*`, `threads.*` responses and access events go to channel handlers.
         if (this.o.onRaw?.(raw)) return;
         if ((raw as { type?: unknown } | null)?.type === "thread.message") {
           const tm = ThreadMessageEvent.safeParse(raw);
           if (!tm.success) return;
           parsed = withExtensions(tm.data, raw);
+        } else if ((raw as { type?: unknown } | null)?.type === "page.progress") {
+          const pp = PageProgressEvent.safeParse(raw);
+          if (!pp.success) return;
+          parsed = withExtensions(pp.data, raw);
         } else {
           parsed = withExtensions(ServerMessage.parse(raw), raw);
         }
       } catch {
-        // Сообщение вне контракта не обрабатывается. Исключение — `device.call` с неизвестным инструментом
-        // (например, `fs.write`): сервер получает отказ «инструмент не поддерживается», а не ждёт таймаута.
+        // Out-of-contract messages are ignored. Exception: `device.call` with an unknown tool
+        // (e.g., `fs.write`): the server gets an "unsupported tool" error instead of waiting for a timeout.
         const r = raw as { type?: unknown; callId?: unknown; tool?: unknown; spaceId?: unknown } | undefined;
         if (r?.type === "device.call" && typeof r.callId === "string" && r.callId.length > 0 && r.callId.length <= 200)
           this.send({
@@ -232,6 +237,18 @@ export class GatewayConnection {
       await this.o.onMessage(m, streamKey);
       this.remember(streamKey, m.cursor);
       await this.cursorStore.setFor(streamKey, m.cursor);
+      return;
+    }
+    if (m.type === "page.progress") {
+      if (m.cursor !== undefined) {
+        const seen = this.seenSet(streamKey);
+        if (seen.has(m.cursor)) return;
+        await this.o.onMessage(m, streamKey);
+        this.remember(streamKey, m.cursor);
+        await this.cursorStore.setFor(streamKey, m.cursor);
+      } else {
+        await this.o.onMessage(m, streamKey);
+      }
       return;
     }
     const streamed = StreamEvent.safeParse(m);

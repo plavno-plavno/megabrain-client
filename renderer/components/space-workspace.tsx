@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Bot, FolderKanban, MessageSquare, Plus, Users } from "lucide-react";
+import { AtSign, Bell, BellOff, Bot, FolderKanban, MessageSquare, Plus, Trash2, Users } from "lucide-react";
 import { emptyDialog } from "../../src/shared/dialog";
-import { spaceStreamKey } from "../../src/shared/spaces";
+import { computeOtherReadWatermark, spaceStreamKey, type ThreadNotifyMode } from "../../src/shared/spaces";
 import { api, type AttachmentEvent, type DialogState, type SpaceDetails, type SpaceRole, type ThreadSummary } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -22,13 +22,22 @@ function roleTitle(role: SpaceRole, t: ReturnType<typeof useT>): string {
   return t("Наблюдатель");
 }
 
-/** Рабочая область выбранного совместного пространства: треды, файлы, реестр агентов/MCP, участники. */
+function nextNotifyMode(m: ThreadNotifyMode | undefined): ThreadNotifyMode {
+  if (m === "mentions") return "muted";
+  if (m === "muted") return "all";
+  return "mentions";
+}
+
+/** Workspace for the selected shared space: threads, files, agent/MCP registry, members. */
 export function SpaceWorkspace({
   spaceId,
   online,
   dialogs,
   attachments,
   version = 0,
+  selfUserId,
+  targetThreadId,
+  onActiveThreadChange,
   onThreadLoaded,
   onRemoveAttachment,
   onSent,
@@ -38,6 +47,9 @@ export function SpaceWorkspace({
   dialogs: Readonly<Record<string, DialogState>>;
   attachments: readonly AttachmentEvent[];
   version?: number;
+  selfUserId?: string;
+  targetThreadId?: string;
+  onActiveThreadChange?: (spaceId: string, threadId: string | null) => void;
   onThreadLoaded: (streamKey: string, dialog: DialogState) => void;
   onRemoveAttachment: (id: string) => void;
   onSent: (streamKey: string) => void;
@@ -49,8 +61,12 @@ export function SpaceWorkspace({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [creatingThread, setCreatingThread] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
 
   const loadWorkspace = useCallback(() => {
     const seq = ++loadSeqRef.current;
@@ -68,23 +84,94 @@ export function SpaceWorkspace({
         if (seq !== loadSeqRef.current) return;
         if (r?.ok) {
           setThreads(r.value);
-          setActiveThreadId((prev) => (prev && r.value.some((th) => th.id === prev) ? prev : (r.value[0]?.id ?? null)));
+          setActiveThreadId((prev) => {
+            if (targetThreadId && r.value.some((th) => th.id === targetThreadId)) return targetThreadId;
+            return prev && r.value.some((th) => th.id === prev) ? prev : (r.value[0]?.id ?? null);
+          });
         } else if (r) {
           setError((prev) => prev ?? (r.error.message || t("Не удалось загрузить пространство.")));
         }
       });
-  }, [spaceId, t]);
+  }, [spaceId, t, targetThreadId]);
 
   useEffect(() => {
     setActiveThreadId(null);
     setThreads([]);
     setSpace(null);
+    setConfirmDeleteId(null);
+    setDeletingThreadId(null);
     setTab("threads");
   }, [spaceId]);
 
   useEffect(() => {
     if (online) loadWorkspace();
   }, [loadWorkspace, online, version]);
+
+  useEffect(() => {
+    if (!targetThreadId) return;
+    setTab("threads");
+    setActiveThreadId(targetThreadId);
+  }, [targetThreadId]);
+
+  useEffect(() => {
+    onActiveThreadChange?.(spaceId, tab === "threads" ? activeThreadId : null);
+  }, [activeThreadId, onActiveThreadChange, spaceId, tab]);
+
+  useEffect(() => {
+    const a = api();
+    if (!a?.onEvent) return;
+    return a.onEvent((e) => {
+      if (e.kind === "thread.activity" && e.event.spaceId === spaceId) {
+        const ev = e.event;
+        const isSelfAuthor = Boolean(selfUserId && ev.author.id === selfUserId);
+        const isSelfMentioned = Boolean(selfUserId && ev.mentionedUserIds.includes(selfUserId));
+        if (!threadsRef.current.some((th) => th.id === ev.threadId)) {
+          loadWorkspace();
+          return;
+        }
+        setThreads((prev) =>
+          prev.map((th) => {
+            if (th.id !== ev.threadId) return th;
+            const seq = Math.max(th.latestSeq ?? 0, ev.seq);
+            const readingNow =
+              tab === "threads" &&
+              activeThreadId === ev.threadId &&
+              (typeof document === "undefined" || (document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus())));
+            const nextLastRead = isSelfAuthor ? Math.max(th.lastReadSeq ?? 0, ev.seq) : (th.lastReadSeq ?? 0);
+            const nextUnread = isSelfAuthor || readingNow ? (th.unreadCount ?? 0) : Math.max(0, seq - nextLastRead);
+            const nextMentions = isSelfAuthor || readingNow ? (th.unreadMentions ?? 0) : (th.unreadMentions ?? 0) + (isSelfMentioned ? 1 : 0);
+            return {
+              ...th,
+              updatedAt: ev.ts,
+              messageCount: Math.max(th.messageCount, seq),
+              latestSeq: seq,
+              lastReadSeq: nextLastRead,
+              unreadCount: nextUnread,
+              unreadMentions: nextMentions,
+              lastPreview: ev.preview,
+            };
+          }),
+        );
+      } else if (e.kind === "thread.read_watermark" && e.event.spaceId === spaceId) {
+        const wm = e.event;
+        const other = computeOtherReadWatermark(selfUserId, wm.maxReadSeq, wm.maxReadByUser, wm.secondReadSeq);
+        setThreads((prev) =>
+          prev.map((th) => {
+            if (th.id !== wm.threadId) return th;
+            const isSelf = Boolean(selfUserId && wm.readerUserId === selfUserId);
+            const nextLastRead = isSelf ? Math.max(th.lastReadSeq ?? 0, wm.readerLastReadSeq) : (th.lastReadSeq ?? 0);
+            const latest = th.latestSeq ?? th.messageCount;
+            return {
+              ...th,
+              otherReadWatermark: Math.max(th.otherReadWatermark ?? 0, other),
+              lastReadSeq: nextLastRead,
+              ...(isSelf ? { unreadCount: Math.max(0, latest - nextLastRead), unreadMentions: 0 } : {}),
+            };
+          }),
+        );
+      }
+    });
+  }, [activeThreadId, loadWorkspace, selfUserId, spaceId, tab]);
 
   useEffect(() => {
     if (!activeThreadId || !online) return;
@@ -123,6 +210,29 @@ export function SpaceWorkspace({
       setError(err instanceof Error ? err.message : t("Не удалось создать тред."));
     } finally {
       setCreatingThread(false);
+    }
+  };
+
+  const deleteThread = async (threadId: string) => {
+    if (deletingThreadId || !online) return;
+    setDeletingThreadId(threadId);
+    setError(null);
+    try {
+      const res = await api()?.deleteThread({ spaceId, threadId });
+      if (res?.ok) {
+        setThreads((prev) => {
+          const next = prev.filter((x) => x.id !== threadId);
+          setActiveThreadId((curr) => (curr === threadId ? (next[0]?.id ?? null) : curr));
+          return next;
+        });
+        setConfirmDeleteId((curr) => (curr === threadId ? null : curr));
+      } else {
+        setError(res?.error.message || t("Не удалось удалить тред."));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Не удалось удалить тред."));
+    } finally {
+      setDeletingThreadId(null);
     }
   };
 
@@ -253,23 +363,123 @@ export function SpaceWorkspace({
                     {t("Нет тредов")}
                   </p>
                 ) : (
-                  threads.map((th) => (
-                    <button
-                      key={th.id}
-                      type="button"
-                      data-testid="thread-item"
-                      data-thread-id={th.id}
-                      aria-current={activeThreadId === th.id ? "true" : undefined}
-                      onClick={() => setActiveThreadId(th.id)}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-sm transition-colors",
-                        activeThreadId === th.id ? "bg-accent text-white" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
-                      )}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{th.title}</span>
-                      {th.messageCount > 0 ? <span className="shrink-0 text-[11px] text-muted-foreground">{th.messageCount}</span> : null}
-                    </button>
-                  ))
+                  threads.map((th) =>
+                    confirmDeleteId === th.id && canCreateThread ? (
+                      <div
+                        key={th.id}
+                        data-testid="thread-delete-box"
+                        className="flex flex-col gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 p-2 text-xs"
+                      >
+                        <span className="truncate font-medium text-red-200">{th.title}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingThreadId === th.id || !online}
+                            data-testid="thread-delete-confirm"
+                            onClick={() => void deleteThread(th.id)}
+                            className="rounded-md bg-red-500/80 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-500 disabled:opacity-40"
+                          >
+                            {t("Удалить")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingThreadId === th.id}
+                            data-testid="thread-delete-cancel"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+                          >
+                            {t("Отмена")}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div key={th.id} className="group flex items-center gap-1">
+                        <button
+                          type="button"
+                          data-testid="thread-item"
+                          data-thread-id={th.id}
+                          aria-current={activeThreadId === th.id ? "true" : undefined}
+                          onClick={() => setActiveThreadId(th.id)}
+                          className={cn(
+                            "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-sm transition-colors",
+                            activeThreadId === th.id ? "bg-accent text-white" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
+                          )}
+                        >
+                          <span className={cn("min-w-0 flex-1 truncate", (th.unreadCount ?? 0) > 0 && activeThreadId !== th.id && "font-semibold text-foreground")}>
+                            {th.title}
+                          </span>
+                          {(th.unreadMentions ?? 0) > 0 ? (
+                            <span
+                              data-testid="thread-mentions"
+                              className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                            >
+                              @
+                            </span>
+                          ) : null}
+                          {(th.unreadCount ?? 0) > 0 ? (
+                            <span
+                              data-testid="thread-unread"
+                              className={cn(
+                                "shrink-0 min-w-[18px] rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums",
+                                th.notifyMode === "muted" ? "bg-muted text-muted-foreground" : "bg-sky-500 text-white",
+                              )}
+                            >
+                              {th.unreadCount}
+                            </span>
+                          ) : th.messageCount > 0 ? (
+                            <span className="shrink-0 text-[11px] text-muted-foreground">{th.messageCount}</span>
+                          ) : null}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!online}
+                          data-testid="thread-notify-mode"
+                          data-mode={th.notifyMode ?? "all"}
+                          aria-label={t("Режим уведомлений")}
+                          title={
+                            th.notifyMode === "muted"
+                              ? t("Уведомления: выключены")
+                              : th.notifyMode === "mentions"
+                                ? t("Уведомления: только @упоминания")
+                                : t("Уведомления: все сообщения")
+                          }
+                          onClick={() => {
+                            const nextMode = nextNotifyMode(th.notifyMode);
+                            setThreads((prev) => prev.map((x) => (x.id === th.id ? { ...x, notifyMode: nextMode } : x)));
+                            void api()?.setThreadNotifyMode?.({ spaceId, threadId: th.id, mode: nextMode });
+                          }}
+                          className={cn(
+                            "shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground disabled:opacity-40",
+                            th.notifyMode && th.notifyMode !== "all" ? "opacity-90" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                          )}
+                        >
+                          {th.notifyMode === "muted" ? (
+                            <BellOff className="h-3.5 w-3.5" />
+                          ) : th.notifyMode === "mentions" ? (
+                            <AtSign className="h-3.5 w-3.5 text-sky-300" />
+                          ) : (
+                            <Bell className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        {canCreateThread ? (
+                          <button
+                            type="button"
+                            disabled={!online || deletingThreadId !== null}
+                            data-testid="thread-delete"
+                            aria-label={t("Удалить тред")}
+                            title={t("Удалить тред")}
+                            onClick={() => setConfirmDeleteId(th.id)}
+                            className={cn(
+                              "shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-red-500/15 hover:text-red-300 disabled:opacity-40",
+                              activeThreadId === th.id ? "opacity-75 group-hover:opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                            )}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+                    ),
+                  )
                 )}
               </div>
             </aside>
@@ -280,6 +490,27 @@ export function SpaceWorkspace({
                   threadId={currentThread.id}
                   threadTitle={currentThread.title}
                   spaceRole={space.role}
+                  selfUserId={selfUserId}
+                  latestSeq={currentThread.latestSeq ?? currentThread.messageCount}
+                  lastReadSeq={currentThread.lastReadSeq}
+                  otherReadWatermark={currentThread.otherReadWatermark}
+                  unreadMentions={currentThread.unreadMentions}
+                  onMarkedRead={(seq) =>
+                    setThreads((prev) =>
+                      prev.map((x) => {
+                        if (x.id !== currentThread.id) return x;
+                        const nextLastRead = Math.max(x.lastReadSeq ?? 0, seq);
+                        const latest = Math.max(x.latestSeq ?? x.messageCount, seq);
+                        return {
+                          ...x,
+                          lastReadSeq: nextLastRead,
+                          latestSeq: latest,
+                          unreadCount: Math.max(0, latest - nextLastRead),
+                          unreadMentions: 0,
+                        };
+                      }),
+                    )
+                  }
                   members={space.members}
                   agents={space.agents}
                   dialog={currentDialog}

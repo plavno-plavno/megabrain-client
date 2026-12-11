@@ -87,7 +87,7 @@ describe("SpaceRosterPage и SpaceMembersPage", () => {
     await waitFor(() => expect(removeSpaceMember).toHaveBeenCalledWith({ spaceId: "spc_1", userId: "user:7" }));
     expect(screen.getAllByTestId("member-row")).toHaveLength(1);
 
-    // Не-владелец видит только список без форм управления.
+    // Non-owners see only the list without management controls.
     rerender(<SpaceMembersPage spaceId="spc_1" role="editor" members={members} onUpdated={onUpdated} />);
     expect(screen.queryByTestId("member-add-form")).toBeNull();
     expect(screen.queryByTestId("member-role-select")).toBeNull();
@@ -125,7 +125,7 @@ describe("SpaceRosterPage и SpaceMembersPage", () => {
     };
     const { rerender } = render(<SpaceMembersPage spaceId="spc_1" role="owner" members={members} onUpdated={onUpdated} />);
 
-    // 1. Поиск по имени из выпадающих подсказок.
+    // 1. Name search from dropdown suggestions.
     fireEvent.change(screen.getByTestId("member-add-id"), { target: { value: "Анна" } });
     const suggestion = await screen.findByTestId("member-suggestion");
     expect(suggestion.textContent).toContain("Москва / Продажи");
@@ -134,7 +134,7 @@ describe("SpaceRosterPage и SpaceMembersPage", () => {
 
     await waitFor(() => expect(addSpaceMember).toHaveBeenCalledWith({ spaceId: "spc_1", subjectType: "user", subjectId: "user:47", role: "editor" }));
 
-    // 2. Каталог: навигация Москва -> ИТ -> добавление Олега Смирнова.
+    // 2. Directory: navigate Moscow -> IT -> add Oleg Smirnov.
     fireEvent.click(screen.getByTestId("member-catalog-btn"));
     expect(screen.getByTestId("member-catalog-modal")).toBeTruthy();
 

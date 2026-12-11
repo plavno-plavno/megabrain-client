@@ -1,6 +1,6 @@
 /**
- * Очередь окна согласования (задачи 5.1–5.3, 9.2): запросы сервера (`approval.request`) и согласие на отправку
- * файла (`fs.upload`). Окно показывает первый запрос очереди; содержимое формирует main из фактических аргументов.
+ * Approval window queue (tasks 5.1–5.3, 9.2): server requests (`approval.request`) and file upload
+ * consent (`fs.upload`). The window displays the first queued request; main builds the content from actual arguments.
  */
 import type { ApprovalView } from "../shared/ui.js";
 import type { Approval } from "../shared/dialog.js";
@@ -9,9 +9,9 @@ import type { UploadConsent } from "./device/pipeline.js";
 type Item = { readonly view: ApprovalView; readonly decide: (approve: boolean) => boolean; readonly dismiss?: () => void };
 
 export interface ApprovalWindow {
-  /** Показать окно (или обновить содержимое открытого). */
+  /** Show the window (or update the content if already open). */
   show(): void;
-  /** Закрыть окно. */
+  /** Close the window. */
   close(): void;
 }
 
@@ -37,7 +37,7 @@ export class ApprovalQueue {
     return this.items.length;
   }
 
-  /** Запрос сервера: окно открывается сразу. */
+  /** Server request: opens the window immediately. */
   addServer(a: Approval): void {
     if (this.opts?.canDecide && !this.opts.canDecide(a)) return;
     if (this.items.some((i) => i.view.requestId === a.requestId)) return;
@@ -68,7 +68,7 @@ export class ApprovalQueue {
     this.win.show();
   }
 
-  /** Согласие на отправку файла: до открытия файла; закрытое окно — отказ. */
+  /** File upload consent: before opening the file; closing the window denies the request. */
   askUpload(c: UploadConsent, signal: AbortSignal): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const requestId = `upload:${c.callId}`;
@@ -94,7 +94,7 @@ export class ApprovalQueue {
     });
   }
 
-  /** Решение пользователя по текущему запросу. Повторное решение по тому же запросу не отправляется. */
+  /** User decision for the current request. Duplicate decisions for the same request are not sent. */
   decide(decision: "approve" | "reject"): boolean {
     const item = this.items[0];
     if (!item) return false;
@@ -103,21 +103,21 @@ export class ApprovalQueue {
     return ok;
   }
 
-  /** Окно закрыто пользователем без решения: запрос сервера остаётся ожидающим, согласие на отправку — отказ. */
+  /** Window closed by the user without a decision: server requests remain pending, upload consents are denied. */
   windowClosed(): void {
     for (const i of [...this.items]) if (i.dismiss) i.dismiss();
-    // Запросы сервера остаются в очереди ленты (их можно открыть снова из диалога), окно скрыто.
+    // Server requests remain in the feed queue (can be reopened from the conversation); window is hidden.
     this.items.splice(0, this.items.length, ...this.items.filter((i) => i.view.kind === "upload"));
   }
 
-  /** Повторно открыть ожидающий запрос сервера из ленты. */
+  /** Reopen a pending server request from the feed. */
   reopen(a: Approval): void {
     if (this.opts?.canDecide && !this.opts.canDecide(a)) return;
     this.addServer(a);
     this.win.show();
   }
 
-  /** Запрос снят (решён на другом устройстве, отменён, истёк). */
+  /** Request resolved or withdrawn (decided on another device, cancelled, expired). */
   remove(requestId: string): void {
     const i = this.items.findIndex((x) => x.view.requestId === requestId);
     if (i !== -1) this.items.splice(i, 1);

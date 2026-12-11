@@ -10,6 +10,7 @@
 | **исполнитель** (`src/executor`, `utilityProcess`) | Файловые операции и извлечение текста из PDF/DOCX/XLSX; повторная проверка пути | Токена, сети, переменных окружения main |
 | **renderer** (`renderer`, Next.js статическим экспортом, shadcn/ui, Tailwind v4) | Только интерфейс | Node.js, файловой системы, токена; `sandbox`, `contextIsolation`, CSP без `unsafe-inline` |
 | **окно согласования** (renderer со своим preload) | Показывает фактические параметры `approval.request` и принимает решение пользователя | Доступа к диалогу и остальным методам |
+| **предпросмотр HTML** (`WebContentsView`, схема `agent-page://<previewId>`) | Отрисовывает автономные HTML-артефакты и HTML-файлы пространства в правой 60% сплит-панели без `<iframe>` | Сети (`webRequest` + строгая ответная CSP), персистентного хранилища, Node.js, `window.megabrain` и IPC главного окна (`page-preview-preload.ts` не вызывает `contextBridge`) |
 
 Интерфейс отдаётся по собственной схеме `app://ui`, а не с `file://` и не с локального порта. CSP: `default-src 'none'`; скрипты — только из сборки и встроенные скрипты Next.js по хэшам (`renderer/out/csp.json`, считается при сборке скриптом `scripts/csp-hashes.mjs`); стили — только файлы сборки. Навигация за пределы `app://ui`, новые окна и `webview` запрещены; внешние `http(s)`-ссылки открываются в системном браузере.
 
@@ -50,6 +51,12 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `createThread` | `threads.create` | Создать тред в совместном пространстве |
 | `openThread` | `threads.open` | Открыть тред пространства и подписаться на его поток (`space.subscribe`) |
 | `closeThread` | `threads.close` | Закрыть подписку на поток треда (`space.unsubscribe`) |
+| `deleteThread` | `threads.delete` | Удалить (архивировать) тред совместного пространства и отменить его активные запуски |
+| `syncUnread` | `spaces.unreadSync` | Синхронизировать актуальные счётчики непрочитанных сообщений и `@упоминаний` по всем пространствам |
+| `markThreadRead` | `threads.markRead` | Отметить тред прочитанным до `seq` и обновить `Top-2 Watermark` |
+| `listThreadReaders` | `threads.readers` | Получить список участников, прочитавших сообщение треда не ниже указанного `seq` |
+| `setThreadNotifyMode` | `threads.setNotifyMode` | Переключить режим уведомлений треда (`all`, `mentions`, `muted`) |
+| `setActiveView` | `ui.setActiveView` | Сообщить main-процессу текущий экран, открытый Space/тред и фокус окна |
 | `pinArtifact` | `artifacts.pin` | Закрепить или открепить итоговый артефакт в пространстве |
 | `cancelTask` | `task.cancel` | Остановить задачу (`task.cancel`) |
 | `pickFolder` | `roots.pick` | Открыть папку: системный диалог открывает main, путь строкой не принимается |
@@ -67,6 +74,16 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `getLanguage` | `settings.getLanguage` | Язык интерфейса `{language, rtl}`: из профиля cortex, до входа — последний известный или язык ОС; смена приходит событием `language` |
 | `openApproval` | `approval.open` | Показать ожидающий запрос согласования в окне согласования |
 | `openLink` | `link.open` | Открыть ссылку из диалога во внешнем браузере (только `http`/`https`) |
+| `openPagePreview` | `pagePreview.open` | Скачать HTML (до 10 МБ), проверить SHA-256 и открыть изолированный `WebContentsView` по схеме `agent-page://` |
+| `setPagePreviewBounds` | `pagePreview.setBounds` | Синхронизировать DIP-границы нативного `WebContentsView` с правой 60% сплит-панелью |
+| `setPagePreviewVisible` | `pagePreview.setVisible` | Скрыть или показать нативный слой HTML-предпросмотра при смене режима или открытии модального окна |
+| `reloadPagePreview` | `pagePreview.reload` | Пересоздать изолированную сессию HTML-предпросмотра из верифицированных байт в памяти после сбоя |
+| `focusPagePreview` | `pagePreview.focus` | Передать клавиатурный фокус внутрь активного `WebContentsView` |
+| `closePagePreview` | `pagePreview.close` | Закрыть активный `WebContentsView`, освободить сессию и буфер HTML |
+| `readPageSource` | `pagePreview.readSource` | Получить UTF-8 исходник HTML (до 10 МБ) для редактора «Код» |
+| `readPageReport` | `pagePreview.readReport` | Скачать (до 2 МБ) и провалидировать сопроводительный отчёт проверки `.report.json` |
+| `openPageInBrowser` | `pagePreview.openInBrowser` | После явного подтверждения (`confirmed: true`) записать временную `.html`-копию и открыть её в системном браузере |
+| `readPageThumbnail` | `pagePreview.readThumbnail` | Скачать растровую миниатюру прогресса (PNG/JPEG/WebP до 512 КБ, без SVG) и вернуть `data:` URI |
 | `onEvent` | `ui.event` (main → renderer) | Подписка на события диалога и состояния |
 
 ### window.megabrainApproval (только окно согласования)
@@ -110,5 +127,6 @@ main и исполнитель обмениваются сообщениями `
 | Отзыв сессии или устройства | Без повторных подключений; токен удаляется; идущие локальные вызовы прерываются, новые не исполняются | `test/int/core.test.ts`, `test/e2e/flows.e2e.ts` |
 | Клиент — единственный исполнитель политики устройства | Политику применяет main; модифицированный клиент может её обойти, поэтому сервер не полагается на неё: отзыв устройства и права на инструменты проверяет core | вне клиента |
 | Неподписанные сборки | Только внутренний пилот; подписание и автообновление — этап 3 | — |
+| Недоверенный HTML-артефакт в предпросмотре (сеть, хранилище, IPC, диалоги, зависания) | Изолированный `WebContentsView` с новой in-memory сессией `session.fromPartition` и схемой `agent-page://<previewId>`, без `<iframe>` и без ослабления CSP `app://ui`; 100% блок сети (`webRequest` + ответная CSP), запрет разрешений/`window.open`/навигации/скачиваний, подавление `beforeunload` и JS-диалогов через CDP, сторож `__sandboxTick` + `render-process-gone`, минимальный preload без `contextBridge`, проверка SHA-256 и лимита 10 МБ | `src/main/page-preview.test.ts`, `src/shared/ipc.test.ts`, `test/e2e/page-preview.e2e.ts` |
 
 Остаточные риски этапа 1: исполнитель делает единственный сетевой запрос — `PUT` по временной ссылке загрузки из `fs.upload` (после согласия пользователя), поэтому полностью без сети он не работает; журнал операций хранится в профиле открытым текстом (пути и итоги, без содержимого); полная модель угроз — до этапа 2.

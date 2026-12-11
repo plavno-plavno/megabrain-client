@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { buildCsp } from "./csp.js";
 
-/** Схема, по которой main отдаёт статический экспорт renderer'а — не `file://` и не локальный HTTP-порт (design, решение 10). */
+/** Scheme used by main to serve the static renderer export — not `file://` and not a local HTTP port (design, decision 10). */
 export const APP_SCHEME = "app";
 export const APP_HOST = "ui";
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
@@ -21,11 +21,11 @@ const TYPES: Record<string, string> = {
 };
 
 export interface StaticSite {
-  /** Ответ на запрос `app://ui/...`; null — файла нет. */
+  /** Response for `app://ui/...` requests; null if the file does not exist. */
   serve(url: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer | string }>;
 }
 
-/** Раздаёт файлы только из каталога сборки; выход за его пределы и чужой хост — 404. */
+/** Serves files only from the build directory; path traversal and foreign hosts return 404. */
 export async function staticSite(root: string): Promise<StaticSite> {
   const hashes = JSON.parse(await readFile(join(root, "csp.json"), "utf8").catch(() => "{}")) as Record<string, string[]>;
   const all = [...new Set(Object.values(hashes).flat())];

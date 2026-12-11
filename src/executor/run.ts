@@ -6,7 +6,7 @@ import { ToolError, TOOLS } from "./tools.js";
 
 const running = new Map<string, AbortController>();
 
-/** Исполнение одного запроса с таймаутом и прерыванием (задача 8.3). */
+/** Execute a single request with timeout and abort support (task 8.3). */
 export async function runTool(m: RunRequest): Promise<ExecutorResponse> {
   const started = Date.now();
   const ac = new AbortController();

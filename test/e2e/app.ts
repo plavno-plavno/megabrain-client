@@ -9,16 +9,20 @@ export interface LaunchedApp {
   readonly userData: string;
 }
 
-/** Запуск собранного приложения (`pnpm build`) с отдельным профилем. */
+/** Launch the built application (`pnpm build`) with an isolated profile. */
 export async function launchApp(env: Record<string, string> = {}, userData = mkdtempSync(join(tmpdir(), "mb-e2e-"))): Promise<LaunchedApp> {
+  const headlessOzone =
+    process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
+      ? ["--ozone-platform=headless", "--disable-gpu", "--screen-info={1280x800}"]
+      : [];
   const app = await electron.launch({
-    // Язык ОС — русский: до входа клиент берёт язык ОС, а тесты сверяют русские строки.
-    args: [".", "--lang=ru"],
+    // OS language is Russian: before sign-in the client uses the OS language, and tests assert Russian strings.
+    args: [".", "--lang=ru", ...headlessOzone],
     env: {
       ...process.env,
       MB_E2E: "1",
       MB_USER_DATA: userData,
-      // Машины разработчиков с Ubuntu 24 не дают песочнице Chromium user namespaces без setuid chrome-sandbox.
+      // Ubuntu 24 dev machines disallow Chromium sandbox user namespaces without setuid chrome-sandbox.
       ...(process.env.MB_KEEP_OS_SANDBOX ? {} : { ELECTRON_DISABLE_SANDBOX: "1" }),
       ...env,
     } as Record<string, string>,

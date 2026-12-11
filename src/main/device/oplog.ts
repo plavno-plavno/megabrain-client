@@ -1,6 +1,6 @@
 /**
- * Локальный журнал операций (задачи 7.5, 8.9): время, инструмент, путь, итог, причина отказа, длительность.
- * Содержимого файлов, аргументов поиска и ссылок загрузки здесь нет. Хранится в профиле, ограничен по числу записей.
+ * Local operation audit log (tasks 7.5, 8.9): timestamp, tool, path, outcome, denial reason, duration.
+ * Contains no file contents, search arguments, or download links. Stored in profile, capped by entry count.
  */
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -8,7 +8,7 @@ export interface OpEntry {
   readonly at: string;
   readonly callId: string;
   readonly tool: string;
-  /** Папка и путь относительно неё; null — путь не указан или отклонён до разбора. */
+  /** Folder and relative path within it; null if path is omitted or rejected before parsing. */
   readonly root?: string;
   readonly path?: string;
   readonly outcome: "ok" | "error";
@@ -32,7 +32,7 @@ export function memoryOpLog(max = 5000): OpLog {
   };
 }
 
-/** Журнал в файле JSON Lines (права 0600); при превышении предела файл перезаписывается последними записями. */
+/** JSON Lines log file (mode 0600); when the limit is exceeded, the file is rewritten with the latest entries. */
 export function fileOpLog(file: string, max = 5000): OpLog {
   const read = (): OpEntry[] =>
     existsSync(file)

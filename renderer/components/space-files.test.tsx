@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MegabrainApi, SpaceFileView } from "@/lib/api";
-import { SpaceFilesPage } from "./space-files";
+import { ArtifactCard, SpaceFilesPage } from "./space-files";
 
 const sampleFiles: SpaceFileView[] = [
   {
@@ -141,5 +141,93 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     fireEvent.click(openButtons[0]!);
     expect(openSpaceFile).toHaveBeenCalledWith("inbox/contract.pdf", "spc_1");
     expect(screen.queryByTestId("file-preview-pane")).toBeNull();
+  });
+
+  it("page-generation-progress: Отображение типа страницы и бейджа статуса проверки в карточке артефакта", () => {
+    const onOpen = vi.fn();
+    const onSave = vi.fn();
+    render(
+      <ArtifactCard
+        title="Презентация Q4"
+        path="artifacts/page-builder/r1/deck.html"
+        page={{
+          sha256: "a".repeat(64),
+          status: "passed_with_warnings",
+          electron: "45.7.0",
+          reportPath: "artifacts/page-builder/r1/deck.report.json",
+          kind: "presentation",
+        }}
+        onOpen={onOpen}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByTestId("artifact-page-kind").textContent).toBe("Презентация");
+    expect(screen.getByTestId("artifact-page-status").dataset.status).toBe("passed_with_warnings");
+    expect(screen.getByTestId("artifact-open")).toBeTruthy();
+    expect(screen.getByTestId("artifact-save")).toBeTruthy();
+
+    // Clicking the card opens preview; clicking Save does not also trigger Open.
+    fireEvent.click(screen.getByTestId("artifact"));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("artifact-save"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("автообнаруживает парный .report.json для HTML-файла в artifacts/ при открытии из SpaceFilesPage", async () => {
+    const openPagePreview = vi.fn(async () => ({
+      ok: true as const,
+      value: { previewId: "p-0123456789abcdef", electronVersion: "45.7.0", sha256: "b".repeat(64), bytes: 1024 },
+    }));
+    const readPageReport = vi.fn(async () => ({
+      ok: true as const,
+      value: { status: "passed" as const, kind: "dashboard", build: { electron: "45.7.0" } },
+    }));
+    const setPagePreviewBounds = vi.fn(async () => true);
+    const setPagePreviewVisible = vi.fn(async () => true);
+    const closePagePreview = vi.fn(async () => true);
+
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace: async () => ({
+        ok: true,
+        value: [
+          {
+            path: "artifacts/page-builder/r1/dash.html",
+            size: 1024,
+            mediaType: "text/html",
+            createdAt: "2026-12-11T10:00:00Z",
+            author: { user: "user:1", agent: "page-builder" },
+          },
+          {
+            path: "artifacts/page-builder/r1/dash.report.json",
+            size: 512,
+            mediaType: "application/json",
+            createdAt: "2026-12-11T10:00:01Z",
+            author: { user: "user:1", agent: "page-builder" },
+          },
+        ],
+      }),
+      openPagePreview,
+      readPageReport,
+      setPagePreviewBounds,
+      setPagePreviewVisible,
+      closePagePreview,
+      onEvent: () => () => undefined,
+    };
+
+    render(<SpaceFilesPage online spaceId="spc_1" spaceRole="editor" />);
+    const openButtons = await screen.findAllByTestId("space-open");
+    fireEvent.click(openButtons[0]!);
+
+    await waitFor(() =>
+      expect(openPagePreview).toHaveBeenCalledWith({
+        path: "artifacts/page-builder/r1/dash.html",
+        spaceId: "spc_1",
+        reportPath: "artifacts/page-builder/r1/dash.report.json",
+      }),
+    );
+    expect(screen.getByTestId("html-mode-report")).toBeTruthy();
+    expect(await screen.findByTestId("html-status-badge")).toBeTruthy();
   });
 });

@@ -1,6 +1,6 @@
 /**
- * Извлечение текста из документов в процессе исполнителя (задача 8.7): PDF, DOCX, XLSX и текстовые форматы.
- * Документы — недоверенные данные: разбор идёт только здесь, без токена и сети; время ограничивает вызывающий.
+ * Document text extraction in the executor process (task 8.7): PDF, DOCX, XLSX, and text formats.
+ * Documents are untrusted data: parsing runs only here, without a token or network access; timeout is enforced by the caller.
  */
 import { extname } from "node:path";
 
@@ -45,7 +45,7 @@ export class UnsupportedFormatError extends Error {}
 
 export const extOf = (p: string) => extname(p).slice(1).toLowerCase();
 
-/** Двоичный ли буфер: NUL-байты в начале — признак не текстового файла. */
+/** Whether the buffer is binary: leading NUL bytes indicate a non-text file. */
 export function looksBinary(head: Buffer): boolean {
   const n = Math.min(head.length, 8192);
   for (let i = 0; i < n; i += 1) if (head[i] === 0) return true;

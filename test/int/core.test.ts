@@ -104,7 +104,7 @@ describe("ядро main: сессия + соединение + лента", () =
     expect(events.some((e) => e.kind === "dialog.reset")).toBe(true);
     const n = gw.received.length;
     await new Promise((r) => setTimeout(r, 200));
-    expect(gw.received.length).toBe(n); // повторных подключений нет
+    expect(gw.received.length).toBe(n); // no reconnects
   });
 
   it("conversation: Реплика при активном соединении — user.message уходит, реплика в ленте отправлена", async () => {

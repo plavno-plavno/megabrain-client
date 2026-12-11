@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Infinite Loop Hang</title>
+  </head>
+  <body>
+    <h1>Hanging Page</h1>
+    <script>
+      window.__spinCount = 0;
+      setTimeout(() => {
+        for (;;) {
+          window.__spinCount = (window.__spinCount + 1) | 0;
+          if (window.__spinCount === -999999999) break;
+        }
+      }, 150);
+    </script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MegabrainApi } from "@/lib/api";
+import type { MegabrainApi, UiEvent } from "@/lib/api";
+import { PagePreviewOcclusionProvider } from "./page-preview-occlusion";
 import { FilePreviewPane } from "./markdown-preview";
 
 describe("FilePreviewPane (CodeMirror 6 split editor)", () => {
@@ -79,5 +80,314 @@ describe("FilePreviewPane (CodeMirror 6 split editor)", () => {
     expect(editorHost.getAttribute("data-language")).toBe("Plain Text");
     expect(editorRoot.textContent).toContain("line 1");
     expect(screen.queryByTestId("editor-mode-preview")).toBeNull();
+  });
+});
+
+describe("FilePreviewPane (HTML isolated split preview)", () => {
+  afterEach(() => {
+    cleanup();
+    delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
+  });
+
+  function setupHtmlApi(overrides: Partial<MegabrainApi> = {}) {
+    let listener: ((e: UiEvent) => void) | undefined;
+    const openPagePreview = vi.fn(async () => ({
+      ok: true as const,
+      value: { previewId: "p-0123456789abcdef", electronVersion: "45.7.0", sha256: "a".repeat(64), bytes: 2048 },
+    }));
+    const setPagePreviewBounds = vi.fn(async () => true);
+    const setPagePreviewVisible = vi.fn(async () => true);
+    const reloadPagePreview = vi.fn(async () => true);
+    const focusPagePreview = vi.fn(async () => true);
+    const closePagePreview = vi.fn(async () => true);
+    const readPageSource = vi.fn(async () => ({
+      ok: true as const,
+      value: { text: "<!doctype html><html><body><h1>Slide 1</h1></body></html>", bytes: 57, editable: true },
+    }));
+    const readPageReport = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        status: "passed_with_warnings" as const,
+        kind: "presentation",
+        iterations: 2,
+        maxIterations: 3,
+        build: { electron: "45.7.0", bytes: 2048 },
+        checks: { errors: 0, warnings: 1, viewports: [{ name: "desktop", width: 1280, height: 720, pass: true }] },
+        behave: { pass: true, passed: 1, failed: 0, scenarios: [{ name: "Next slide", pass: true }] },
+        visual: { overall: 4.4, pass: true },
+      },
+    }));
+    const openPageInBrowser = vi.fn(async () => ({ ok: true as const, value: undefined }));
+    const saveSpaceFile = vi.fn(async () => ({ ok: true as const, value: true }));
+    const writeSpaceText = vi.fn(async (p: string, content: string) => ({
+      ok: true as const,
+      value: { path: p, size: content.length, mediaType: "text/html; charset=utf-8", createdAt: "2026-12-11T10:00:00Z", author: { user: "user:1" } },
+    }));
+    const onEvent = vi.fn((l: (e: UiEvent) => void) => {
+      listener = l;
+      return () => {
+        if (listener === l) listener = undefined;
+      };
+    });
+
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      openPagePreview,
+      setPagePreviewBounds,
+      setPagePreviewVisible,
+      reloadPagePreview,
+      focusPagePreview,
+      closePagePreview,
+      readPageSource,
+      readPageReport,
+      openPageInBrowser,
+      saveSpaceFile,
+      writeSpaceText,
+      onEvent,
+      ...overrides,
+    };
+
+    return {
+      openPagePreview,
+      setPagePreviewBounds,
+      setPagePreviewVisible,
+      reloadPagePreview,
+      focusPagePreview,
+      closePagePreview,
+      readPageSource,
+      readPageReport,
+      openPageInBrowser,
+      saveSpaceFile,
+      writeSpaceText,
+      emit: (e: UiEvent) => act(() => listener?.(e)),
+    };
+  }
+
+  const pageMeta = {
+    sha256: "a".repeat(64),
+    status: "passed_with_warnings" as const,
+    electron: "45.7.0",
+    reportPath: "artifacts/page-builder/r1/deck.report.json",
+    kind: "presentation",
+  };
+
+  it("html-page-preview: Открытие HTML-предпросмотра в правой сплит-панели и Встроенный отчёт проверки без модального окна", async () => {
+    const mocks = setupHtmlApi();
+    const { container } = render(
+      <div className="flex h-full">
+        <div className="flex-1" data-testid="left-chat">
+          Чат слева
+        </div>
+        <FilePreviewPane path="artifacts/page-builder/r1/deck.html" spaceId="spc_1" page={pageMeta} onClose={vi.fn()} />
+      </div>,
+    );
+
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(screen.getByTestId("left-chat")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector(".fixed.inset-0")).toBeNull();
+
+    await waitFor(() =>
+      expect(mocks.openPagePreview).toHaveBeenCalledWith({
+        path: "artifacts/page-builder/r1/deck.html",
+        spaceId: "spc_1",
+        expectedSha256: pageMeta.sha256,
+        reportPath: pageMeta.reportPath,
+      }),
+    );
+
+    expect(screen.getByTestId("html-status-badge").dataset.status).toBe("passed_with_warnings");
+
+    // Switch to inline Report view inside the same 60% right split pane (no dialog / modal).
+    fireEvent.click(screen.getByTestId("html-mode-report"));
+    expect(await screen.findByTestId("page-report-view")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector(".fixed.inset-0")).toBeNull();
+    await waitFor(() =>
+      expect(mocks.setPagePreviewVisible).toHaveBeenCalledWith({ previewId: "p-0123456789abcdef", visible: false }),
+    );
+  });
+
+  it("html-page-preview: Переключение между живым просмотром и исходным кодом", async () => {
+    const mocks = setupHtmlApi();
+    render(<FilePreviewPane path="artifacts/page-builder/r1/deck.html" page={pageMeta} canEdit onClose={vi.fn()} />);
+
+    await waitFor(() => expect(mocks.openPagePreview).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("html-mode-source"));
+
+    const editorHost = await screen.findByTestId("code-editor");
+    expect(editorHost.getAttribute("data-language")).toBe("HTML");
+    // Verified artifact source stays strictly read-only even when canEdit is true.
+    expect(editorHost.getAttribute("data-readonly")).toBe("true");
+    expect(screen.queryByTestId("editor-save-space")).toBeNull();
+
+    // Switching back restores live preview visibility.
+    fireEvent.click(screen.getByTestId("html-mode-preview"));
+    await waitFor(() =>
+      expect(mocks.setPagePreviewVisible).toHaveBeenLastCalledWith({ previewId: "p-0123456789abcdef", visible: true }),
+    );
+  });
+
+  it("html-page-preview: Недоступный или повреждённый .report.json не ломает предпросмотр", async () => {
+    setupHtmlApi({
+      readPageReport: vi.fn(async () => ({ ok: false as const, error: { code: "invalid_report", message: "corrupted" } })),
+    });
+    render(<FilePreviewPane path="artifacts/page-builder/r1/deck.html" page={pageMeta} onClose={vi.fn()} />);
+
+    expect(await screen.findByTestId("html-preview-host")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("html-mode-report"));
+    expect(await screen.findByTestId("page-report-error")).toBeTruthy();
+
+    // Preview and Source still work fine.
+    fireEvent.click(screen.getByTestId("html-mode-source"));
+    expect(await screen.findByTestId("code-editor")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("html-mode-preview"));
+    expect(await screen.findByTestId("html-preview-host")).toBeTruthy();
+  });
+
+  it("html-page-preview: Совпадение версии Electron артефакта и клиента и Несовпадение версии Electron показывает неблокирующее предупреждение", async () => {
+    setupHtmlApi();
+    const { rerender } = render(<FilePreviewPane path="artifacts/page-builder/r1/deck.html" page={pageMeta} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("html-preview-host").dataset.previewId).toBe("p-0123456789abcdef"));
+    expect(screen.queryByTestId("html-electron-mismatch-banner")).toBeNull();
+
+    // Mismatched artifact.page.electron shows non-blocking amber warning banner with both versions.
+    rerender(
+      <FilePreviewPane
+        path="artifacts/page-builder/r1/deck.html"
+        page={{ ...pageMeta, electron: "45.6.1" }}
+        onClose={vi.fn()}
+      />,
+    );
+    const banner = await screen.findByTestId("html-electron-mismatch-banner");
+    expect(banner.textContent).toContain("45.6.1");
+    expect(banner.textContent).toContain("45.7.0");
+    // Mode switching stays unblocked.
+    fireEvent.click(screen.getByTestId("html-mode-source"));
+    expect(await screen.findByTestId("code-editor")).toBeTruthy();
+  });
+
+  it("html-page-preview: Сохранение автономного HTML на диск и Открытие в системном браузере требует явного подтверждения", async () => {
+    const mocks = setupHtmlApi();
+    const onSave = vi.fn();
+    render(<FilePreviewPane path="artifacts/page-builder/r1/deck.html" spaceId="spc_1" page={pageMeta} onClose={vi.fn()} onSave={onSave} />);
+    await waitFor(() => expect(mocks.openPagePreview).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByTestId("html-preview-save"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    // Clicking "Open in browser" reveals inline warning bar without opening immediately.
+    fireEvent.click(screen.getByTestId("html-preview-open-browser"));
+    expect(await screen.findByTestId("html-browser-confirm")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.openPageInBrowser).not.toHaveBeenCalled();
+
+    // Cancel dismisses warning without calling openPageInBrowser.
+    fireEvent.click(screen.getByTestId("html-browser-confirm-cancel"));
+    expect(screen.queryByTestId("html-browser-confirm")).toBeNull();
+    expect(mocks.openPageInBrowser).not.toHaveBeenCalled();
+
+    // Confirm calls openPageInBrowser with confirmed: true.
+    fireEvent.click(screen.getByTestId("html-preview-open-browser"));
+    fireEvent.click(await screen.findByTestId("html-browser-confirm-yes"));
+    await waitFor(() =>
+      expect(mocks.openPageInBrowser).toHaveBeenCalledWith({
+        path: "artifacts/page-builder/r1/deck.html",
+        spaceId: "spc_1",
+        confirmed: true,
+      }),
+    );
+  });
+
+  it("html-page-preview: Передача клавиш управления презентацией и интерактивными элементами внутрь страницы и Закрытие по необработанному Esc при сохранении перехвата страницей", async () => {
+    const mocks = setupHtmlApi();
+    const onClose = vi.fn();
+    render(<FilePreviewPane path="artifacts/page-builder/r1/deck.html" page={pageMeta} onClose={onClose} />);
+    await waitFor(() => expect(screen.getByTestId("html-preview-host").dataset.previewId).toBe("p-0123456789abcdef"));
+
+    // Clicking or focusing the live preview host delegates keyboard focus to WebContentsView.
+    fireEvent.click(screen.getByTestId("html-preview-host"));
+    expect(mocks.focusPagePreview).toHaveBeenCalledWith("p-0123456789abcdef");
+
+    // Main-process unconsumed Escape event closes the preview pane.
+    mocks.emit({ kind: "pagePreview.escape", previewId: "p-0123456789abcdef" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("html-page-preview: Скрытие нативного слоя при смене режима или открытии модального окна интерфейса", async () => {
+    const mocks = setupHtmlApi();
+    render(
+      <PagePreviewOcclusionProvider>
+        <FilePreviewPane path="artifacts/page-builder/r1/deck.html" page={pageMeta} onClose={vi.fn()} />
+      </PagePreviewOcclusionProvider>,
+    );
+    await waitFor(() =>
+      expect(mocks.setPagePreviewVisible).toHaveBeenLastCalledWith({ previewId: "p-0123456789abcdef", visible: true }),
+    );
+
+    // Opening a DOM modal hides the native WebContentsView immediately via MutationObserver.
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.appendChild(modal);
+    await waitFor(() =>
+      expect(mocks.setPagePreviewVisible).toHaveBeenLastCalledWith({ previewId: "p-0123456789abcdef", visible: false }),
+    );
+
+    // Closing the modal restores native WebContentsView visibility.
+    modal.remove();
+    await waitFor(() =>
+      expect(mocks.setPagePreviewVisible).toHaveBeenLastCalledWith({ previewId: "p-0123456789abcdef", visible: true }),
+    );
+  });
+
+  it("показывает экран восстановления при зависании/падении и вызывает перезагрузку или переход к коду", async () => {
+    const mocks = setupHtmlApi();
+    render(<FilePreviewPane path="artifacts/page-builder/r1/deck.html" page={pageMeta} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("html-preview-host").dataset.previewId).toBe("p-0123456789abcdef"));
+
+    mocks.emit({ kind: "pagePreview.state", previewId: "p-0123456789abcdef", state: "hung", reason: "unresponsive" });
+    expect(await screen.findByTestId("html-preview-recovery")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("html-recovery-reload"));
+    expect(mocks.reloadPagePreview).toHaveBeenCalledWith("p-0123456789abcdef");
+
+    mocks.emit({ kind: "pagePreview.state", previewId: "p-0123456789abcdef", state: "crashed", reason: "oom" });
+    fireEvent.click(await screen.findByTestId("html-recovery-source"));
+    expect(await screen.findByTestId("code-editor")).toBeTruthy();
+  });
+
+  it("html-page-preview: Открытие обычного HTML-файла из раздела Файлы или вложений и Редактирование неартефактного HTML-файла в режиме кода с учётом роли", async () => {
+    const mocks = setupHtmlApi();
+    const { rerender } = render(<FilePreviewPane path="docs/draft.html" spaceId="spc_1" canEdit onClose={vi.fn()} />);
+
+    await waitFor(() => expect(mocks.openPagePreview).toHaveBeenCalledWith({ path: "docs/draft.html", spaceId: "spc_1" }));
+    expect(screen.queryByTestId("html-status-badge")).toBeNull();
+    expect(screen.queryByTestId("html-mode-report")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("html-mode-source"));
+    const editorHost = await screen.findByTestId("code-editor");
+    expect(editorHost.getAttribute("data-readonly")).toBe("false");
+    expect(screen.getByTestId("editor-save-space")).toBeTruthy();
+
+    // Viewer role locks editing and hides Save button.
+    rerender(<FilePreviewPane path="docs/draft.html" spaceId="spc_1" canEdit={false} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("code-editor").getAttribute("data-readonly")).toBe("true"));
+    expect(screen.queryByTestId("editor-save-space")).toBeNull();
+    expect(screen.getByTestId("editor-readonly-badge")).toBeTruthy();
+  });
+
+  it("html-page-preview: Закрытие предпросмотра возвращает полную ширину левой панели", async () => {
+    const mocks = setupHtmlApi();
+    const onClose = vi.fn();
+    const { unmount } = render(<FilePreviewPane path="artifacts/page-builder/r1/deck.html" page={pageMeta} onClose={onClose} />);
+    await waitFor(() => expect(mocks.openPagePreview).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByTestId("md-preview-close"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(mocks.closePagePreview).toHaveBeenCalledWith("p-0123456789abcdef");
   });
 });

@@ -4,8 +4,8 @@ import Lenis from "lenis";
 import { useEffect, useRef } from "react";
 
 /**
- * Плавная прокрутка (Lenis) для контейнера с `overflow-y-auto`. Возвращает ref контейнера и ref Lenis
- * для программной прокрутки. При prefers-reduced-motion — обычная прокрутка.
+ * Smooth scrolling (Lenis) for an `overflow-y-auto` container. Returns the container ref and Lenis ref
+ * for programmatic scrolling. Falls back to native scrolling when prefers-reduced-motion is enabled.
  */
 export function useSmoothScroll<T extends HTMLElement>() {
   const ref = useRef<T>(null);

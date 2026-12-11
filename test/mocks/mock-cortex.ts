@@ -1,7 +1,7 @@
 /**
- * Mock-cortex для клиента (docs/cortex-api.md): тестовый OIDC-провайдер с PKCE (успех, отказ), регистрация
- * устройства (новое, повторное, отозванное, чужое), выдача и смена политики, обновление токена, профиль
- * с каналами уведомлений, недоступность по команде.
+ * Mock cortex for client (docs/cortex-api.md): test OIDC provider with PKCE (success, deny), device
+ * registration (new, repeated, revoked, foreign), policy issuance and rotation, token refresh, profile
+ * with notification channels, and on-demand unavailability.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -68,21 +68,21 @@ export interface MockCortex {
   readonly devices: Map<string, Device>;
   readonly spaces: Map<string, MockSpace>;
   departments: MockDirectoryDept[];
-  /** Кто войдёт при следующем /oauth/authorize; `deny` — SSO вернёт отказ. */
+  /** Who signs in on the next /oauth/authorize; `deny` makes SSO return a denial. */
   nextLogin: { userId: string } | { deny: string };
-  /** Cortex недоступен (503 на все запросы). */
+  /** Cortex is unavailable (503 for all requests). */
   down: boolean;
-  /** Выданные сессионные токены устройств: токен → пользователь и устройство. */
+  /** Issued device session tokens: token → user and device. */
   readonly sessions: Map<string, { userId: string; deviceId: string }>;
-  /** Вызывается при выдаче сессионного токена устройства (тест передаёт его mock-шлюзу). */
+  /** Called when a device session token is issued (the test passes it to the mock gateway). */
   onSession?: (token: string, s: { userId: string; deviceId: string }) => void;
   revokeDevice(deviceId: string): void;
   requests: { method: string; path: string }[];
-  /** Мастер уведомлений: последний код подтверждения номера (в cortex его отправляет core в WhatsApp). */
+  /** Notification wizard: latest phone verification code (in cortex, core sends it to WhatsApp). */
   lastCode: string | null;
-  /** Провайдеры почты, настроенные в установке. */
+  /** Mail providers configured in the installation. */
   mailProviders: ("google" | "microsoft")[];
-  /** Сколько раз пользователь просил пробное уведомление. */
+  /** Number of times the user requested a test notification. */
   testNotifications: number;
   close(): Promise<void>;
 }
@@ -128,7 +128,7 @@ export async function startMockCortex(): Promise<MockCortex> {
   });
   let verification: { id: string; phone: string; code: string; attempts: number } | null = null;
   const codes = new Map<string, { userId: string; challenge: string; redirectUri: string }>();
-  const userTokens = new Map<string, string>(); // токен пользователя (без устройства) → userId
+  const userTokens = new Map<string, string>(); // user token (without device) → userId
   const refresh = new Map<string, { userId: string; deviceId: string }>();
   const sessions = new Map<string, { userId: string; deviceId: string }>();
 
@@ -204,7 +204,7 @@ export async function startMockCortex(): Promise<MockCortex> {
         return json(res, 200, { device: { deviceId: d.deviceId, status: d.status }, session: issueSession(userId, d.deviceId), policy: users.get(userId)?.policy });
       }
 
-      // Вход в ящик у «провайдера»: браузер приходит сюда по адресу из /mailbox/{provider}/start.
+      // Mailbox login at the "provider": the browser arrives here via the URL from /mailbox/{provider}/start.
       if (u.pathname === "/mock-mail/authorize") {
         const user = users.get(u.searchParams.get("user") ?? "");
         const provider = u.searchParams.get("provider") === "microsoft" ? "microsoft" : "google";
@@ -227,7 +227,7 @@ export async function startMockCortex(): Promise<MockCortex> {
         });
         const path = u.pathname.slice("/api/v1/me".length);
         if (path === "/notifications" && req.method === "GET") return json(res, 200, view());
-        // Язык интерфейса (переводы — на клиенте): тестовые пользователи — на русском.
+        // UI language (translations are on the client): test users are in Russian.
         if (path === "/settings" && req.method === "GET")
           return json(res, 200, { language: "ru", languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] });
         if (path === "/notifications" && req.method === "PUT") {

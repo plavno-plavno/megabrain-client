@@ -132,12 +132,12 @@ describe("конвейер device.call", () => {
   });
 
   it("local-fs-tools: Некорректные аргументы — отказ на каждом шаге — до исполнителя", async () => {
-    expect(errCode(await resultOf(call("a1", "fs.read", { root: "r1" })))).toBe("failed"); // схема
+    expect(errCode(await resultOf(call("a1", "fs.read", { root: "r1" })))).toBe("failed"); // schema
     expect(errCode(await resultOf(call("a2", "fs.read", { root: "r1", path: "../Закрытое/secret.txt" })))).toBe("outside_roots");
     expect(errCode(await resultOf(call("a3", "fs.read", { root: "r1", path: ".ssh/id_rsa" })))).toBe("denied_by_policy");
     expect(errCode(await resultOf(call("a4", "fs.read", { root: "r1", path: "readme.txt" }, -1000)))).toBe("timeout");
     enabled = false;
-    expect(errCode(await resultOf(call("a5", "fs.read", { root: "r1", path: "readme.txt" })))).toBe("unsupported"); // без папок инструменты не объявлены
+    expect(errCode(await resultOf(call("a5", "fs.read", { root: "r1", path: "readme.txt" })))).toBe("unsupported"); // no tools are advertised without folders
     expect(execCalls).toEqual([]);
   });
 
@@ -217,11 +217,11 @@ describe("конвейер device.call", () => {
   it("local-fs-tools: Отправка согласована; device-policy: Разрешённый тип; device-policy: Запрещённое расширение; device-policy: Расширение не соответствует содержимому — после согласия — сигнатура, потоковая отправка; тип вне политики — без вопроса пользователю", async () => {
     const ok = await resultOf(call("u2", "fs.upload", upload("contract.pdf")));
     expect(ok).toMatchObject({ ok: true, result: { size: readFileSync(join(t.docs, "contract.pdf")).length } });
-    expect(Object.keys((ok as { result: object }).result).sort()).toEqual(["sha256", "size"]); // без ссылки и подтверждения сервера
+    expect(Object.keys((ok as { result: object }).result).sort()).toEqual(["sha256", "size"]); // without link or server confirmation
     writeFileSync(join(t.docs, "run.exe"), "MZ");
     expect(errCode(await resultOf(call("u3", "fs.upload", upload("run.exe"))))).toBe("denied_by_policy");
     expect(consents.map((c) => c.callId)).toEqual(["u2"]);
-    expect(errCode(await resultOf(call("u4", "fs.upload", upload("invoice.pdf"))))).toBe("denied_by_policy"); // сигнатура после согласия
+    expect(errCode(await resultOf(call("u4", "fs.upload", upload("invoice.pdf"))))).toBe("denied_by_policy"); // signature after consent
     expect(uploads).toHaveLength(1);
   });
 
@@ -301,8 +301,8 @@ describe("конвейер device.call", () => {
     });
     await resultOf(call("k1", "fs.stat", { root: "r1", path: "readme.txt" }), pl);
     now += 121_000;
-    // Часы конвейера ушли вперёд — сроки вызовов отсчитываются от них.
-    pl.handle(call("k2", "fs.stat", { root: "r1", path: "readme.txt" }, 200_000), send); // любой вызов запускает очистку
+    // Pipeline clock advanced — call deadlines are measured against it.
+    pl.handle(call("k2", "fs.stat", { root: "r1", path: "readme.txt" }, 200_000), send); // any call triggers cleanup
     await until(() => sent.some((x) => x.callId === "k2"));
     pl.handle(call("k1", "fs.stat", { root: "r1", path: "readme.txt" }, 200_000), send);
     await until(() => execCalls.filter((x) => x === "k1").length === 2);

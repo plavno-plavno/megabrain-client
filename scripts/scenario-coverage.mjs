@@ -1,5 +1,5 @@
-// Задача 1.4: у каждого сценария спек change есть автотест `<capability>: <название сценария>` или строка в
-// разделе «Ручные проверки» test-plan.md. Сценарий без того и другого роняет проверку.
+// Task 1.4: every change spec scenario has an automated test `<capability>: <scenario name>` or an entry in
+// the "Manual checks" section of test-plan.md. A scenario missing both fails the check.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -21,12 +21,12 @@ for (const d of ["src", "renderer", "test", "scripts"]) {
   try {
     walk(join(root, d));
   } catch {
-    // каталога ещё нет
+    // directory does not exist yet
   }
 }
 
-// Названия тестов: строки в test(...)/it(...)/describe(...). Сценарий покрыт, если в названии есть
-// «<capability>: » и сам сценарий (несколько сценариев одного теста перечисляются через «и» или запятую).
+// Test names: strings in test(...)/it(...)/describe(...). A scenario is covered if the name includes
+// "<capability>: " and the scenario itself (multiple scenarios in one test are separated by "and" or a comma).
 const titles = [];
 for (const f of files) {
   for (const m of readFileSync(f, "utf8").matchAll(/\b(?:it|test|describe)(?:\.\w+)?\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g)) titles.push(norm(m[2]));

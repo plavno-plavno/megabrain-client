@@ -1,6 +1,6 @@
 /**
- * Диалоги пользователя в клиенте (спека `conversation`, «Прежние диалоги»). Сообщения `conversations.*` шлюза
- * описаны здесь, а не берутся из `@megabrain/contracts`: клиент работает и с выпуском контрактов, где их ещё нет.
+ * User conversations in the client (spec `conversation`, "Past Conversations"). Gateway `conversations.*`
+ * messages are defined here rather than imported from `@megabrain/contracts`, so the client works even with contract releases that lack them.
  */
 import { z } from "zod";
 import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
@@ -36,10 +36,10 @@ export const ConversationsReply = z.discriminatedUnion("type", [
 ]);
 export type ConversationsReply = z.infer<typeof ConversationsReply>;
 
-/** Событие потока: harness сменил текущий диалог (с этого или другого устройства). */
+/** Stream event: harness switched the active conversation (from this or another device). */
 export const ConversationSwitched = z.object({ type: z.literal("conversation.switched"), cursor: z.string().max(100), conversationId });
 
-/** Список диалогов для интерфейса. */
+/** Conversation list for the UI. */
 export interface ConversationList {
   readonly currentId: string;
   readonly conversations: readonly ConversationSummary[];

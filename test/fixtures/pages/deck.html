@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>Q4 Presentation Deck</title>
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #f5f5f5; padding: 24px; }
+      .slide { display: none; }
+      .slide.active { display: block; }
+      .notes { display: none; margin-top: 16px; color: #93c5fd; }
+      .notes.open { display: block; }
+      .modal { display: none; margin-top: 16px; padding: 12px; border: 1px solid #38bdf8; }
+      .modal.open { display: block; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="slide active" data-slide="1">
+        <h1>Слайд 1: Итоги квартала</h1>
+        <img
+          id="inline-img"
+          alt="Pixel"
+          src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        />
+      </section>
+      <section class="slide" data-slide="2"><h1>Слайд 2: Метрики роста</h1></section>
+      <section class="slide" data-slide="3"><h1>Слайд 3: План на Q1</h1></section>
+      <div id="notes" class="notes">Заметки докладчика</div>
+      <div id="submodal" class="modal">Внутренний подрежим слайд-дека (перехватывает Escape)</div>
+    </main>
+    <script>
+      const slides = Array.from(document.querySelectorAll(".slide"));
+      const notesEl = document.getElementById("notes");
+      const modalEl = document.getElementById("submodal");
+      const state = { slide: 1, notesOpen: false, focusMode: false, modalOpen: false, keys: [] };
+      window.__deckState = state;
+      window.__openSubmodal = () => {
+        state.modalOpen = true;
+        modalEl.classList.add("open");
+      };
+      window.__dispatchSyntheticEscape = () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      };
+      function render() {
+        slides.forEach((el, idx) => el.classList.toggle("active", idx + 1 === state.slide));
+        notesEl.classList.toggle("open", state.notesOpen);
+        modalEl.classList.toggle("open", state.modalOpen);
+      }
+      window.addEventListener("keydown", (e) => {
+        state.keys.push(e.key);
+        if (e.key === "ArrowRight" || e.key === " ") {
+          state.slide = Math.min(slides.length, state.slide + 1);
+          render();
+        } else if (e.key === "ArrowLeft") {
+          state.slide = Math.max(1, state.slide - 1);
+          render();
+        } else if (e.key === "n" || e.key === "N") {
+          state.notesOpen = !state.notesOpen;
+          render();
+        } else if (e.key === "f" || e.key === "F") {
+          state.focusMode = !state.focusMode;
+          render();
+        } else if (e.key === "Escape" && state.modalOpen) {
+          e.preventDefault();
+          state.modalOpen = false;
+          render();
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -5,25 +5,29 @@ import { Plus, Users } from "lucide-react";
 import { api, type SpaceSummary } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { usePagePreviewOcclude } from "@/components/page-preview-occlusion";
 import { Button } from "@/components/ui/button";
 
-/** Боковая панель совместных пространств и модальное окно создания нового пространства. */
+/** Shared spaces sidebar and modal for creating a new space. */
 export function SpacesNav({
   online,
   activeSpaceId,
   canCreate,
   version = 0,
+  unreadBySpace,
   onSelect,
 }: {
   online: boolean;
   activeSpaceId: string | null;
   canCreate: boolean;
   version?: number;
+  unreadBySpace?: Readonly<Record<string, { unreadCount: number; unreadMentions: number }>>;
   onSelect: (spaceId: string) => void;
 }) {
   const t = useT();
   const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
+  usePagePreviewOcclude(modalOpen);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
@@ -104,7 +108,9 @@ export function SpacesNav({
       ) : (
         spaces.map((sp) => {
           const active = activeSpaceId === sp.id;
-          const badgeCount = sp.unreadCount + sp.activeRunsCount;
+          const live = unreadBySpace?.[sp.id];
+          const unreadCount = live !== undefined ? live.unreadCount : sp.unreadCount;
+          const unreadMentions = live?.unreadMentions ?? 0;
           return (
             <button
               key={sp.id}
@@ -114,15 +120,20 @@ export function SpacesNav({
               data-space-id={sp.id}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-start text-sm transition-colors",
+                "flex h-8 w-full items-center gap-2 rounded-lg px-3 text-start text-sm transition-colors",
                 active ? "bg-accent text-white" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
               )}
             >
               <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">{sp.title}</span>
-              {badgeCount > 0 ? (
-                <span data-testid="space-badge" className="shrink-0 rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-medium text-white">
-                  {badgeCount}
+              <span className={cn("min-w-0 flex-1 truncate", unreadCount > 0 && !active && "font-semibold text-foreground")}>{sp.title}</span>
+              {unreadMentions > 0 ? (
+                <span data-testid="space-mentions-badge" className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                  @
+                </span>
+              ) : null}
+              {unreadCount > 0 ? (
+                <span data-testid="space-badge" className="shrink-0 min-w-[18px] rounded-full bg-sky-500 px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums text-white">
+                  {unreadCount}
                 </span>
               ) : null}
             </button>

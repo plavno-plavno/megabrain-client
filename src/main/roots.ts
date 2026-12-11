@@ -1,7 +1,7 @@
 /**
- * Открытые папки (спека `workspace-roots`, задачи 6.1–6.6, 7.4): выбор только системным диалогом из main,
- * список хранится по учётной записи, недоступные папки исключаются, `allowRoots` и выключатель доступа к файлам
- * определяют, что объявляется в `client.hello`.
+ * Opened folders (`workspace-roots` spec, tasks 6.1–6.6, 7.4): selected only via the system dialog from main,
+ * stored per account, inaccessible folders are excluded, and `allowRoots` plus the file-access toggle
+ * determine what is advertised in `client.hello`.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -28,12 +28,12 @@ export type PickResult =
   | { readonly kind: "duplicate" };
 
 export interface RootsOptions {
-  /** Каталог профиля для списков по учётным записям. */
+  /** Profile directory for per-account lists. */
   readonly dir: string;
   readonly deny: DenyContext;
-  /** Системный диалог выбора папки; путь приходит только отсюда, renderer его не передаёт. */
+  /** System folder picker dialog; the path comes only from here, never passed by the renderer. */
   readonly pickFolder: () => Promise<string | undefined>;
-  /** Подтверждение открытия домашней папки целиком. */
+  /** Confirmation for opening the entire home directory. */
   readonly confirmHome: (path: string) => Promise<boolean>;
   readonly allowRoots: () => boolean;
   readonly onChange: () => void;
@@ -49,7 +49,7 @@ export class RootsManager {
     return join(this.o.dir, `roots-${Buffer.from(account).toString("base64url")}.json`);
   }
 
-  /** Учётная запись сменилась (вход, выход): загрузить её список. */
+  /** Account changed (sign-in, sign-out): load its list. */
   setAccount(account: { tenant: string; userId: string } | undefined): void {
     this.account = account ? `${account.tenant}:${account.userId}` : undefined;
     this.state = { roots: [], filesEnabled: true };
@@ -58,7 +58,7 @@ export class RootsManager {
         const s = JSON.parse(readFileSync(this.file(this.account), "utf8")) as StoredState;
         this.state = { roots: Array.isArray(s.roots) ? s.roots : [], filesEnabled: s.filesEnabled !== false };
       } catch {
-        // повреждённый список — начать с пустого
+        // corrupted list — start with an empty one
       }
     }
     this.o.onChange();
@@ -81,7 +81,7 @@ export class RootsManager {
     }
   }
 
-  /** Список для экрана папок: полные пути и доступность. */
+  /** List for the folders screen: full paths and availability. */
   list(): RootView[] {
     return this.state.roots.map((r) => ({ ...r, available: this.available(r) }));
   }
@@ -90,7 +90,7 @@ export class RootsManager {
     return this.state.filesEnabled;
   }
 
-  /** Действующие папки: политика разрешает, доступ к файлам включён, папка доступна. */
+  /** Effective folders: permitted by policy, file access enabled, folder accessible. */
   effective(): StoredRoot[] {
     if (!this.account || !this.o.allowRoots() || !this.state.filesEnabled) return [];
     return this.state.roots.filter((r) => this.available(r));

@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 
 export const OIDC_CLIENT_ID = "megabrain-desktop";
-/** Возврат по схеме приложения: у клиента нет слушающих портов (спека `gateway-connection`). */
+/** Callback via the app URL scheme: the client opens no listening ports (`gateway-connection` spec). */
 export const OIDC_REDIRECT_URI = "megabrain://auth/callback";
 
 export type LoginFailure = "cancelled" | "denied" | "device_revoked" | "device_conflict" | "unavailable" | "failed";
 
-/** Отказ входа с причиной, понятной пользователю (спека «Вход отменён или отклонён»). */
+/** Sign-in failure with a user-friendly reason ("Sign-in canceled or denied" spec). */
 export class LoginError extends Error {
   constructor(
     readonly kind: LoginFailure,
@@ -23,20 +23,20 @@ export function pkcePair(): { verifier: string; challenge: string } {
 
 export interface OidcLoginOptions {
   readonly cortexUrl: string;
-  /** Открыть адрес в системном браузере (встроенный webview для входа не используется, design, решение 5). */
+  /** Open the URL in the system browser (embedded webview is not used for sign-in, design decision 5). */
   readonly openBrowser: (url: string) => Promise<void>;
   readonly timeoutMs?: number;
-  /** Язык страницы входа cortex (OIDC `ui_locales`) — текущий язык приложения. */
+  /** Cortex sign-in page language (OIDC `ui_locales`) — current application language. */
   readonly uiLocale?: () => string | undefined;
-  /** Как часто спрашивать cortex о результате входа (`/oauth/handoff`), мс; 0 — не спрашивать. */
+  /** How often to poll cortex for the sign-in result (`/oauth/handoff`), ms; 0 disables polling. */
   readonly pollMs?: number;
   readonly fetch?: typeof fetch;
 }
 
 /**
- * Authorization Code + PKCE через системный браузер. Возврат приходит в main как ссылка `megabrain://auth/callback`
- * (`open-url` или аргументы второго экземпляра) и передаётся в `deliver`, а если браузер приложение не открыл —
- * опросом `/oauth/handoff`: что придёт первым.
+ * Authorization Code + PKCE via the system browser. The callback arrives in main as a `megabrain://auth/callback`
+ * URL (`open-url` or second-instance arguments) and is passed to `deliver`, or if the browser fails to open the app,
+ * via polling `/oauth/handoff` — whichever arrives first.
  */
 export class OidcLogin {
   private pending: { state: string; verifier: string; resolve: (code: string) => void; reject: (e: LoginError) => void; timer: NodeJS.Timeout; poll?: NodeJS.Timeout } | undefined;
@@ -73,9 +73,9 @@ export class OidcLogin {
   }
 
   /**
-   * Результат входа без ссылки `megabrain://`: браузер не всегда открывает приложение по схеме (Chrome
-   * молча блокирует переход). Cortex отдаёт код один раз по `state`; без PKCE-верификатора код бесполезен.
-   * Слушающих портов у приложения при этом нет.
+   * Sign-in result without a `megabrain://` URL: browsers do not always launch the app via custom scheme (Chrome
+   * silently blocks the redirect). Cortex returns the code once per `state`; without the PKCE verifier the code is useless.
+   * The app still opens no listening ports.
    */
   private schedulePoll(state: string): void {
     const every = this.o.pollMs ?? 1000;
@@ -93,7 +93,7 @@ export class OidcLogin {
         body: JSON.stringify({ client_id: OIDC_CLIENT_ID, state }),
         signal: AbortSignal.timeout(10_000),
       });
-      if (!res.ok) return; // вход не завершён или cortex без передачи — ждём ссылку возврата
+      if (!res.ok) return; // sign-in incomplete or cortex handoff disabled — wait for callback URL
       body = (await res.json()) as typeof body;
     } catch {
       return;
@@ -103,7 +103,7 @@ export class OidcLogin {
     else if (body.code) this.finish(body.code);
   }
 
-  /** Ссылка возврата из браузера; false — не наша или не ожидалась. */
+  /** Callback URL from browser; false — not ours or unexpected. */
   deliver(callbackUrl: string): boolean {
     let u: URL;
     try {
@@ -112,7 +112,7 @@ export class OidcLogin {
       return false;
     }
     if (`${u.protocol}//${u.host}${u.pathname}` !== OIDC_REDIRECT_URI || !this.pending) return false;
-    if (u.searchParams.get("state") !== this.pending.state) return false; // чужой или устаревший ответ
+    if (u.searchParams.get("state") !== this.pending.state) return false; // foreign or stale response
     const error = u.searchParams.get("error");
     if (error) {
       this.finish(new LoginError(error === "access_denied" ? "denied" : "failed", u.searchParams.get("error_description") || "Вход отклонён службой SSO"));
@@ -124,7 +124,7 @@ export class OidcLogin {
     return true;
   }
 
-  /** Пользователь отменил вход в приложении. */
+  /** User canceled sign-in in the application. */
   cancel(): void {
     if (this.pending) this.finish(new LoginError("cancelled", "Вход отменён"));
   }

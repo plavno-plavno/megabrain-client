@@ -4,18 +4,18 @@ import type { LanguageView } from "../shared/ui.js";
 import { setCurrentLanguage } from "./i18n.js";
 
 export interface LanguageServiceOptions {
-  /** Файл в профиле с последним известным языком. */
+  /** Profile file storing the last known language. */
   readonly file: string;
-  /** Локаль ОС (`app.getLocale()`). */
+  /** OS locale (`app.getLocale()`). */
   readonly osLocale: () => string | undefined;
-  /** Язык из профиля пользователя в cortex; undefined — пользователь не вошёл. */
+  /** Language from the user's cortex profile; undefined if the user is not signed in. */
   readonly fetchProfile: () => Promise<string> | undefined;
   readonly onChange?: (lang: Language) => void;
 }
 
 /**
- * Язык интерфейса (переводы — на клиенте, cortex хранит только код). Источник — профиль пользователя в cortex;
- * до входа или без связи с cortex — последний известный язык из профиля приложения, иначе язык ОС, иначе русский.
+ * UI language (translations live on the client; cortex stores only the code). Source is the user's cortex profile;
+ * before sign-in or when cortex is unreachable, falls back to last known profile language, then OS locale, then Russian.
  */
 export class LanguageService {
   private lang: Language;
@@ -33,13 +33,13 @@ export class LanguageService {
     return { language: this.lang, rtl: isRtl(this.lang) };
   }
 
-  /** Обновить язык из профиля cortex; ошибка связи оставляет прежний. */
+  /** Refresh language from the cortex profile; keeps the current one on network error. */
   async refresh(): Promise<Language> {
     try {
       const remote = await this.o.fetchProfile();
       if (isLanguage(remote)) this.set(remote);
     } catch {
-      // cortex недоступен — остаётся последний известный язык
+      // cortex unreachable — keep the last known language
     }
     return this.lang;
   }
@@ -52,7 +52,7 @@ export class LanguageService {
     try {
       writeFileSync(this.o.file, JSON.stringify({ language: lang }));
     } catch {
-      // профиль недоступен для записи — язык действует до перезапуска
+      // profile is not writable — language applies until restart
     }
     if (changed) this.o.onChange?.(lang);
   }

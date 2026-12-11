@@ -126,7 +126,7 @@ describe("окно согласования", () => {
     expect(q.size).toBe(0);
     expect(win.shown).toBe(0);
 
-    // Если роль понизили до viewer уже при открытом окне, decide заблокируется и не отправит решение.
+    // If the role was downgraded to viewer while the window is already open, decide blocks and does not submit a decision.
     role = "editor";
     q.addServer(a);
     expect(q.size).toBe(1);

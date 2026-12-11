@@ -9,8 +9,8 @@ import ur from "../../renderer/lib/i18n/ur.json";
 import { DEFAULT_LANGUAGE, translate, type Dict, type Language, type Vars } from "../shared/i18n.js";
 
 /**
- * Строки main, которые видит пользователь (уведомления ОС, системные диалоги, заголовки окон), — с теми же словарями,
- * что у renderer'а. Словари входят в сборку main (esbuild встраивает JSON), отдельных файлов в пакете не нужно.
+ * User-facing main strings (OS notifications, system dialogs, window titles) sharing the same dictionaries
+ * as the renderer. Dictionaries are bundled into main (esbuild inlines JSON), requiring no extra files in the package.
  */
 const DICTS: Partial<Record<Language, Dict>> = { en, de, es, sv, fi, pl, ar, ur };
 
@@ -20,11 +20,11 @@ export function translateFor(lang: Language, text: string, vars?: Vars): string 
 
 let current: Language = DEFAULT_LANGUAGE;
 
-/** Текущий язык интерфейса (выбирает `LanguageService`). */
+/** Current UI language (selected by `LanguageService`). */
 export const currentLanguage = () => current;
 export function setCurrentLanguage(lang: Language): void {
   current = lang;
 }
 
-/** Перевод строки main на текущий язык интерфейса. */
+/** Translate a main string into the current UI language. */
 export const tr = (text: string, vars?: Vars) => translateFor(current, text, vars);

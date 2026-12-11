@@ -1,8 +1,8 @@
 /**
- * Канонизация и проверка пути (спека `local-access-security`, «Проверка пути на клиенте»; design, решение 7).
- * Файл адресуется парой «открытая папка + относительный путь». Путь раскрывается `realpath` (ссылки, `..`)
- * и принимается, только если итог лежит внутри какой-либо открытой папки — по границе компонента пути,
- * а не по префиксу строки. Затем — закрытый список. Ошибки не раскрывают, существует ли путь вне папок.
+ * Path canonicalization and validation (spec `local-access-security`, "Client-side path validation"; design, decision 7).
+ * A file is addressed by an (opened folder, relative path) pair. The path is resolved via `realpath` (symlinks, `..`)
+ * and accepted only if the result lies within an opened folder — on a path-component boundary,
+ * not a string prefix. Then the denylist is checked. Errors do not reveal whether a path exists outside opened folders.
  */
 import { constants, type Stats } from "node:fs";
 import { open, realpath, stat, type FileHandle } from "node:fs/promises";
@@ -11,7 +11,7 @@ import { denyCategory, type DenyContext } from "./deny-list.js";
 
 export interface OpenRoot {
   readonly id: string;
-  /** Путь, выбранный пользователем. */
+  /** User-selected path. */
   readonly path: string;
 }
 
@@ -28,30 +28,30 @@ export class PathError extends Error {
 
 export interface ResolvedPath {
   readonly root: OpenRoot;
-  /** Канонический путь открытой папки. */
+  /** Canonical path of the opened folder. */
   readonly rootReal: string;
-  /** Канонический путь объекта. */
+  /** Canonical path of the entry. */
   readonly real: string;
-  /** Путь относительно своей открытой папки, через `/` — для ответа и журнала. */
+  /** Path relative to its opened folder using `/` separators — for responses and logging. */
   readonly rel: string;
   readonly stats: Stats;
 }
 
 const OUTSIDE = () => new PathError("outside_roots", "path is outside the opened folders");
 
-/** Внутри ли `child` папки `parent` — по границе компонента; регистр не учитывается в Windows и macOS. */
+/** Whether `child` is inside `parent` on a path-component boundary; case-insensitive on Windows and macOS. */
 export function isInside(parent: string, child: string, platform: NodeJS.Platform = process.platform): boolean {
   const fold = platform === "win32" || platform === "darwin" ? (s: string) => s.toLowerCase() : (s: string) => s;
   const r = (platform === "win32" ? win32 : posix).relative(fold(parent), fold(child));
   return r === "" || (!r.startsWith("..") && !(platform === "win32" ? win32 : posix).isAbsolute(r));
 }
 
-/** Синтаксическая проверка относительного пути до обращения к файловой системе. */
+/** Syntactic validation of a relative path before accessing the filesystem. */
 function checkRelSyntax(rel: string, platform: NodeJS.Platform): void {
   if (rel.includes("\0")) throw OUTSIDE();
   if (isAbsolute(rel) || posix.isAbsolute(rel) || win32.isAbsolute(rel)) throw OUTSIDE();
   if (platform === "win32") {
-    // Альтернативные потоки NTFS (`файл:поток`), UNC и пути устройств вне открытых папок не принимаются.
+    // NTFS alternate data streams (`file:stream`), UNC paths, and device paths outside opened folders are rejected.
     if (rel.includes(":") || rel.startsWith("\\\\") || rel.startsWith("//")) throw OUTSIDE();
     if (/(^|[\\/])(con|prn|aux|nul|com\d|lpt\d)(\.[^\\/]*)?($|[\\/])/i.test(rel)) throw OUTSIDE();
   }
@@ -59,11 +59,11 @@ function checkRelSyntax(rel: string, platform: NodeJS.Platform): void {
 
 export interface ResolveOptions {
   readonly deny: DenyContext;
-  /** Для теста гонки: вызывается между проверкой и открытием файла. */
+  /** For race-condition testing: invoked between validation and opening the file. */
   readonly betweenCheckAndOpen?: () => Promise<void>;
 }
 
-/** Канонические пути открытых папок; недоступная папка помечается, а не роняет проверку. */
+/** Canonical paths of opened folders; an inaccessible folder is marked rather than failing the check. */
 export async function canonicalRoots(roots: readonly OpenRoot[]): Promise<Map<string, { root: OpenRoot; real: string | null }>> {
   const m = new Map<string, { root: OpenRoot; real: string | null }>();
   for (const r of roots) m.set(r.id, { root: r, real: await realpath(r.path).catch(() => null) });
@@ -79,7 +79,7 @@ export async function resolveInRoots(roots: readonly OpenRoot[], rootId: string,
   if (!entry.real) throw new PathError("root_unavailable", "the opened folder is not available");
   const rootReal = entry.real;
   const lexical = resolve(rootReal, rel);
-  // `..` за пределы папки отклоняется до обращения к файловой системе: существование пути не раскрывается.
+  // `..` escaping the folder is rejected before touching the filesystem: path existence is not disclosed.
   if (!isInside(rootReal, lexical, platform)) throw OUTSIDE();
   let real: string;
   try {
@@ -87,7 +87,7 @@ export async function resolveInRoots(roots: readonly OpenRoot[], rootId: string,
   } catch {
     throw new PathError("not_found", "file not found");
   }
-  // Ссылка допустима, только если ведёт внутрь какой-либо открытой папки.
+  // A symlink is allowed only if it resolves inside one of the opened folders.
   const inside = [...all.values()].some((r) => r.real !== null && isInside(r.real, real, platform));
   if (!inside) throw OUTSIDE();
   if (denyCategory(real, o.deny) || denyCategory(lexical, o.deny)) throw new PathError("denied_by_policy", "access to this location is not allowed");
@@ -97,9 +97,9 @@ export async function resolveInRoots(roots: readonly OpenRoot[], rootId: string,
 }
 
 /**
- * Открыть проверенный файл для чтения так, чтобы подмена ссылки между проверкой и чтением не сработала
- * (задача 7.3): открывается канонический путь без следования ссылке в последнем компоненте, затем
- * дескриптор сверяется с проверенным объектом (устройство и inode), а путь — повторной канонизацией.
+ * Open a verified file for reading so symlink swapping between check and read fails
+ * (task 7.3): opens the canonical path without following a symlink in the final component, then
+ * verifies the descriptor against the checked target (device and inode) and re-canonicalizes the path.
  */
 export async function openVerified(r: ResolvedPath, o: ResolveOptions): Promise<FileHandle> {
   await o.betweenCheckAndOpen?.();

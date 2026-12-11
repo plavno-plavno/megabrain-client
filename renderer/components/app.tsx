@@ -6,24 +6,26 @@ import { PERSONAL_STREAM_KEY } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
 import { ConversationsNav } from "@/components/conversations";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
+import { PagePreviewOcclusionProvider } from "@/components/page-preview-occlusion";
+import { PageProgressCard } from "@/components/page-progress-card";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { SpacesNav } from "@/components/spaces-nav";
 import { SpaceWorkspace } from "@/components/space-workspace";
 import { Button } from "@/components/ui/button";
-import { api, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
+import { api, type ArtifactPageMeta, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 import { useI18n, useT } from "@/lib/i18n";
-import { MaskedHeading, RollingText } from "@/components/ui/rolling-text";
+import { MaskedHeading } from "@/components/ui/rolling-text";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
+import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
+import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 import { cn } from "@/lib/utils";
 import {
   ArrowUp,
   Bell,
-  CircleCheck,
-  CircleX,
   FileText,
   FolderOpen,
   HardDrive,
@@ -48,10 +50,11 @@ interface State {
   roots: readonly RootView[];
   filesEnabled: boolean;
   error: string | null;
-  /** Вложения в поле ввода, ещё не отправленные. */
+  /** Pending attachments in the input box, not yet sent. */
   attachments: readonly AttachmentEvent[];
   spacesVersion: number;
   spaceNotice: string | null;
+  unreadBySpace: Readonly<Record<string, { unreadCount: number; unreadMentions: number }>>;
 }
 
 type Action =
@@ -98,6 +101,19 @@ function reduce(s: State, a: Action): State {
       return s;
     case "spaces.updated":
       return { ...s, spacesVersion: s.spacesVersion + 1 };
+    case "unread.snapshot": {
+      const unreadBySpace: Record<string, { unreadCount: number; unreadMentions: number }> = {};
+      for (const sp of a.spaces) {
+        unreadBySpace[sp.spaceId] = { unreadCount: sp.unreadCount, unreadMentions: sp.unreadMentions };
+      }
+      return { ...s, unreadBySpace };
+    }
+    case "thread.activity":
+    case "thread.read_watermark":
+    case "navigate":
+    case "pagePreview.state":
+    case "pagePreview.escape":
+      return s;
     case "space.revoked":
       return {
         ...s,
@@ -113,7 +129,7 @@ function reduce(s: State, a: Action): State {
     case "language":
       return s;
     case "attachment": {
-      // Событие о вложении, уже убранном пользователем, его не возвращает.
+      // An event for an attachment already removed by the user does not restore it.
       const i = s.attachments.findIndex((x) => x.id === a.id);
       if (i === -1) return a.state === "uploading" || a.state === "failed" ? { ...s, attachments: [...s.attachments, a] } : s;
       const next = [...s.attachments];
@@ -177,9 +193,12 @@ export function App() {
     attachments: [],
     spacesVersion: 0,
     spaceNotice: null,
+    unreadBySpace: {},
   });
   const t = useT();
   const [screen, setScreen] = useState<Screen>("dialog");
+  const [navTarget, setNavTarget] = useState<{ spaceId: string; threadId?: string } | null>(null);
+  const [activeThread, setActiveThread] = useState<{ spaceId: string; threadId: string | null } | null>(null);
   const screenRef = useRef(screen);
   screenRef.current = screen;
   const handleThreadLoaded = useCallback((streamKey: string, dialog: DialogState) => {
@@ -187,7 +206,10 @@ export function App() {
   }, []);
   const handleRemoveAttachment = useCallback((id: string) => dispatch({ kind: "attachments.remove", id }), []);
   const handleThreadSent = useCallback((streamKey: string) => dispatch({ kind: "attachments.clear", streamKey }), []);
-  // Переход после входа: экран входа «разлетается» (leaving), затем интерфейс проявляется (entered).
+  const handleActiveThreadChange = useCallback((spaceId: string, threadId: string | null) => {
+    setActiveThread({ spaceId, threadId });
+  }, []);
+  // Post-login transition: login screen scatters (leaving), then the UI fades in (entered).
   const [leaving, setLeaving] = useState(false);
   const [entered, setEntered] = useState(false);
   const wasSignedOut = useRef<boolean | null>(null);
@@ -225,11 +247,49 @@ export function App() {
         const cur = screenRef.current;
         if (typeof cur === "object" && cur.spaceId === e.spaceId) setScreen("dialog");
       }
+      if (e.kind === "navigate") {
+        dispatch({ kind: "spaceNotice.clear" });
+        setScreen({ kind: "space", spaceId: e.spaceId });
+        setNavTarget({ spaceId: e.spaceId, ...(e.threadId ? { threadId: e.threadId } : {}) });
+      }
       dispatch(e);
     });
     void a.getState().then((snap) => dispatch({ kind: "snapshot", s: snap }));
     return off;
   }, []);
+
+  const isOnline = s.status?.connection === "online";
+  useEffect(() => {
+    if (isOnline) void api()?.syncUnread?.();
+  }, [isOnline]);
+
+  useEffect(() => {
+    const syncActiveView = () => {
+      const a = api();
+      if (!a?.setActiveView) return;
+      const focused = typeof document === "undefined" ? true : document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus());
+      if (typeof screen === "object") {
+        const tid = activeThread?.spaceId === screen.spaceId ? activeThread.threadId : null;
+        void a.setActiveView({
+          focused,
+          screen: `space:${screen.spaceId}`,
+          spaceId: screen.spaceId,
+          ...(tid ? { threadId: tid } : {}),
+        });
+      } else {
+        void a.setActiveView({ focused, screen });
+      }
+    };
+    syncActiveView();
+    window.addEventListener("focus", syncActiveView);
+    window.addEventListener("blur", syncActiveView);
+    document.addEventListener("visibilitychange", syncActiveView);
+    return () => {
+      window.removeEventListener("focus", syncActiveView);
+      window.removeEventListener("blur", syncActiveView);
+      document.removeEventListener("visibilitychange", syncActiveView);
+    };
+  }, [screen, activeThread]);
 
   if (!s.status) return null;
   if (!signedIn || leaving) return <Login status={s.status} leaving={leaving} />;
@@ -239,6 +299,7 @@ export function App() {
   const conn = CONNECTION[s.status.connection];
 
   return (
+    <PagePreviewOcclusionProvider>
     <div className={cn("flex h-full bg-background text-foreground", entered && "anim-enter")}>
       <aside className="flex w-64 shrink-0 flex-col border-e border-border bg-sidebar">
         <div className="flex items-center gap-2 px-4 pt-4 pb-3">
@@ -246,13 +307,6 @@ export function App() {
           <VideoWordmark compact />
         </div>
         <nav className="relative px-2">
-          {typeof screen === "string" ? (
-            <span
-              aria-hidden="true"
-              data-index={NAV.findIndex((n) => n.key === screen)}
-              className="nav-indicator pointer-events-none absolute inset-x-2 top-0 h-9 rounded-lg bg-accent"
-            />
-          ) : null}
           {NAV.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
@@ -264,12 +318,12 @@ export function App() {
               data-testid={`nav-${key}`}
               aria-current={screen === key ? "page" : undefined}
               className={cn(
-                "roll relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-start text-sm transition-colors duration-500",
-                screen === key ? "text-white" : "text-foreground/60 hover:text-foreground",
+                "relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-start text-sm transition-colors",
+                screen === key ? "bg-accent text-white" : "text-foreground/60 hover:bg-accent/50 hover:text-foreground",
               )}
             >
-              <Icon className={cn("h-4 w-4 transition-transform duration-500", screen === key && "scale-110")} />
-              <RollingText text={t(label)} />
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{t(label)}</span>
             </button>
           ))}
         </nav>
@@ -280,6 +334,7 @@ export function App() {
             activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
             canCreate={s.status.policy?.canCreateSpace !== false}
             version={s.spacesVersion}
+            unreadBySpace={s.unreadBySpace}
             onSelect={(spaceId) => {
               dispatch({ kind: "spaceNotice.clear" });
               setScreen({ kind: "space", spaceId });
@@ -293,17 +348,17 @@ export function App() {
                 key={k.taskId}
                 type="button"
                 onClick={() => setScreen("dialog")}
-                className="row-hover anim-rise flex w-full items-center gap-2 truncate rounded-lg px-3 py-1.5 text-start text-sm text-foreground/75 hover:text-foreground"
+                className="flex h-8 w-full items-center gap-2 truncate rounded-lg px-3 text-start text-sm text-foreground/75 transition-colors hover:bg-accent/50 hover:text-foreground"
                 title={k.title}
               >
                 {k.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <SpiralMark spin className="h-3.5 w-3.5" />}
-                <span className="row-title truncate">{k.title}</span>
+                <span className="truncate">{k.title}</span>
               </button>
             ))}
           </div>
         </div>
         <div className="flex items-center gap-3 border-t border-border px-3 py-3">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand/20 text-sm font-medium text-brand">{(email[0] ?? "?").toUpperCase()}</span>
+          <UserAvatar name={email} email={email} avatarUrl={s.status.session.avatarUrl} seed={email} size="lg" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm">{email}</p>
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="connection" data-state={s.status.connection}>
@@ -359,6 +414,9 @@ export function App() {
               dialogs={s.dialogs}
               attachments={s.attachments}
               version={s.spacesVersion}
+              selfUserId={s.status.session.userId}
+              targetThreadId={navTarget?.spaceId === screen.spaceId ? navTarget.threadId : undefined}
+              onActiveThreadChange={handleActiveThreadChange}
               onThreadLoaded={handleThreadLoaded}
               onRemoveAttachment={handleRemoveAttachment}
               onSent={handleThreadSent}
@@ -367,6 +425,7 @@ export function App() {
         </div>
       </section>
     </div>
+    </PagePreviewOcclusionProvider>
   );
 }
 
@@ -388,20 +447,20 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
 }
 
 /**
- * Надпись «megabrain» крупными буквами, сквозь которые видна волна. Слой с надписью — чёрный фон и
- * белые буквы в режиме multiply над видео: чёрное остаётся чёрным, в буквах проступает видео.
+ * Large "megabrain" wordmark revealing a wave video through the letters. The wordmark layer uses
+ * a black background and white letters with multiply blend over video: black stays black, video shows through.
  */
 function VideoWordmark({ compact = false }: { compact?: boolean }) {
   const Tag = compact ? "span" : "h1";
   const busy = useRef(false);
-  // Пересборка по клику: анимации букв проигрываются назад (буквы разлетаются), затем снова вперёд, быстрее первого раза.
+  // Reassemble on click: letter animations play in reverse (letters scatter), then forward again, faster than the first time.
   const reassemble = async (e: React.MouseEvent<HTMLElement>) => {
     if (busy.current) return;
     const anims = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(".fly-letter")).flatMap((el) => el.getAnimations());
     if (anims.length === 0) return;
     busy.current = true;
     try {
-      // Пересборка на 40% быстрее первого появления.
+      // Reassembly is 40% faster than the initial reveal.
       const speed = 1.4;
       for (const a of anims) {
         a.playbackRate = -speed;
@@ -414,7 +473,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
       }
       await Promise.all(anims.map((a) => a.finished));
     } catch {
-      // анимацию отменили (экран сменился) — ничего не делаем
+      // animation was cancelled (screen changed) — do nothing
     } finally {
       busy.current = false;
     }
@@ -426,7 +485,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
       onClick={compact ? undefined : (e) => void reassemble(e)}
       data-testid={compact ? undefined : "wordmark"}
     >
-      {/* Постоянная подложка: буквы видны и там, где кадр волны тёмный. */}
+      {/* Persistent backing: letters remain visible even where the wave frame is dark. */}
       <span
         aria-hidden="true"
         className={cn(
@@ -468,7 +527,7 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
   const t = useT();
   const [busy, setBusy] = useState(status.session.state === "signing_in");
   const reason = status.session.reason;
-  // Вход выполнен: буквы улетают по своим траекториям в обратную сторону (быстрее, чем прилетали).
+  // Login complete: letters fly back out along their trajectories (faster than they flew in).
   useEffect(() => {
     if (!leaving) return;
     for (const el of document.querySelectorAll<HTMLElement>(".fly-letter"))
@@ -537,21 +596,22 @@ function Dialog({
   const t = useT();
   const [text, setText] = useState("");
   const [fileMsg, setFileMsg] = useState<string | null>(null);
-  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta } | null>(null);
   const files = useSpaceFileActions(setFileMsg);
   const { dragging, dropHandlers, attachDroppedFiles } = useFileDrop({
     enabled: online,
     onError: setFileMsg,
     t,
   });
-  const openAttachmentOrArtifact = (path: string) => (isTextPreviewablePath(path) ? setPreviewPath(path) : files.open(path));
+  const openAttachmentOrArtifact = (path: string, page?: ArtifactPageMeta) =>
+    isTextPreviewablePath(path) ? setPreviewTarget({ path, ...(page ? { page } : {}) }) : files.open(path);
   const uploading = attachments.some((a) => a.state === "uploading");
   const ready = attachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
   const end = useRef<HTMLDivElement>(null);
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
   const openLink = (url: string) => void api()?.openLink(url);
   useEffect(() => {
-    // В новых Chromium scrollIntoView возвращает Promise; эффект не должен возвращать его React.
+    // In recent Chromium, scrollIntoView returns a Promise; the effect must not return it to React.
     if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
     else void end.current?.scrollIntoView?.({ block: "end" });
   }, [dialog.items.length]);
@@ -571,7 +631,7 @@ function Dialog({
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="dialog-main" {...dropHandlers}>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
         {dragging && online ? (
           <div
             data-testid="dialog-drop-overlay"
@@ -586,9 +646,9 @@ function Dialog({
         <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
         <div className="flex min-h-full flex-col">
           {empty ? (
-            // my-auto центрирует блок по высоте, а py-8 держит его на расстоянии от плашек сверху, если места мало.
+            // my-auto centers the block vertically, while py-8 keeps spacing from top banners when height is tight.
             <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center px-6 py-8 text-center">
-              {/* Пружина раскрывается при появлении и дальше медленно вращается; видео — как в надписи. */}
+              {/* Spiral unfolds on mount and keeps rotating slowly; video masking matches the wordmark. */}
               <span className="spin-slow mb-4 inline-block">
                 <SpringLogo className="h-16 w-16" />
               </span>
@@ -616,7 +676,11 @@ function Dialog({
             </div>
           ) : (
             <div className="mx-auto w-full max-w-3xl space-y-5 px-6 py-6" data-testid="dialog-column">
-              {dialog.items.map((it) => {
+              {groupDialogItems(dialog.items).map((entry) => {
+                if (entry.kind === "tool-group") {
+                  return <ToolActivityLine key={`tg-${entry.id}`} tools={entry.tools} testId="tool" className="ms-10" />;
+                }
+                const it = entry.item;
                 switch (it.kind) {
                   case "user":
                     return (
@@ -639,9 +703,7 @@ function Dialog({
                   case "assistant":
                     return (
                       <div key={`a-${it.id}`} className="anim-rise flex gap-3" data-testid="msg-assistant" data-final={String(it.final)}>
-                        <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center">
-                          <SpiralMark spin={!it.final} className="h-6 w-6" />
-                        </span>
+                        <OrchestratorAvatar size="lg" spin={!it.final} className="mt-0.5" />
                         <div className="min-w-0 flex-1 text-[15px] leading-relaxed">
                           <Markdown text={it.text} openLink={openLink} />
                         </div>
@@ -650,26 +712,21 @@ function Dialog({
                   case "tool":
                     if (it.artifact && it.outcome === "ok") {
                       const path = it.artifact.path;
-                      return <ArtifactCard key={`t-${it.id}`} title={it.artifact.title} path={path} onOpen={() => openAttachmentOrArtifact(path)} onSave={() => files.save(path)} />;
+                      const page = it.artifact.page;
+                      return (
+                        <ArtifactCard
+                          key={`t-${it.id}`}
+                          title={it.artifact.title}
+                          path={path}
+                          page={page}
+                          onOpen={() => openAttachmentOrArtifact(path, page)}
+                          onSave={() => files.save(path)}
+                        />
+                      );
                     }
-                    return (
-                      <div
-                        key={`t-${it.id}`}
-                        className="anim-fade ms-10 flex items-center gap-2 text-xs text-muted-foreground"
-                        data-testid="tool"
-                        data-outcome={it.outcome ?? "running"}
-                      >
-                        {it.outcome === undefined ? (
-                          <SpiralMark spin className="h-3.5 w-3.5" />
-                        ) : it.outcome === "ok" ? (
-                          <CircleCheck className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <CircleX className="h-3.5 w-3.5 text-red-400" />
-                        )}
-                        <span className="font-mono">{it.summary ?? it.tool}</span>
-                        {it.outcome && it.outcome !== "ok" ? ` — ${t({ failed: "ошибка", denied: "запрещено", rejected: "отклонено", cancelled: "отменено" }[it.outcome])}` : ""}
-                      </div>
-                    );
+                    return null;
+                  case "page_progress":
+                    return <PageProgressCard key={`pp-${it.id}`} item={it} className="ms-10" />;
                   case "task": {
                     const k = dialog.tasks[it.id];
                     if (!k) return null;
@@ -812,13 +869,14 @@ function Dialog({
         <p className="mt-2 text-center text-xs text-muted-foreground/70">{t("Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.")}</p>
       </form>
       </div>
-      {previewPath ? (
+      {previewTarget ? (
         <FilePreviewPane
-          path={previewPath}
+          path={previewTarget.path}
           canEdit={online}
-          onClose={() => setPreviewPath(null)}
-          onOpenExternal={() => files.open(previewPath)}
-          onSave={() => files.save(previewPath)}
+          page={previewTarget.page}
+          onClose={() => setPreviewTarget(null)}
+          onOpenExternal={() => files.open(previewTarget.path)}
+          onSave={() => files.save(previewTarget.path)}
         />
       ) : null}
     </div>

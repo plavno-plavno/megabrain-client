@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import {
   ArtifactPinnedReply,
   SpaceAccessNotice,
+  SpacesUnreadSnapshot,
+  ThreadActivityEvent,
+  ThreadNotifyModeUpdated,
+  ThreadReadersResult,
+  ThreadReadWatermarkEvent,
   ThreadsReply,
   resolveSpaceMember,
   type ArtifactPinnedReply as ArtifactPinnedReplyType,
@@ -10,6 +15,11 @@ import {
   type SpaceRole,
   type SpaceRoster,
   type SpaceSummary,
+  type SpaceUnreadSummary,
+  type ThreadActivityEvent as ThreadActivityEventType,
+  type ThreadNotifyMode,
+  type ThreadReaderView,
+  type ThreadReadWatermarkEvent as ThreadReadWatermarkEventType,
   type ThreadSummary,
 } from "../shared/spaces.js";
 import type { CortexApi } from "./session/cortex-api.js";
@@ -32,18 +42,28 @@ export interface SpacesServiceOptions {
   readonly token: () => string | undefined;
   readonly send: (m: Record<string, unknown>) => boolean;
   readonly onSpaceRevoked?: (notice: { spaceId: string; reason: "member_removed" | "role_changed" | "archived"; role?: SpaceRole }) => void;
+  readonly onThreadActivity?: (event: ThreadActivityEventType) => void;
+  readonly onThreadReadWatermark?: (event: ThreadReadWatermarkEventType) => void;
+  readonly onThreadDeletedActivity?: (event: { spaceId: string; threadId: string }) => void;
   readonly timeoutMs?: number;
 }
 
 type PendingReply = {
-  resolve: (r: ThreadsReply | ArtifactPinnedReplyType) => void;
+  resolve: (
+    r:
+      | ThreadsReply
+      | ArtifactPinnedReplyType
+      | import("../shared/spaces.js").SpacesUnreadSnapshot
+      | import("../shared/spaces.js").ThreadReadersResult
+      | import("../shared/spaces.js").ThreadNotifyModeUpdated,
+  ) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
 };
 
 /**
- * Сервис совместных пространств и тредов: объединяет REST API Cortex (пространства, участники, ростер)
- * и запросы к шлюзу (`threads.*`, `artifacts.pin`), а также обрабатывает события отзыва прав.
+ * Shared spaces and threads service: combines the Cortex REST API (spaces, members, roster)
+ * with gateway requests (`threads.*`, `artifacts.pin`), and handles permission revocation events.
  */
 export class SpacesService {
   private readonly pending = new Map<string, PendingReply>();
@@ -64,12 +84,12 @@ export class SpacesService {
     return this.threadTitles.get(`${spaceId}:${threadId}`);
   }
 
-  /** Профиль участника пространства из кэша (имя и роль для локального рендера реплики). */
+  /** Cached space member profile (name and role for local message rendering). */
   memberOf(spaceId: string, userId: string): SpaceDetails["members"][number] | undefined {
     return resolveSpaceMember(this.spaceCache.get(spaceId)?.details?.members, userId);
   }
 
-  /** Входящее сообщение шлюза: ответы `threads.*` / `artifact.pinned` и уведомления `space.*`. */
+  /** Incoming gateway message: `threads.*` / `artifact.pinned` responses and `space.*` notifications. */
   onRaw(raw: unknown): boolean {
     const type = (raw as { type?: unknown } | null)?.type;
     if (typeof type !== "string") return false;
@@ -94,7 +114,7 @@ export class SpacesService {
       return true;
     }
 
-    if (type === "threads.listing" || type === "thread.created" || type === "thread.transcript") {
+    if (type === "threads.listing" || type === "thread.created" || type === "thread.transcript" || type === "thread.deleted") {
       const parsed = ThreadsReply.safeParse(raw);
       if (!parsed.success) return true;
       const p = this.pending.get(parsed.data.requestId);
@@ -114,6 +134,62 @@ export class SpacesService {
         this.pending.delete(parsed.data.requestId);
         clearTimeout(p.timer);
         p.resolve(parsed.data);
+      }
+      return true;
+    }
+
+    if (type === "spaces.unread.snapshot") {
+      const parsed = SpacesUnreadSnapshot.safeParse(raw);
+      if (!parsed.success) return true;
+      const p = parsed.data.requestId ? this.pending.get(parsed.data.requestId) : undefined;
+      if (p && parsed.data.requestId) {
+        this.pending.delete(parsed.data.requestId);
+        clearTimeout(p.timer);
+        p.resolve(parsed.data);
+      }
+      return true;
+    }
+
+    if (type === "thread.readers.result") {
+      const parsed = ThreadReadersResult.safeParse(raw);
+      if (!parsed.success) return true;
+      const p = this.pending.get(parsed.data.requestId);
+      if (p) {
+        this.pending.delete(parsed.data.requestId);
+        clearTimeout(p.timer);
+        p.resolve(parsed.data);
+      }
+      return true;
+    }
+
+    if (type === "thread.notify_mode.updated") {
+      const parsed = ThreadNotifyModeUpdated.safeParse(raw);
+      if (!parsed.success) return true;
+      const p = this.pending.get(parsed.data.requestId);
+      if (p) {
+        this.pending.delete(parsed.data.requestId);
+        clearTimeout(p.timer);
+        p.resolve(parsed.data);
+      }
+      return true;
+    }
+
+    if (type === "thread.activity") {
+      const parsed = ThreadActivityEvent.safeParse(raw);
+      if (parsed.success) this.o.onThreadActivity?.(parsed.data);
+      return true;
+    }
+
+    if (type === "thread.read_watermark") {
+      const parsed = ThreadReadWatermarkEvent.safeParse(raw);
+      if (parsed.success) this.o.onThreadReadWatermark?.(parsed.data);
+      return true;
+    }
+
+    if (type === "thread.deleted_activity") {
+      const msg = raw as { spaceId?: unknown; threadId?: unknown };
+      if (typeof msg.spaceId === "string" && typeof msg.threadId === "string") {
+        this.o.onThreadDeletedActivity?.({ spaceId: msg.spaceId, threadId: msg.threadId });
       }
       return true;
     }
@@ -205,6 +281,35 @@ export class SpacesService {
     return r.thread;
   }
 
+  async deleteThread(spaceId: string, threadId: string): Promise<void> {
+    await this.request({ type: "threads.delete", spaceId, threadId }, "thread.deleted");
+    this.threadTitles.delete(`${spaceId}:${threadId}`);
+  }
+
+  async syncUnread(): Promise<SpaceUnreadSummary[]> {
+    const r = await this.requestAny<import("../shared/spaces.js").SpacesUnreadSnapshot>({ type: "spaces.unread.sync" }, "spaces.unread.snapshot");
+    return r.spaces;
+  }
+
+  markThreadRead(spaceId: string, threadId: string, seq: number): void {
+    this.o.send({ type: "thread.mark_read", spaceId, threadId, seq });
+  }
+
+  async listThreadReaders(spaceId: string, threadId: string, seq: number): Promise<ThreadReaderView[]> {
+    const r = await this.requestAny<import("../shared/spaces.js").ThreadReadersResult>(
+      { type: "thread.readers", spaceId, threadId, seq },
+      "thread.readers.result",
+    );
+    return r.readers;
+  }
+
+  async setThreadNotifyMode(spaceId: string, threadId: string, mode: ThreadNotifyMode): Promise<void> {
+    await this.requestAny<import("../shared/spaces.js").ThreadNotifyModeUpdated>(
+      { type: "thread.notify_mode", spaceId, threadId, mode },
+      "thread.notify_mode.updated",
+    );
+  }
+
   async pinArtifact(req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }): Promise<ArtifactPinnedReplyType> {
     return this.requestPin({
       type: "artifacts.pin",
@@ -212,6 +317,27 @@ export class SpacesService {
       artifactId: req.artifactId ?? req.path,
       pinned: req.pinned,
       ...(req.tags ? { tags: req.tags } : {}),
+    });
+  }
+
+  private requestAny<T extends { type: string }>(m: Record<string, unknown> & { type: string }, expectType: T["type"]): Promise<T> {
+    const requestId = `sp-${randomUUID()}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        reject(new SpacesError("timeout", "no response from the server"));
+      }, this.o.timeoutMs ?? 30_000);
+      this.pending.set(requestId, {
+        resolve: (r) =>
+          r.type === expectType ? resolve(r as unknown as T) : reject(new SpacesError("internal", `unexpected ${r.type}`)),
+        reject,
+        timer,
+      });
+      if (!this.o.send({ ...m, requestId })) {
+        clearTimeout(timer);
+        this.pending.delete(requestId);
+        reject(new SpacesError("offline", "no connection to the server"));
+      }
     });
   }
 

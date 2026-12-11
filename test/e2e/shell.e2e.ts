@@ -4,7 +4,7 @@ import { launchApp, type LaunchedApp } from "./app.js";
 let t: LaunchedApp;
 test.beforeAll(async () => {
   t = await launchApp();
-  // Ссылки во внешний браузер перехватываются, чтобы тест не открывал браузер.
+  // External browser links are intercepted so the test does not open a browser.
   await t.app.evaluate(({ shell }) => {
     const opened: string[] = [];
     (globalThis as { __opened?: string[] }).__opened = opened;
@@ -64,7 +64,7 @@ test("local-access-security: Интерфейс запрашивает токе�
 });
 
 test("local-access-security: Переход на внешнюю страницу — переход блокируется, окно остаётся на своём интерфейсе", async () => {
-  // Клик по ссылке на внешний адрес: окно остаётся, ссылка уходит в системный браузер.
+  // Clicking an external link: window stays open, link is sent to the system browser.
   await t.page.evaluate(() => {
     const a = document.createElement("a");
     a.href = "https://example.com/link";
@@ -72,7 +72,7 @@ test("local-access-security: Переход на внешнюю страницу
     a.id = "ext";
     document.body.appendChild(a);
   });
-  // Клик через DOM: Playwright ждёт отменённую навигацию бесконечно, если кликать его методом.
+  // Click via DOM: Playwright waits indefinitely for a cancelled navigation if clicked with its method.
   await t.page.evaluate(() => (document.getElementById("ext") as HTMLAnchorElement).click());
   await t.page.waitForTimeout(300);
   expect(t.page.url()).toBe("app://ui/");

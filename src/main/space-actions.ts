@@ -1,19 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import {
+  isHtmlPath,
+  PAGE_PREVIEW_MAX_BYTES,
+  PAGE_REPORT_MAX_BYTES,
+  PAGE_THUMBNAIL_MAX_BYTES,
+  PageVerificationReport,
+} from "../shared/page-agent.js";
 import { fileName, isTextPreviewablePath, type SpaceFile } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
 import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
 
-/** Вложений в одной реплике — не больше, чем принимает шлюз. */
+/** Attachments per message — no more than what the gateway accepts. */
 export const MAX_ATTACHMENTS = 10;
-/** Предел скачивания файла пространства, байт. */
+/** Workspace file download limit, bytes. */
 const MAX_DOWNLOAD = 200 * 1024 * 1024;
-/** Предел предпросмотра Markdown-файла в интерфейсе, байт. */
+/** Markdown file preview limit in the UI, bytes. */
 const MAX_PREVIEW = 2 * 1024 * 1024;
 /**
- * Что можно открыть системной программой сразу после скачивания. Исполняемые и скриптовые файлы (их может
- * сохранить агент) только сохраняются: открытие запустило бы их.
+ * File types safe to open with the system default app immediately after download. Executables and scripts
+ * (which the agent might save) are only saved: opening them would execute them.
  */
 const OPENABLE = /\.(pdf|txt|md|csv|json|xml|html?|docx?|xlsx?|pptx?|odt|ods|odp|rtf|png|jpe?g|gif|webp|svg)$/i;
 
@@ -22,9 +29,9 @@ export const canOpen = (path: string): boolean => OPENABLE.test(path);
 export interface SpaceActionsDeps {
   readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> & Partial<Pick<SpaceFiles, "write">>;
   readonly emit: (e: UiEvent) => void;
-  /** Каталог для открываемых файлов (временный). */
+  /** Directory for files to be opened (temporary). */
   readonly tempDir: () => string;
-  /** Папка «Загрузки» пользователя — путь по умолчанию в диалоге сохранения. */
+  /** User's Downloads folder — default path in the save dialog. */
   readonly downloadsDir: () => string;
   readonly pickFiles: () => Promise<string[]>;
   readonly pickSavePath: (defaultPath: string) => Promise<string | undefined>;
@@ -33,16 +40,16 @@ export interface SpaceActionsDeps {
   readonly log?: (msg: string) => void;
 }
 
-/** Действия пользователя с файлами пространства: приложить, открыть, сохранить. */
+/** User actions on space files: attach, open, save. */
 export class SpaceActions {
   constructor(private readonly d: SpaceActionsDeps) {}
 
-  /** Файлы из системного диалога выбора. Возвращает идентификаторы вложений; ход загрузки — событиями `attachment`. */
+  /** Files from the system file picker dialog. Returns attachment IDs; upload progress is reported via `attachment` events. */
   async attachPicked(opts?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
     return this.attachPaths(await this.d.pickFiles(), opts);
   }
 
-  /** Загрузка каждого файла в `inbox/`: состояние вложения приходит событиями, ошибка одного не мешает другим. */
+  /** Uploads each file to `inbox/`: attachment state arrives via events, and an error on one file does not block others. */
   async attachPaths(paths: readonly string[], opts?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
     const tag = {
       ...(opts?.streamKey ? { streamKey: opts.streamKey } : {}),
@@ -73,7 +80,7 @@ export class SpaceActions {
           this.d.emit({ kind: "attachment", ...tag, id, name, size: f.size, state: "ready", path: f.path });
         },
         (e: unknown) => {
-          // В журнал — только код и сообщение сервера или исполнителя: ни пути, ни содержимого файла.
+          // Log only the code and message from the server or worker: never the file path or contents.
           console.warn(`[attach] upload failed: ${e instanceof SpaceFilesError ? e.code : "failed"}: ${e instanceof Error ? e.message : String(e)}`);
           this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "failed", error: e instanceof SpaceFilesError ? e.code : "failed" });
         },
@@ -82,7 +89,7 @@ export class SpaceActions {
     return ids;
   }
 
-  /** Загрузка вложений из памяти (скриншот/файл из буфера обмена или перетаскивания без пути на диске). */
+  /** Uploads attachments from memory (a screenshot/file from the clipboard or drag-and-drop without an on-disk path). */
   async attachBuffers(
     files: readonly { name: string; data: Uint8Array }[],
     opts?: { spaceId?: string; streamKey?: string },
@@ -120,17 +127,19 @@ export class SpaceActions {
     return ids;
   }
 
-  private async download(path: string, spaceId?: string): Promise<Uint8Array> {
+  private async download(path: string, spaceId?: string, maxBytes: number = MAX_DOWNLOAD): Promise<Uint8Array> {
     const url = await this.d.files.downloadUrl(path, spaceId);
     if (!/^https?:\/\//i.test(url)) throw new SpaceFilesError("failed", "unexpected download link");
     const res = await (this.d.fetch ?? fetch)(url, { signal: AbortSignal.timeout(5 * 60_000) });
     if (!res.ok) throw new SpaceFilesError("failed", `download failed (${res.status})`);
+    const contentLen = Number(res.headers.get("content-length"));
+    if (Number.isFinite(contentLen) && contentLen > maxBytes) throw new SpaceFilesError("too_large", "file is too large");
     const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.byteLength > MAX_DOWNLOAD) throw new SpaceFilesError("too_large", "file is too large");
+    if (buf.byteLength > maxBytes) throw new SpaceFilesError("too_large", "file is too large");
     return buf;
   }
 
-  /** Скачать во временный каталог и открыть программой по умолчанию — только для безопасных типов. */
+  /** Downloads to a temporary directory and opens with the default application — safe types only. */
   async open(path: string, spaceId?: string): Promise<void> {
     if (!canOpen(path)) throw new SpaceFilesError("unsupported", "this file type can only be saved");
     const data = await this.download(path, spaceId);
@@ -142,7 +151,7 @@ export class SpaceActions {
     if (err) throw new SpaceFilesError("failed", err);
   }
 
-  /** Скачать и декодировать Markdown-файл (`.md`) для предпросмотра в интерфейсе. */
+  /** Downloads and decodes a Markdown file (`.md`) for in-app preview. */
   async readMarkdown(path: string, spaceId?: string): Promise<string> {
     if (!/\.md$/i.test(path)) throw new SpaceFilesError("unsupported", "only markdown files can be previewed");
     const data = await this.download(path, spaceId);
@@ -150,7 +159,7 @@ export class SpaceActions {
     return new TextDecoder("utf-8").decode(data);
   }
 
-  /** Скачать и декодировать любой поддерживаемый текстовый файл (`.md`, `.json`, `.txt`, и др.). */
+  /** Downloads and decodes any supported text file (`.md`, `.json`, `.txt`, etc.). */
   async readText(path: string, spaceId?: string): Promise<string> {
     if (!isTextPreviewablePath(path)) throw new SpaceFilesError("unsupported", "file type cannot be previewed as text");
     const data = await this.download(path, spaceId);
@@ -160,7 +169,7 @@ export class SpaceActions {
     return new TextDecoder("utf-8").decode(data);
   }
 
-  /** Записать отредактированный текстовый файл в пространство (создаёт новую версию). */
+  /** Writes an edited text file to the space (creates a new version). */
   async writeText(path: string, content: string, spaceId?: string): Promise<SpaceFile> {
     if (!isTextPreviewablePath(path)) throw new SpaceFilesError("unsupported", "file type cannot be edited as text");
     if (Buffer.byteLength(content, "utf8") > MAX_PREVIEW) throw new SpaceFilesError("too_large", "file is too large");
@@ -168,16 +177,95 @@ export class SpaceActions {
     return this.d.files.write(path, content, mediaTypeForTextPath(path), spaceId);
   }
 
-  /** Сохранить туда, куда укажет пользователь (по умолчанию — «Загрузки»). false — пользователь отменил. */
+  /** Saves to a user-selected location (defaults to "Downloads"). Returns false if the user cancelled. */
   async save(path: string, spaceId?: string): Promise<boolean> {
     const target = await this.d.pickSavePath(join(this.d.downloadsDir(), safeName(fileName(path))));
     if (!target) return false;
     await writeFile(target, await this.download(path, spaceId));
     return true;
   }
+
+  /** Downloads HTML bytes for the isolated preview sandbox (up to 10 MB). */
+  async downloadHtml(path: string, spaceId?: string): Promise<Uint8Array> {
+    if (!isHtmlPath(path)) throw new SpaceFilesError("unsupported", "only html files can be previewed");
+    return this.download(path, spaceId, PAGE_PREVIEW_MAX_BYTES);
+  }
+
+  /** Downloads and validates a `.report.json` verification report (up to 2 MB). */
+  async readReport(path: string, spaceId?: string): Promise<PageVerificationReport> {
+    if (!/\.json$/i.test(path)) throw new SpaceFilesError("unsupported", "only json reports can be read");
+    const data = await this.download(path, spaceId, PAGE_REPORT_MAX_BYTES);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(new TextDecoder("utf-8").decode(data));
+    } catch {
+      throw new SpaceFilesError("invalid_report", "invalid report JSON");
+    }
+    const parsed = PageVerificationReport.safeParse(raw);
+    if (!parsed.success) throw new SpaceFilesError("invalid_report", "invalid verification report");
+    return parsed.data;
+  }
+
+  /** Downloads a raster progress thumbnail (PNG/JPEG/WebP, never SVG, <= 512 KB) and returns a `data:` URI. */
+  async readThumbnail(path: string, spaceId?: string): Promise<string> {
+    if (/\.svg$/i.test(path)) throw new SpaceFilesError("unsupported", "svg thumbnails are not allowed");
+    const data = await this.download(path, spaceId, PAGE_THUMBNAIL_MAX_BYTES);
+    const mime = detectRasterImageMime(data);
+    if (!mime) throw new SpaceFilesError("unsupported", "only PNG, JPEG, or WebP thumbnails are supported");
+    return `data:${mime};base64,${Buffer.from(data).toString("base64")}`;
+  }
+
+  /** Opens a temporary `.html` copy in the system browser only after explicit user confirmation. */
+  async openHtmlInBrowser(path: string, confirmed: boolean, spaceId?: string): Promise<void> {
+    if (confirmed !== true) throw new SpaceFilesError("confirmation_required", "explicit user confirmation is required");
+    if (!isHtmlPath(path)) throw new SpaceFilesError("unsupported", "only html files can be opened in browser");
+    const data = await this.downloadHtml(path, spaceId);
+    const dir = join(this.d.tempDir(), "megabrain-pages", randomUUID());
+    await mkdir(dir, { recursive: true });
+    const rawSafe = safeName(fileName(path));
+    const targetName = isHtmlPath(rawSafe) ? rawSafe : `${rawSafe}.html`;
+    const target = join(dir, targetName);
+    await writeFile(target, data);
+    const err = await this.d.openPath(target);
+    if (err) throw new SpaceFilesError("failed", err);
+  }
 }
 
-/** MIME-тип по расширению текстового файла. */
+/** Magic-byte signature check for raster thumbnails (PNG, JPEG, WebP). Rejects SVG and arbitrary data. */
+export function detectRasterImageMime(data: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | null {
+  if (
+    data.byteLength >= 8 &&
+    data[0] === 0x89 &&
+    data[1] === 0x50 &&
+    data[2] === 0x4e &&
+    data[3] === 0x47 &&
+    data[4] === 0x0d &&
+    data[5] === 0x0a &&
+    data[6] === 0x1a &&
+    data[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (data.byteLength >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    data.byteLength >= 12 &&
+    data[0] === 0x52 &&
+    data[1] === 0x49 &&
+    data[2] === 0x46 &&
+    data[3] === 0x46 &&
+    data[8] === 0x57 &&
+    data[9] === 0x45 &&
+    data[10] === 0x42 &&
+    data[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+/** MIME type derived from the text file extension. */
 function mediaTypeForTextPath(path: string): string {
   switch (extname(path).toLowerCase()) {
     case ".md":
@@ -204,9 +292,9 @@ function mediaTypeForTextPath(path: string): string {
   }
 }
 
-/** Имя файла без разделителей пути и управляющих символов. */
+/** Filename stripped of path separators and control characters. */
 export function safeName(name: string): string {
-  // eslint-disable-next-line no-control-regex -- управляющие символы убираются из имени намеренно
+  // eslint-disable-next-line no-control-regex -- control characters are intentionally stripped from the filename
   const n = name.replace(/[\\/\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "_");
   return n.slice(0, 200) || "file";
 }

@@ -1,18 +1,18 @@
 /**
- * Дерево тестовых файлов (test-plan, «Данные и стенды»): создаётся скриптом на каждой ОС во временном каталоге.
+ * Test file tree (test-plan, "Data and environments"): created by a script on each OS in a temporary directory.
  */
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export interface Tree {
-  /** Корень временного каталога («домашняя папка»). */
+  /** Temporary directory root ("home folder"). */
   readonly home: string;
-  /** Открытая папка с документами. */
+  /** Opened documents folder. */
   readonly docs: string;
-  /** Вторая открытая папка. */
+  /** Second opened folder. */
   readonly other: string;
-  /** Каталог вне открытых папок. */
+  /** Directory outside opened folders. */
   readonly outside: string;
 }
 
@@ -34,13 +34,13 @@ export function makeTree(): Tree {
   writeFileSync(join(home, "Документы-старые.txt"), "соседний каталог с общим префиксом");
   mkdirSync(join(home, "Документы-старые"), { recursive: true });
   writeFileSync(join(home, "Документы-старые", "x.txt"), "общий префикс имени");
-  // Ссылки: наружу и в другую открытую папку.
+  // Symlinks: pointing outside and to another opened folder.
   try {
     symlinkSync(join(outside, "secret.txt"), join(docs, "ссылка-наружу.txt"));
     symlinkSync(join(other, "план.txt"), join(docs, "ссылка-на-план.txt"));
     symlinkSync(outside, join(docs, "каталог-наружу"));
   } catch {
-    // Windows без прав на создание ссылок: тесты ссылок пропускаются по отсутствию файлов.
+    // Windows without symlink creation privileges: symlink tests are skipped when files are absent.
   }
   return { home, docs, other, outside };
 }

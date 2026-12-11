@@ -1,10 +1,11 @@
 /**
- * Файлы пространства в клиенте (спека `conversation`, «Файлы и вложения»). Сообщения `files.*` шлюза описаны
- * здесь, а не берутся из `@megabrain/contracts`: клиент работает и с выпуском контрактов, где их ещё нет.
- * Поля `artifact` в `tool.finished` и `attachments` в снимке схема старого выпуска отбрасывает — их возвращает
- * `withExtensions` из исходного сообщения, проверив по схеме.
+ * Space files in the client (`conversation` spec, "Files and attachments"). Gateway `files.*` messages are defined
+ * here rather than imported from `@megabrain/contracts`: the client also supports older contract releases without them.
+ * Old-release schemas strip `artifact` in `tool.finished` and `attachments` in snapshots — `withExtensions`
+ * restores them from the raw message after schema validation.
  */
 import { z } from "zod";
+import { ArtifactPageMeta } from "./page-agent.js";
 import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
 
 export const SpaceFile = z.object({
@@ -36,7 +37,8 @@ export const FilesReply = z.discriminatedUnion("type", [
 ]);
 export type FilesReply = z.infer<typeof FilesReply>;
 
-export const Artifact = z.object({ path: z.string().min(1).max(1024), title: z.string().max(500), mediaType: z.string().max(200) });
+const BaseArtifact = z.object({ path: z.string().min(1).max(1024), title: z.string().max(500), mediaType: z.string().max(200) });
+export const Artifact = BaseArtifact.extend({ page: ArtifactPageMeta.optional() });
 export type Artifact = z.infer<typeof Artifact>;
 
 const Attachments = z.array(z.string().min(1).max(1024)).max(10);
@@ -66,32 +68,47 @@ function pickContext(raw: Record<string, unknown>): Record<string, unknown> {
   return extra;
 }
 
-/** Разделы пространства, которые видит пользователь. */
+/** User-visible space sections. */
 export const USER_SECTIONS = ["inbox/", "docs/", "artifacts/"] as const;
 export type UserSection = (typeof USER_SECTIONS)[number];
 
-/** Имя файла из пути пространства. */
+/** Filename extracted from a space path. */
 export const fileName = (path: string): string => path.split("/").filter(Boolean).pop() ?? path;
 
-/** Текстовые и кодовые форматы для встроенного просмотра/редактирования. */
+/** Text and code formats for inline viewing/editing. */
 const TEXT_PREVIEW_EXT = /\.(md|markdown|txt|json|jsonl|ya?ml|xml|html?|css|scss|csv|tsv|log|sql|js|mjs|cjs|ts|tsx|jsx|py|sh|ini|cfg|conf|toml|rtf)$/i;
 
 export const isTextPreviewablePath = (path: string): boolean => TEXT_PREVIEW_EXT.test(path);
 
 /**
- * Возвращает в разобранное сообщение валидные поля расширения из исходного: `artifact` у `tool.finished`,
- * `attachments`/`author`/метаданные пространства в сообщениях потока, согласованиях и снимке.
- * Невалидные поля молча отбрасываются.
+ * Restores valid extension fields from the raw message into the parsed one: `artifact` on `tool.finished`,
+ * `attachments`/`author`/space metadata in stream messages, approvals, and snapshots.
+ * Invalid fields are silently dropped.
  */
 export function withExtensions<T extends { type: string }>(parsed: T, raw: unknown): T {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== "object") return parsed;
   const extra = pickContext(r);
   let out: Record<string, unknown> = Object.keys(extra).length > 0 ? { ...parsed, ...extra } : parsed;
+  if (typeof r.seq === "number" && Number.isInteger(r.seq) && r.seq > 0) out = { ...out, seq: r.seq };
+  const tsVal = ShortTs.safeParse(r.ts);
+  if (tsVal.success) out = { ...out, ts: tsVal.data };
+  if (typeof r.lastReadSeq === "number" && Number.isInteger(r.lastReadSeq) && r.lastReadSeq >= 0) {
+    out = { ...out, lastReadSeq: r.lastReadSeq };
+  }
+  if (typeof r.otherReadWatermark === "number" && Number.isInteger(r.otherReadWatermark) && r.otherReadWatermark >= 0) {
+    out = { ...out, otherReadWatermark: r.otherReadWatermark };
+  }
 
   if (parsed.type === "tool.finished") {
-    const a = Artifact.safeParse(r.artifact);
-    if (a.success) out = { ...out, artifact: a.data };
+    const rawArtifact = r.artifact;
+    if (rawArtifact && typeof rawArtifact === "object") {
+      const base = BaseArtifact.safeParse(rawArtifact);
+      if (base.success) {
+        const page = ArtifactPageMeta.safeParse((rawArtifact as Record<string, unknown>).page);
+        out = { ...out, artifact: page.success ? { ...base.data, page: page.data } : base.data };
+      }
+    }
     return out as T;
   }
 
@@ -113,6 +130,7 @@ export function withExtensions<T extends { type: string }>(parsed: T, raw: unkno
         if (rid.success) mExtra.runId = rid.data;
         const ts = ShortTs.safeParse(m.ts);
         if (ts.success) mExtra.ts = ts.data;
+        if (typeof m.seq === "number" && Number.isInteger(m.seq) && m.seq > 0) mExtra.seq = m.seq;
         if (Object.keys(mExtra).length > 0) msgExt.set(m.id, mExtra);
       }
       if (msgExt.size > 0) {

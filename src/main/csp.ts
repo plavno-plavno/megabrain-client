@@ -1,6 +1,6 @@
 /**
- * Строгая CSP renderer'а (design, решения 1 и 10): без 'unsafe-inline' и внешних источников.
- * Встроенные скрипты статического экспорта Next.js разрешены по хэшам из `renderer/out/csp.json`.
+ * Strict renderer CSP (design, decisions 1 and 10): no 'unsafe-inline' or external origins.
+ * Inline scripts from the Next.js static export are allowed via hashes in `renderer/out/csp.json`.
  */
 export function buildCsp(scriptHashes: readonly string[]): string {
   return [
@@ -9,7 +9,7 @@ export function buildCsp(scriptHashes: readonly string[]): string {
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    // Фоновое видео экрана входа — только из сборки приложения.
+    // Login screen background video — served only from the app bundle.
     "media-src 'self'",
     "connect-src 'self'",
     "base-uri 'none'",

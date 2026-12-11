@@ -7,9 +7,9 @@ import { applyLanguage } from "@/lib/language";
 import { loadMessages } from "./messages";
 
 /**
- * Переводы интерфейса. Ключ — русская строка из кода (исходный язык клиента): код остаётся читаемым,
- * а строка без перевода показывается по-русски. Подстановки — `{имя}`. Язык выбирает main (профиль в cortex,
- * последний известный, язык ОС) и сообщает его окну; те же словари main использует для своих строк.
+ * UI translations. Keys are Russian strings from the code (client source language): the code stays readable,
+ * and untranslated strings fall back to Russian. Placeholders use `{name}`. The main process selects the language
+ * (cortex profile, last known, OS locale) and sends it to the window; main reuses the same dictionaries for its own strings.
  */
 export type { Vars };
 export type T = (text: string, vars?: Vars) => string;
@@ -17,14 +17,14 @@ export type T = (text: string, vars?: Vars) => string;
 interface I18n {
   lang: Language;
   t: T;
-  /** Формат даты и чисел для языка. */
+  /** Date and number format for the language. */
   locale: string;
 }
 
 const Ctx = createContext<I18n>({ lang: DEFAULT_LANGUAGE, t: (s, v) => fill(s, v), locale: LOCALE[DEFAULT_LANGUAGE] });
 
 export function I18nProvider({ lang, children }: { lang: Language; children: ReactNode }) {
-  // Словарь языка грузится отдельным файлом; пока он не пришёл, показывается прежний.
+  // The language dictionary loads as a separate file; until it arrives, the previous one remains displayed.
   const [dict, setDict] = useState<{ lang: Language; messages: Dict }>({ lang: DEFAULT_LANGUAGE, messages: {} });
   useEffect(() => {
     let live = true;
@@ -38,7 +38,7 @@ export function I18nProvider({ lang, children }: { lang: Language; children: Rea
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** Язык окна от main: главное окно — `getLanguage` и событие `language`, окно согласования — свой узкий метод. */
+/** Window language from main: main window uses `getLanguage` and the `language` event; approval window uses its own narrow method. */
 function useAppLanguage(): Language {
   const [lang, setLang] = useState<Language>(DEFAULT_LANGUAGE);
   useEffect(() => {
@@ -58,7 +58,7 @@ function useAppLanguage(): Language {
   return lang;
 }
 
-/** Корень приложения: язык из main и словарь к нему. */
+/** App root: language from main and its dictionary. */
 export function AppI18n({ children }: { children: ReactNode }) {
   return <I18nProvider lang={useAppLanguage()}>{children}</I18nProvider>;
 }
@@ -66,7 +66,7 @@ export function AppI18n({ children }: { children: ReactNode }) {
 export const useI18n = () => useContext(Ctx);
 export const useT = () => useContext(Ctx).t;
 
-/** Переведённая строка с разметкой на месте подстановок: `rich(t("Код на {phone}."), { phone: <b>{phone}</b> })`. */
+/** Translated string with markup at placeholder positions: `rich(t("Code to {phone}."), { phone: <b>{phone}</b> })`. */
 export function rich(text: string, nodes: Record<string, ReactNode>): ReactNode[] {
   return text.split(/(\{\w+\})/).map((part, i) => {
     const k = /^\{(\w+)\}$/.exec(part)?.[1];

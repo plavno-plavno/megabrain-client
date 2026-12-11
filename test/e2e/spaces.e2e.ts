@@ -167,7 +167,7 @@ test("e2e-spaces-1: вход, создание пространства, рее�
   createdSpaceId = (await t.page.getByTestId("space-workspace").getAttribute("data-space-id")) ?? "";
   expect(createdSpaceId).toBeTruthy();
 
-  // Привязываем агента и MCP к созданному пространству и обновляем карточку пространства.
+  // Bind the agent and MCP to the created space and refresh the space card.
   const sp = cortex.spaces.get(createdSpaceId);
   if (!sp) throw new Error("created space missing in mock-cortex");
   sp.agents.push({ agentId: "sales-report", title: "Sales Report", status: "active", currentVersion: 2 });
@@ -181,7 +181,7 @@ test("e2e-spaces-1: вход, создание пространства, рее�
   createdThreadId = String(sub.threadId);
   expect(createdThreadId).toBeTruthy();
 
-  // Перезаходим в пространство, чтобы загрузился обновлённый ростер агентов/MCP.
+  // Re-enter the space to load the updated agent/MCP roster.
   await t.page.getByTestId("nav-dialog").click();
   await t.page.locator(`[data-testid="space-nav-item"][data-space-id="${createdSpaceId}"]`).click();
   await expect(t.page.getByTestId("space-title")).toHaveText("Q4 Launch: Romashka");
@@ -297,7 +297,7 @@ test("e2e-spaces-4: окно согласования с контекстом п
   expect(decision.decision).toBe("approve");
   await expect.poll(() => w.isClosed()).toBe(true);
 
-  // Ручная проверка №1: проверяем перенос и отсутствие клиппинга кнопок при длинных (>80 символов) названиях.
+  // Manual check #1: verify wrapping and no button clipping on long (>80 chars) names.
   const longSpaceTitle = "Очень длинное название совместного пространства Q4 Key Account Launch для визуальной проверки переноса строк";
   const longThreadTitle = "Очень длинный заголовок обсуждения ключевой сделки и согласования параметров поставки";
   const winP2 = t.app.waitForEvent("window");
@@ -347,7 +347,7 @@ test("e2e-spaces-5: режим только чтения для роли viewer"
     { path: "docs/policy.txt", size: 512, mediaType: "text/plain", createdAt: "2026-12-10T10:00:00.000Z", author: { user: "Elena" } },
   ]);
 
-  // Возвращаемся на личный экран и переоткрываем nav-список или симулируем событие обновления прав на другом пространстве.
+  // Return to the personal screen and reopen the nav list, or simulate a permissions update event on another space.
   gw.sendToUser("user:42", { type: "space.member_role_changed", spaceId: createdSpaceId, role: "owner" });
   const roNav = t.page.locator(`[data-testid="space-nav-item"][data-space-id="${viewerSpaceId}"]`);
   await expect(roNav).toBeVisible();
@@ -388,7 +388,7 @@ test("e2e-spaces-6: загрузка файлов и вставка из буф�
   await t.page.getByTestId("space-tab-threads").click();
   await expect(t.page.getByTestId("thread-composer")).toBeVisible();
 
-  // 1. Прикрепление реального .md файла через скрепку в композиторе треда.
+  // 1. Attach a real .md file via the paperclip button in the thread composer.
   const tempDir = mkdtempSync(join(tmpdir(), "mb-e2e-thread-"));
   const mdPath = join(tempDir, "thread-brief.md");
   writeFileSync(mdPath, "# Краткий бриф\n\nПроверить цифры Q4.\n");
@@ -429,7 +429,7 @@ test("e2e-spaces-6: загрузка файлов и вставка из буф�
   await t.page.getByTestId("md-preview-close").click();
   await expect(pane).toHaveCount(0);
 
-  // 2. Вставка скриншота из буфера обмена (in-memory PNG без пути на диске) через space.attachBuffers.
+  // 2. Paste a screenshot from clipboard (in-memory PNG without an on-disk path) via space.attachBuffers.
   await t.page.getByTestId("thread-input").evaluate((el) => {
     const dt = new DataTransfer();
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);

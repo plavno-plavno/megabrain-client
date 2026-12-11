@@ -9,7 +9,7 @@ import { encryptedFileSecretStore, memorySecretStore, type Cipher, type SecretSt
 import { SessionManager } from "../../src/main/session/session-manager.js";
 import { startMockCortex, type MockCortex } from "../mocks/mock-cortex.js";
 
-/** Шифр вместо safeStorage: ключ «ОС» живёт вне каталога профиля. */
+/** Cipher instead of safeStorage: the "OS" key lives outside the profile directory. */
 const testCipher = (key = randomBytes(32)): Cipher => ({
   encrypt(plain) {
     const iv = randomBytes(12);
@@ -36,10 +36,10 @@ describe("сессия: вход, хранение токена, устройс�
       cortexUrl: cortex.url,
       timeoutMs: 1_000,
       uiLocale: () => "ar",
-      // Системный браузер: проходит SSO и возвращает ссылку megabrain://auth/callback в приложение.
+      // System browser: completes SSO and returns the megabrain://auth/callback link to the app.
       openBrowser: async (url) => {
         browserOpened.push(url);
-        if (o.browser === "close") return; // пользователь закрыл окно входа
+        if (o.browser === "close") return; // user closed the login window
         const res = await fetch(url, { redirect: "manual" });
         oidc.deliver(res.headers.get("location") as string);
       },
@@ -62,7 +62,7 @@ describe("сессия: вход, хранение токена, устройс�
     await s.login();
     expect(browserOpened[0]).toMatch(/\/oauth\/authorize\?.*code_challenge_method=S256/);
     expect(browserOpened[0]).toContain("redirect_uri=megabrain%3A%2F%2Fauth%2Fcallback");
-    // Страница входа cortex — на языке приложения.
+    // Cortex login page uses the app language.
     expect(browserOpened[0]).toContain("ui_locales=ar");
     expect(s.snapshot()).toMatchObject({ state: "signed_in", account: { userId: "user:42", tenant: "acme" } });
     expect(s.token).toMatch(/^sess-/);

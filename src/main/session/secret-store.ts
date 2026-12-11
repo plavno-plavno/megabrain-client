@@ -3,11 +3,11 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
- * Хранилище секретов main. Токен — только в хранилище ключей ОС (через `safeStorage`: Keychain, DPAPI,
- * libsecret); если его нет, секреты живут только в памяти (спека «Хранилище ключей недоступно»).
+ * Main-process secret store. Tokens live only in the OS keychain (via `safeStorage`: Keychain, DPAPI,
+ * libsecret); if unavailable, secrets stay in memory only ("Keychain unavailable" spec).
  */
 export interface SecretStore {
-  /** false — хранилище ключей недоступно, данные не переживут перезапуск. */
+  /** false — keychain is unavailable; data will not persist across restarts. */
   readonly persistent: boolean;
   get(key: string): Promise<string | undefined>;
   set(key: string, value: string): Promise<void>;
@@ -29,7 +29,7 @@ export function memorySecretStore(): SecretStore {
   };
 }
 
-/** Отложенное хранилище до завершения асинхронной инициализации `safeStorage` после `app.whenReady()`. */
+/** Deferred store until asynchronous `safeStorage` initialization completes after `app.whenReady()`. */
 export function deferredSecretStore(initial: SecretStore = memorySecretStore()): SecretStore & { attach(inner: SecretStore): void } {
   let inner = initial;
   return {
@@ -45,7 +45,7 @@ export function deferredSecretStore(initial: SecretStore = memorySecretStore()):
   };
 }
 
-/** Зашифрованные ключом ОС файлы в каталоге профиля; имя файла — хэш ключа, открытого текста на диске нет. */
+/** Files encrypted with the OS key in the profile directory; filename is a key hash, no plaintext on disk. */
 export function encryptedFileSecretStore(dir: string, cipher: Cipher): SecretStore {
   const file = (k: string) => join(dir, `${createHash("sha256").update(k).digest("hex").slice(0, 32)}.bin`);
   return {
@@ -56,7 +56,7 @@ export function encryptedFileSecretStore(dir: string, cipher: Cipher): SecretSto
       try {
         return await cipher.decrypt(data);
       } catch {
-        return undefined; // ключ ОС сменился — секрет недоступен, нужен новый вход
+        return undefined; // OS key changed — secret unavailable, re-authentication required
       }
     },
     async set(k, v) {

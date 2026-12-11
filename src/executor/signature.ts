@@ -1,6 +1,6 @@
 /**
- * Проверка сигнатуры содержимого перед передачей файла (задача 9.5, второй шаг): расширение и первые байты
- * должны соответствовать; исполняемый файл под видом документа отклоняется.
+ * Content signature check before file upload (task 9.5, step 2): the extension and leading bytes
+ * must match; an executable disguised as a document is rejected.
  */
 const EXECUTABLE: readonly Buffer[] = [
   Buffer.from("MZ"), // PE (Windows)
@@ -32,5 +32,5 @@ export function signatureMatches(ext: string, head: Buffer): boolean {
   const expected = EXPECTED[ext];
   if (expected) return expected.some((m) => head.subarray(0, m.length).equals(m));
   if (TEXTUAL.has(ext)) return !head.subarray(0, 8192).includes(0);
-  return true; // прочие типы, разрешённые политикой: только запрет исполняемых сигнатур
+  return true; // other policy-allowed types: only executable signatures are blocked
 }

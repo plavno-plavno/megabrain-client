@@ -10,8 +10,8 @@ import { rich, useT, type T } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
- * Мастер настройки уведомлений (cortex change `notification-setup-wizard`): по-человечески проводит через выбор
- * канала, вход в ящик Gmail или Outlook в браузере или подтверждение номера WhatsApp кодом и пробное уведомление.
+ * Notification setup wizard (cortex change `notification-setup-wizard`): guides the user through channel
+ * selection, browser sign-in for Gmail or Outlook, or WhatsApp phone code verification and a test notification.
  */
 
 type Step = "overview" | "choose" | "mail" | "mail-wait" | "phone" | "code" | "done";
@@ -24,7 +24,7 @@ const WHATSAPP_TILE = "bg-[linear-gradient(135deg,#2bd46b,#128c4a)]";
 const APP_TILE = "bg-[linear-gradient(135deg,#5b45d6,#2a1b74)]";
 const RESEND_SEC = 60;
 
-/** Есть ли у пользователя рабочий внешний канал, кроме рабочей почты из SSO. */
+/** Whether the user has an active external channel besides SSO work email. */
 export const hasPersonalChannel = (s: NotificationSettings) => s.phone !== null || s.mailbox?.state === "connected";
 
 function describe(s: NotificationSettings, t: T): { title: string; detail: string; icon: ReactNode; tile: string; appOnly?: boolean } {
@@ -41,7 +41,7 @@ function describe(s: NotificationSettings, t: T): { title: string; detail: strin
   };
 }
 
-/** Плитка выбора: цветной значок сервиса, название и подсказка. */
+/** Selection tile: colored service icon, title, and hint. */
 function Tile({
   icon,
   tile,
@@ -90,14 +90,14 @@ function Tile({
   );
 }
 
-/** Шесть клеток для кода: ввод по одной цифре, вставка целиком, автоматическая отправка на шестой цифре. */
+/** Six-digit code input cells: single-digit entry, full paste support, auto-submit on the sixth digit. */
 function CodeInput({ onComplete, disabled, error }: { onComplete: (code: string) => void; disabled: boolean; error: boolean }) {
   const t = useT();
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
   useEffect(() => refs.current[0]?.focus(), []);
   useEffect(() => {
-    // После ошибки клетки очищаются, фокус — в первую.
+    // On error, clear all cells and move focus to the first one.
     if (error) {
       setDigits(["", "", "", "", "", ""]);
       refs.current[0]?.focus();
@@ -126,7 +126,7 @@ function CodeInput({ onComplete, disabled, error }: { onComplete: (code: string)
     fill(next);
   };
   return (
-    // Код читается слева направо и при письме справа налево.
+    // Code always reads left-to-right even in RTL layouts.
     <div dir="ltr" className={cn("flex gap-2", error && "otp-shake")} data-testid="otp">
       {digits.map((d, i) => (
         <input
@@ -199,12 +199,12 @@ export function Settings() {
 
   useEffect(() => {
     void load().then((v) => {
-      // Ящик, которому нужен повторный вход, тоже показывается в сводке — с предупреждением.
+      // A mailbox requiring re-authentication is also shown in the summary with a warning.
       if (v && v.phone === null && v.mailbox === null) setStep("choose");
     });
   }, [load]);
 
-  // Ожидание входа в ящик: состояние профиля опрашивается, пока cortex не отметит ящик подключённым.
+  // Waiting for mailbox sign-in: polls profile state until cortex marks the mailbox as connected.
   useEffect(() => {
     if (step !== "mail-wait") return;
     const t = setInterval(() => {
@@ -540,11 +540,11 @@ const dismissPrompt = () => {
   try {
     localStorage.setItem(PROMPT_KEY, "1");
   } catch {
-    // хранилище недоступно — приглашение просто покажется снова
+    // storage unavailable — the prompt will simply be shown again
   }
 };
 
-/** Приглашение в пустом диалоге, пока у пользователя нет своего канала уведомлений. */
+/** Prompt shown in an empty conversation until the user configures a notification channel. */
 export function NotificationPrompt({ onSetup }: { onSetup: () => void }) {
   const t = useT();
   const [show, setShow] = useState(false);

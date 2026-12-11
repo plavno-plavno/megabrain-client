@@ -1,11 +1,14 @@
 /**
- * Общие схемы и типы совместных пространств (collaborative-spaces-ui).
- * Без Node.js и Electron: используются в main, shared и renderer.
+ * Shared schemas and types for collaborative spaces (collaborative-spaces-ui).
+ * No Node.js or Electron dependencies: used in main, shared, and renderer.
  */
 import { z } from "zod";
 
 export const SpaceRole = z.enum(["owner", "editor", "viewer"]);
 export type SpaceRole = z.infer<typeof SpaceRole>;
+
+export const ThreadNotifyMode = z.enum(["all", "mentions", "muted"]);
+export type ThreadNotifyMode = z.infer<typeof ThreadNotifyMode>;
 
 export const SpaceId = z.string().regex(/^[a-zA-Z0-9_:-]{1,128}$/);
 export const ThreadId = z.string().regex(/^[a-zA-Z0-9_:-]{1,128}$/);
@@ -51,6 +54,7 @@ export const SpaceMemberView = z.object({
   ref: z.string().min(1).max(200).optional(),
   email: z.string().max(320).optional(),
   name: z.string().max(200),
+  avatarUrl: z.string().max(4096).nullable().optional(),
   active: z.boolean().default(true),
   role: SpaceRole,
   addedBy: z.string().max(200).optional(),
@@ -103,6 +107,13 @@ export const ThreadSummary = z.object({
   title: z.string().min(1).max(200),
   updatedAt: z.string().max(40),
   messageCount: z.number().int().nonnegative(),
+  latestSeq: z.number().int().nonnegative().optional(),
+  unreadCount: z.number().int().nonnegative().optional(),
+  unreadMentions: z.number().int().nonnegative().optional(),
+  lastReadSeq: z.number().int().nonnegative().optional(),
+  otherReadWatermark: z.number().int().nonnegative().optional(),
+  notifyMode: ThreadNotifyMode.optional(),
+  lastPreview: z.string().max(200).optional(),
 });
 export type ThreadSummary = z.infer<typeof ThreadSummary>;
 
@@ -118,6 +129,7 @@ export const ThreadsShownMessage = z.object({
   runId: z.string().min(1).max(200).optional(),
   author: MessageAuthor.optional(),
   ts: z.string().max(40).optional(),
+  seq: z.number().int().positive().optional(),
 });
 
 export const ThreadsReply = z.discriminatedUnion("type", [
@@ -130,6 +142,7 @@ export const ThreadsReply = z.discriminatedUnion("type", [
     threadId: ThreadId,
     messages: z.array(ThreadsShownMessage).max(1000),
   }),
+  z.object({ type: z.literal("thread.deleted"), requestId, spaceId: SpaceId, threadId: ThreadId }),
 ]);
 export type ThreadsReply = z.infer<typeof ThreadsReply>;
 
@@ -155,8 +168,86 @@ export const ThreadMessageEvent = z.object({
   text: z.string().max(200_000),
   attachments: z.array(z.string().max(1024)).max(10).optional(),
   streamKey: z.string().min(1).max(300).optional(),
+  seq: z.number().int().positive().optional(),
+  ts: z.string().max(40).optional(),
 });
 export type ThreadMessageEvent = z.infer<typeof ThreadMessageEvent>;
+
+export const SpaceUnreadSummary = z.object({
+  spaceId: SpaceId,
+  unreadCount: z.number().int().nonnegative(),
+  unreadMentions: z.number().int().nonnegative().default(0),
+  latestMsgAt: z.string().max(40).optional(),
+});
+export type SpaceUnreadSummary = z.infer<typeof SpaceUnreadSummary>;
+
+export const SpacesUnreadSnapshot = z.object({
+  type: z.literal("spaces.unread.snapshot"),
+  requestId: requestId.optional(),
+  spaces: z.array(SpaceUnreadSummary).max(500),
+});
+export type SpacesUnreadSnapshot = z.infer<typeof SpacesUnreadSnapshot>;
+
+export const ThreadActivityEvent = z.object({
+  type: z.literal("thread.activity"),
+  spaceId: SpaceId,
+  threadId: ThreadId,
+  seq: z.number().int().positive(),
+  messageId: z.string().min(1).max(200),
+  ts: z.string().max(40),
+  author: MessageAuthor,
+  preview: z.string().max(200),
+  mentionedUserIds: z.array(z.string().min(1).max(200)).max(100).default([]),
+  notifyMode: ThreadNotifyMode.optional(),
+});
+export type ThreadActivityEvent = z.infer<typeof ThreadActivityEvent>;
+
+export const ThreadReadWatermarkEvent = z.object({
+  type: z.literal("thread.read_watermark"),
+  spaceId: SpaceId,
+  threadId: ThreadId,
+  readerUserId: z.string().min(1).max(200),
+  readerLastReadSeq: z.number().int().nonnegative(),
+  maxReadSeq: z.number().int().nonnegative(),
+  maxReadByUser: z.string().min(1).max(200).nullable(),
+  secondReadSeq: z.number().int().nonnegative(),
+});
+export type ThreadReadWatermarkEvent = z.infer<typeof ThreadReadWatermarkEvent>;
+
+export const ThreadReaderView = z.object({
+  userId: z.string().min(1).max(200),
+  readAt: z.string().max(40),
+});
+export type ThreadReaderView = z.infer<typeof ThreadReaderView>;
+
+export const ThreadReadersResult = z.object({
+  type: z.literal("thread.readers.result"),
+  requestId,
+  spaceId: SpaceId,
+  threadId: ThreadId,
+  seq: z.number().int().positive(),
+  readers: z.array(ThreadReaderView).max(200),
+});
+export type ThreadReadersResult = z.infer<typeof ThreadReadersResult>;
+
+export const ThreadNotifyModeUpdated = z.object({
+  type: z.literal("thread.notify_mode.updated"),
+  requestId,
+  spaceId: SpaceId,
+  threadId: ThreadId,
+  mode: ThreadNotifyMode,
+});
+export type ThreadNotifyModeUpdated = z.infer<typeof ThreadNotifyModeUpdated>;
+
+/** O(1) computation of the maximum read seq among other thread participants (excluding self). */
+export function computeOtherReadWatermark(
+  selfUserId: string | undefined,
+  maxReadSeq: number,
+  maxReadByUser: string | null | undefined,
+  secondReadSeq: number,
+): number {
+  return selfUserId && maxReadByUser === selfUserId ? secondReadSeq : maxReadSeq;
+}
 
 export const SpaceAccessNotice = z.discriminatedUnion("type", [
   z.object({ type: z.literal("space.member_removed"), spaceId: SpaceId, userId: z.string().min(1).max(200).optional() }),
@@ -178,6 +269,7 @@ export const DirectoryUser = z.object({
   numericId: z.number().int().positive(),
   name: z.string().min(1).max(200),
   email: z.string().max(320),
+  avatarUrl: z.string().max(4096).nullable().optional(),
   departmentId: z.number().int().positive().nullable(),
   departmentName: z.string().max(200).nullable(),
 });
@@ -189,7 +281,7 @@ export const SpaceDirectory = z.object({
 });
 export type SpaceDirectory = z.infer<typeof SpaceDirectory>;
 
-/** Найти участника пространства по `userId`, `ref` или числовому идентификатору. */
+/** Find a space member by `userId`, `ref`, or numeric ID. */
 export function resolveSpaceMember(
   members: readonly SpaceMemberView[] | undefined,
   authorId: string | undefined,
@@ -199,7 +291,7 @@ export function resolveSpaceMember(
   return members.find((m) => m.userId === authorId || m.ref === authorId || `user:${m.userId}` === norm || m.ref === norm);
 }
 
-/** Отображаемое имя участника: подменяет технический `user:N` на реальное имя из ростера. */
+/** Member display name: replaces technical `user:N` with the real name from the roster. */
 export function displaySpaceMemberName(
   members: readonly SpaceMemberView[] | undefined,
   authorId: string | undefined,

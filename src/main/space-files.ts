@@ -4,7 +4,7 @@ import { basename, dirname } from "node:path";
 import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
 import { FilesReply, type SpaceFile } from "../shared/space-files.js";
 
-/** Ошибка файловой операции для интерфейса: код и сообщение. */
+/** File operation error for the UI: code and message. */
 export class SpaceFilesError extends Error {
   constructor(
     readonly code: string,
@@ -16,33 +16,33 @@ export class SpaceFilesError extends Error {
 }
 
 export interface SpaceFilesOptions {
-  /** Отправить сообщение в шлюз; false — нет связи. */
+  /** Sends a message to the gateway; returns false if disconnected. */
   readonly send: (m: Record<string, unknown>) => boolean;
-  /** Исполнитель: загрузка и извлечение текста идут в нём, как у `fs.upload` и `fs.read`. */
+  /** Worker: upload and text extraction run here, just like `fs.upload` and `fs.read`. */
   readonly executor: { request(m: Omit<RunRequest, "id">): Promise<ExecutorResponse> };
-  /** Разрешённые политикой устройства типы файлов. */
+  /** File types allowed by device policy. */
   readonly uploadFileTypes: () => readonly string[] | undefined;
   readonly timeoutMs?: number;
 }
 
-/** Форматы, из которых извлекается текст для агента. */
+/** Formats from which text is extracted for the agent. */
 const EXTRACT = /\.(pdf|docx|xlsx)$/i;
-/** Предел извлечённого текста, символов (столько же принимает шлюз). */
+/** Extracted text limit in characters (matches what the gateway accepts). */
 const MAX_TEXT = 2_000_000;
 const ROOT_ID = "attach";
 
 type Pending = { resolve: (r: FilesReply) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 
 /**
- * Файлы пространства владельца через шлюз (спека `conversation`, «Файлы и вложения»): список, загрузка файла,
- * выбранного пользователем, и временная ссылка на скачивание. Сам файл читает исполнитель, main видит только путь.
+ * Owner space files via the gateway (spec `conversation`, "Files and Attachments"): listing, uploading a
+ * user-selected file, and temporary download URLs. The worker reads the file itself; main only sees the path.
  */
 export class SpaceFiles {
   private readonly pending = new Map<string, Pending>();
 
   constructor(private readonly o: SpaceFilesOptions) {}
 
-  /** Сообщение шлюза: ответ `files.*` на ожидающий запрос. true — сообщение обработано. */
+  /** Gateway message: `files.*` response to a pending request. Returns true if handled. */
   onRaw(raw: unknown): boolean {
     const type = (raw as { type?: unknown } | null)?.type;
     if (typeof type !== "string" || !type.startsWith("files.")) return false;
@@ -57,7 +57,7 @@ export class SpaceFiles {
     return true;
   }
 
-  /** `error` шлюза со ссылкой на ожидающий запрос. true — ошибка относится к файлам. */
+  /** Gateway `error` referencing a pending request. Returns true if the error belongs to files. */
   onError(e: { code: string; message: string; ref?: string }): boolean {
     const p = e.ref ? this.pending.get(e.ref) : undefined;
     if (!p || !e.ref) return false;
@@ -67,7 +67,7 @@ export class SpaceFiles {
     return true;
   }
 
-  /** Связь потеряна или сессия закончилась: ожидающие запросы завершаются ошибкой. */
+  /** Connection lost or session ended: fails all pending requests. */
   abortAll(reason: string): void {
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
@@ -100,7 +100,7 @@ export class SpaceFiles {
     return (await this.request({ type: "files.list", ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }, "files.listing")).files;
   }
 
-  /** Записать текстовый файл пространства (создаёт новую версию). */
+  /** Writes a space text file (creates a new version). */
   async write(path: string, content: string, mediaType?: string, spaceId?: string): Promise<SpaceFile> {
     return (
       await this.request(
@@ -110,7 +110,7 @@ export class SpaceFiles {
     ).file;
   }
 
-  /** Удалить файл пространства; прежние версии остаются на сервере. */
+  /** Deletes a space file; previous versions remain on the server. */
   async delete(path: string, spaceId?: string): Promise<void> {
     await this.request({ type: "files.delete", path, ...(spaceId ? { spaceId } : {}) }, "files.deleted");
   }
@@ -120,8 +120,8 @@ export class SpaceFiles {
   }
 
   /**
-   * Загрузка файла, выбранного пользователем (диалог выбора или перетаскивание): ссылка от шлюза, отправка
-   * исполнителем с проверкой закрытого списка, типа и сигнатуры, текст документа, подтверждение размера и хэша.
+   * Uploads a user-selected file (picker dialog or drag-and-drop): gateway URL, worker upload
+   * with denylist, type, and signature checks, document text, and size and hash verification.
    */
   async upload(absPath: string, size: number, spaceId?: string): Promise<SpaceFile> {
     const resolvedPath = await realpath(absPath).catch(() => absPath);
@@ -149,7 +149,7 @@ export class SpaceFiles {
     return done.file;
   }
 
-  /** Текст PDF, DOCX, XLSX — в исполнителе, частями `fs.read`; сбой извлечения не мешает загрузке. */
+  /** Extracts PDF, DOCX, and XLSX text in the worker in `fs.read` chunks; extraction failure does not block the upload. */
   private async extract(roots: RunRequest["roots"], name: string): Promise<string | undefined> {
     let text = "";
     for (let offset = 0; text.length < MAX_TEXT;) {

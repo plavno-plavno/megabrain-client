@@ -1,5 +1,14 @@
-/** Доступ к API preload. Типы — из общих модулей; вызовов Node.js здесь нет. */
+/** Access to the preload API. Types come from shared modules; no Node.js calls here. */
 import type { ApprovalView, AttachmentEvent, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
+import type {
+  ArtifactPageMeta,
+  ArtifactPageStatus,
+  PagePreviewBounds,
+  PagePreviewOpenResult,
+  PagePreviewSourceResult,
+  PagePreviewState,
+  PageVerificationReport,
+} from "../../src/shared/page-agent";
 import type { SpaceFile } from "../../src/shared/space-files";
 import type { ConversationList, ConversationSummary } from "../../src/shared/conversations";
 import type { DialogState } from "../../src/shared/dialog";
@@ -15,12 +24,19 @@ import type {
   SpaceRole,
   SpaceRoster,
   SpaceSummary,
+  SpaceUnreadSummary,
+  ThreadActivityEvent,
+  ThreadNotifyMode,
+  ThreadReaderView,
+  ThreadReadWatermarkEvent,
   ThreadSummary,
 } from "../../src/shared/spaces";
 import type { OpEntry } from "../../src/main/device/oplog";
 
 export type {
   ApprovalView,
+  ArtifactPageMeta,
+  ArtifactPageStatus,
   AttachmentEvent,
   DialogState,
   DirectoryDepartment,
@@ -28,6 +44,11 @@ export type {
   LanguageView,
   MessageAuthor,
   OpEntry,
+  PagePreviewBounds,
+  PagePreviewOpenResult,
+  PagePreviewSourceResult,
+  PagePreviewState,
+  PageVerificationReport,
   SpaceAgentView,
   SpaceConnectionView,
   SpaceDetails,
@@ -36,6 +57,11 @@ export type {
   SpaceRole,
   SpaceRoster,
   SpaceSummary,
+  SpaceUnreadSummary,
+  ThreadActivityEvent,
+  ThreadNotifyMode,
+  ThreadReaderView,
+  ThreadReadWatermarkEvent,
   ThreadSummary,
   UiEvent,
   UiSnapshot,
@@ -45,7 +71,7 @@ export type { ConversationList, ConversationSummary };
 
 export type MailProvider = "google" | "microsoft";
 export interface NotificationSettings {
-  /** null — адреса нет: без номера WhatsApp и ящика уведомления приходят только в приложение. */
+  /** null means no address: without a WhatsApp number or mailbox, notifications go only to the app. */
   email: string | null;
   phone: string | null;
   channel: "email" | "whatsapp";
@@ -62,20 +88,20 @@ export interface MegabrainApi {
   getState(): Promise<UiSnapshot>;
   sendMessage(text: string, attachments?: string[], space?: { spaceId?: string; threadId?: string; mentions?: string[] }): Promise<{ clientMessageId: string; sent: boolean }>;
   listSpace(prefix?: "inbox/" | "docs/" | "artifacts/", spaceId?: string): Promise<Result<SpaceFile[]>>;
-  /** Системный диалог выбора файлов; ход загрузки — событиями `attachment`. */
+  /** System file picker dialog; upload progress is reported via `attachment` events. */
   attachFiles(space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
-  /** Перетащенные в окно файлы. */
+  /** Files dropped into the window. */
   attachDropped(files: File[], space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
   openSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
   readSpaceMarkdown(path: string, spaceId?: string): Promise<Result<string>>;
   readSpaceText(path: string, spaceId?: string): Promise<Result<string>>;
   writeSpaceText(path: string, content: string, spaceId?: string): Promise<Result<SpaceFile>>;
-  /** Диалоги пользователя: текущий и архив, новые сверху. */
+  /** User dialogs: active and archived, newest first. */
   listConversations(): Promise<Result<ConversationList>>;
-  /** Сделать диалог текущим; без идентификатора — начать новый. Лента меняется событием `dialog`. */
+  /** Set the active dialog; omit the ID to start a new one. The feed updates via a `dialog` event. */
   switchConversation(conversationId?: string): Promise<Result<{ conversationId: string }>>;
   saveSpaceFile(path: string, spaceId?: string): Promise<Result<boolean>>;
-  /** Удалить файл пространства (после подтверждения в интерфейсе). */
+  /** Delete a space file (after UI confirmation). */
   deleteSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
   retryMessage(id: string, streamKey?: string): Promise<boolean>;
   listSpaces(): Promise<Result<SpaceSummary[]>>;
@@ -91,6 +117,12 @@ export interface MegabrainApi {
   createThread(req: { spaceId: string; title: string }): Promise<Result<ThreadSummary>>;
   openThread(req: { spaceId: string; threadId: string }): Promise<Result<{ streamKey: string; dialog: DialogState }>>;
   closeThread(req: { spaceId: string; threadId: string }): Promise<Result<void>>;
+  deleteThread(req: { spaceId: string; threadId: string }): Promise<Result<void>>;
+  syncUnread(): Promise<Result<SpaceUnreadSummary[]>>;
+  markThreadRead(req: { spaceId: string; threadId: string; seq: number }): Promise<Result<void>>;
+  listThreadReaders(req: { spaceId: string; threadId: string; seq: number }): Promise<Result<ThreadReaderView[]>>;
+  setThreadNotifyMode(req: { spaceId: string; threadId: string; mode: ThreadNotifyMode }): Promise<Result<void>>;
+  setActiveView(req: { focused: boolean; screen: string; spaceId?: string; threadId?: string }): Promise<void>;
   pinArtifact(req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }): Promise<Result<unknown>>;
   cancelTask(taskId: string): Promise<boolean>;
   pickFolder(): Promise<PickResult>;
@@ -108,6 +140,16 @@ export interface MegabrainApi {
   getLanguage(): Promise<LanguageView>;
   openApproval(requestId: string): Promise<boolean>;
   openLink(url: string): Promise<boolean>;
+  openPagePreview(req: { path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }): Promise<Result<PagePreviewOpenResult>>;
+  setPagePreviewBounds(req: { previewId: string; bounds: PagePreviewBounds }): Promise<boolean>;
+  setPagePreviewVisible(req: { previewId: string; visible: boolean }): Promise<boolean>;
+  reloadPagePreview(previewId: string): Promise<boolean>;
+  focusPagePreview(previewId: string): Promise<boolean>;
+  closePagePreview(previewId: string): Promise<boolean>;
+  readPageSource(path: string, spaceId?: string): Promise<Result<PagePreviewSourceResult>>;
+  readPageReport(path: string, spaceId?: string): Promise<Result<PageVerificationReport>>;
+  openPageInBrowser(req: { path: string; spaceId?: string; confirmed: true }): Promise<Result<void>>;
+  readPageThumbnail(path: string, spaceId?: string): Promise<Result<string>>;
   onEvent(listener: (e: UiEvent) => void): () => void;
 }
 

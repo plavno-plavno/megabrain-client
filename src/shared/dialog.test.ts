@@ -134,4 +134,126 @@ describe("модель диалога", () => {
       author: agentAuthor,
     });
   });
+
+  it("обновляет 6-шаговый page.progress, сбрасывает цикл на новой итерации и сворачивает при done + tool.finished", () => {
+    let s = run([
+      {
+        type: "page.progress",
+        cursor: "p1",
+        runId: "run_page_1",
+        parentRunId: "run_parent_1",
+        phase: "analyze",
+        iteration: 1,
+        maxIterations: 3,
+        message: "Анализирую структуру данных",
+      },
+      {
+        type: "page.progress",
+        cursor: "p2",
+        runId: "run_page_1",
+        parentRunId: "run_parent_1",
+        phase: "check",
+        iteration: 1,
+        maxIterations: 3,
+        checks: { errors: 2, warnings: 1 },
+        thumbnail: { path: "artifacts/page-builder/run_page_1/thumb.png" },
+      },
+    ]);
+    expect(s.items).toHaveLength(1);
+    expect(s.items[0]).toMatchObject({
+      kind: "page_progress",
+      id: "run_page_1",
+      phase: "check",
+      completedSteps: ["analyze", "plan", "generate", "behavior"],
+      iteration: 1,
+      maxIterations: 3,
+      checks: { errors: 2, warnings: 1 },
+      thumbnail: "artifacts/page-builder/run_page_1/thumb.png",
+    });
+
+    // Iteration 2 resets generate..visual while keeping analyze & plan completed.
+    s = run(
+      [
+        {
+          type: "page.progress",
+          cursor: "p3",
+          runId: "run_page_1",
+          parentRunId: "run_parent_1",
+          phase: "generate",
+          iteration: 2,
+          maxIterations: 3,
+          message: "Исправляем переполнение",
+        },
+      ],
+      s,
+    );
+    expect(s.items[0]).toMatchObject({
+      kind: "page_progress",
+      phase: "generate",
+      completedSteps: ["analyze", "plan"],
+      iteration: 2,
+      message: "Исправляем переполнение",
+    });
+
+    // Completion + artifact collapses progress card.
+    s = run(
+      [
+        {
+          type: "page.progress",
+          cursor: "p4",
+          runId: "run_page_1",
+          parentRunId: "run_parent_1",
+          phase: "done",
+          iteration: 2,
+          maxIterations: 3,
+          review: { overall: 4.5, pass: true },
+        },
+        {
+          type: "tool.finished",
+          cursor: "p5",
+          toolCallId: "tc_page",
+          tool: "page.create@1",
+          outcome: "ok",
+          runId: "run_parent_1",
+          artifact: {
+            path: "artifacts/page-builder/run_page_1/deck.html",
+            title: "Презентация",
+            mediaType: "text/html",
+            page: { sha256: "a".repeat(64), status: "passed", electron: "45.7.0", kind: "presentation" },
+          },
+        } as unknown as DialogEvent,
+      ],
+      s,
+    );
+    expect(s.items[0]).toMatchObject({
+      kind: "page_progress",
+      phase: "done",
+      completedSteps: ["analyze", "plan", "generate", "behavior", "check", "visual"],
+      collapsed: true,
+    });
+    expect(s.items[1]).toMatchObject({
+      kind: "tool",
+      artifact: { path: "artifacts/page-builder/run_page_1/deck.html", page: { status: "passed", kind: "presentation" } },
+    });
+
+    // Failed state stays expanded (collapsed === false).
+    const failed = run([
+      {
+        type: "page.progress",
+        cursor: "f1",
+        runId: "run_fail",
+        parentRunId: "run_p2",
+        phase: "failed",
+        iteration: 1,
+        maxIterations: 3,
+        message: "Превышен лимит времени сборки",
+      },
+    ]);
+    expect(failed.items[0]).toMatchObject({
+      kind: "page_progress",
+      phase: "failed",
+      collapsed: false,
+      message: "Превышен лимит времени сборки",
+    });
+  });
 });

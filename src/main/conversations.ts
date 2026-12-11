@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ConversationSwitched, ConversationsReply, type ConversationList, type ShownMessage } from "../shared/conversations.js";
 
-/** Ошибка операции с диалогом для интерфейса: код протокола (`conflict`, `not_found`, `offline`…) и сообщение. */
+/** Conversation operation error for the UI: protocol code (`conflict`, `not_found`, `offline`…) and message. */
 export class ConversationsError extends Error {
   constructor(
     readonly code: string,
@@ -13,9 +13,9 @@ export class ConversationsError extends Error {
 }
 
 export interface ConversationsOptions {
-  /** Отправить сообщение в шлюз; false — нет связи. */
+  /** Send a message to the gateway; false if disconnected. */
   readonly send: (m: Record<string, unknown>) => boolean;
-  /** Текущий диалог сменился (событие потока): показать его. */
+  /** Current conversation changed (stream event): display it. */
   readonly onSwitched: () => void;
   readonly timeoutMs?: number;
 }
@@ -23,15 +23,15 @@ export interface ConversationsOptions {
 type Pending = { resolve: (r: ConversationsReply) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 
 /**
- * Диалоги пользователя через шлюз (спека `conversation`, «Прежние диалоги»): список, текст диалога, переключение.
- * Состояние диалогов — на сервере; клиент только показывает текущий и список.
+ * User conversations via the gateway (spec `conversation`, "Previous conversations"): list, transcript, switching.
+ * Conversation state lives on the server; the client only displays the current conversation and the list.
  */
 export class Conversations {
   private readonly pending = new Map<string, Pending>();
 
   constructor(private readonly o: ConversationsOptions) {}
 
-  /** Сообщение шлюза: ответ `conversations.*` или событие `conversation.switched`. true — обработано. */
+  /** Gateway message: `conversations.*` response or `conversation.switched` event. Returns true if handled. */
   onRaw(raw: unknown): boolean {
     const type = (raw as { type?: unknown } | null)?.type;
     if (type === "conversation.switched") {
@@ -50,7 +50,7 @@ export class Conversations {
     return true;
   }
 
-  /** `error` шлюза со ссылкой на ожидающий запрос. true — ошибка относится к диалогам. */
+  /** Gateway `error` referencing a pending request. Returns true if the error belongs to conversations. */
   onError(e: { code: string; message: string; ref?: string }): boolean {
     const p = e.ref ? this.pending.get(e.ref) : undefined;
     if (!p || !e.ref) return false;
@@ -60,7 +60,7 @@ export class Conversations {
     return true;
   }
 
-  /** Связь потеряна или сессия закончилась: ожидающие запросы завершаются ошибкой. */
+  /** Connection lost or session ended: pending requests fail with an error. */
   abortAll(reason: string): void {
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
@@ -79,13 +79,13 @@ export class Conversations {
     return { conversationId: r.conversationId, messages: r.messages };
   }
 
-  /** Сделать диалог текущим; без идентификатора — начать новый. */
+  /** Set the current conversation; without an ID, starts a new one. */
   async switchTo(conversationId?: string): Promise<{ conversationId: string; messages: ShownMessage[] }> {
     const r = await this.request({ type: "conversations.switch", ...(conversationId ? { conversationId } : {}) }, "conversations.switched");
     return { conversationId: r.conversationId, messages: r.messages };
   }
 
-  /** Текст текущего диалога: после смены диалога на другом устройстве или после переподключения. */
+  /** Current conversation transcript: fetched after switching on another device or reconnecting. */
   async current(): Promise<{ conversationId: string; messages: ShownMessage[] }> {
     return this.read((await this.list()).currentId);
   }

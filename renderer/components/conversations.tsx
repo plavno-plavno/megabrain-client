@@ -7,7 +7,17 @@ import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { SpiralMark } from "@/components/ui/spring-logo";
 
-/** Когда была последняя реплика: время для сегодняшних, иначе дата. */
+/** Sorts conversations by updated timestamp (newest first) without jumping on selection. */
+function sortConversations<T extends { id: string; updatedAt: string; messageCount: number }>(items: readonly T[]): T[] {
+  const rank = (c: T): number => {
+    const parsed = Date.parse(c.updatedAt);
+    if (!Number.isNaN(parsed)) return parsed;
+    return c.messageCount === 0 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+  };
+  return [...items].sort((a, b) => rank(b) - rank(a) || a.id.localeCompare(b.id));
+}
+
+/** Formats last message timestamp: time for today, otherwise date. */
 function when(iso: string, locale: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
@@ -15,7 +25,7 @@ function when(iso: string, locale: string): string {
   return today ? d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(locale, { day: "numeric", month: "short" });
 }
 
-/** Диалоги в боковой панели: новый диалог и возврат к прежним (спека `conversation`, «Прежние диалоги»). */
+/** Sidebar conversations: start a new conversation or return to previous ones (`conversation` spec, "Previous conversations"). */
 export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: () => void }) {
   const { t, locale } = useI18n();
   const [list, setList] = useState<ConversationList | null>(null);
@@ -31,7 +41,7 @@ export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: 
   useEffect(() => {
     if (online) load();
   }, [online, load]);
-  // Список обновляется при смене диалога (здесь или на другом устройстве) и после ответа: меняются название и порядок.
+  // List refreshes on conversation switch (here or on another device) and after a reply: title and order update.
   useEffect(
     () =>
       api()?.onEvent((e) => {
@@ -57,7 +67,7 @@ export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: 
       });
   };
 
-  const items = list?.conversations.filter((c) => c.messageCount > 0 || c.id === list.currentId) ?? [];
+  const items = sortConversations(list?.conversations.filter((c) => c.messageCount > 0 || c.id === list.currentId) ?? []);
   return (
     <div data-testid="conversations">
       <div className="flex items-center justify-between px-3 pb-1">
@@ -87,12 +97,12 @@ export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: 
             aria-current={current ? "true" : undefined}
             title={c.title || t("Новый диалог")}
             className={cn(
-              "row-hover flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-start text-sm transition-colors duration-500 disabled:opacity-40",
-              current ? "bg-accent text-white" : "text-foreground/70 hover:text-foreground",
+              "flex h-8 w-full items-center gap-2 rounded-lg px-3 text-start text-sm transition-colors disabled:opacity-40",
+              current ? "bg-accent text-white" : "text-foreground/70 hover:bg-accent/50 hover:text-foreground",
             )}
           >
             {busy === c.id ? <SpiralMark spin className="h-3.5 w-3.5 shrink-0" /> : <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-60" />}
-            <span className="row-title min-w-0 flex-1 truncate">{c.title || t("Новый диалог")}</span>
+            <span className="min-w-0 flex-1 truncate">{c.title || t("Новый диалог")}</span>
             {c.messageCount > 0 ? <span className="shrink-0 text-xs text-muted-foreground">{when(c.updatedAt, locale)}</span> : null}
           </button>
         );

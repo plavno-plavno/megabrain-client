@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CortexApi, CortexError } from "./cortex-api.js";
 
-// Мастер уведомлений (cortex change notification-setup-wizard, задача 4.1): адреса и поля — docs/cortex-api.md.
+// Notification wizard (cortex change notification-setup-wizard, task 4.1): endpoints and fields — docs/cortex-api.md.
 const settings = { email: "u@example.com", phone: null, channel: "email", whatsappAvailable: false, mailbox: null, mailProviders: ["google"] };
 
 function api(reply: (url: string, init: RequestInit) => { status: number; body?: unknown }) {

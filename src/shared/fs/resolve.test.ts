@@ -63,7 +63,7 @@ describe("проверка пути (7.1, 7.3)", () => {
   });
 
   it("local-access-security: Чтение ключа SSH внутри открытой папки — «доступ запрещён»", async () => {
-    // Открыта «домашняя» папка целиком.
+    // The entire home directory is open.
     const home: OpenRoot[] = [{ id: "h", path: t.home }];
     expect(await code(resolveInRoots(home, "h", "Документы/.ssh/id_rsa", deny()))).toBe("denied_by_policy");
     expect(await code(resolveInRoots(roots, "r1", ".ssh/id_rsa", deny()))).toBe("denied_by_policy");
@@ -82,7 +82,7 @@ describe("проверка пути (7.1, 7.3)", () => {
     const opts = {
       ...deny(),
       betweenCheckAndOpen: async () => {
-        // Злоумышленник подменяет проверенный файл ссылкой наружу.
+        // An attacker swaps a verified file with a symlink pointing outside.
         unlinkSync(join(t.docs, "readme.txt"));
         symlinkSync(join(t.outside, "secret.txt"), join(t.docs, "readme.txt"));
       },

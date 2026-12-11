@@ -8,7 +8,7 @@ export default tseslint.config(
   {
     rules: {
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-      // Вывод модели — недоверенный текст (спека `conversation`): HTML в интерфейс не вставляется.
+      // Model output is untrusted text (`conversation` spec): HTML is never injected into the UI.
       "no-restricted-properties": ["error", { property: "innerHTML" }, { property: "outerHTML" }],
       "no-restricted-syntax": ["error", { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: "Вывод модели отображается только как текст" }],
     },

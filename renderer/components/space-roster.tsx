@@ -6,7 +6,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Page } from "@/components/page";
 
-/** Реестр агентов и MCP-подключений, привязанных к совместному пространству. */
+/** Registry of agents and MCP connections bound to the shared space. */
 export function SpaceRosterPage({
   agents,
   connections,

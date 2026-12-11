@@ -23,8 +23,8 @@ async function defaultRunZenity(args: string[]): Promise<string> {
 }
 
 /**
- * Выбор файлов: на Linux (вне E2E) использует нативный GTK4-диалог `zenity`, так как Electron `dialog.showOpenDialog`
- * может возвращать пустой список при отключённом XDG-портале GNOME; при отсутствии `zenity` падает обратно на Electron.
+ * File picker: on Linux (outside E2E) uses the native GTK4 `zenity` dialog, since Electron's `dialog.showOpenDialog`
+ * may return an empty list when the GNOME XDG portal is disabled; falls back to Electron if `zenity` is missing.
  */
 export async function pickFilesWithFallback(opts: PickFilesOptions): Promise<string[]> {
   const platform = opts.platform ?? process.platform;

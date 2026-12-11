@@ -3,6 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell, type WebContents } from "electron";
 import { APPROVAL_INVOKE, MAIN_INVOKE, UI_EVENT_CHANNEL, validateInvoke, type ApprovalChannel, type MainChannel } from "../shared/ipc.js";
+import { isHtmlPath, PAGE_EDITABLE_MAX_BYTES, type PagePreviewBounds } from "../shared/page-agent.js";
 import type { UiEvent, UiSnapshot } from "../shared/ui.js";
 import { APP_HOST, APP_ORIGIN, APP_SCHEME, staticSite } from "./app-protocol.js";
 import { ApprovalQueue } from "./approvals.js";
@@ -11,6 +12,7 @@ import { fileOpLog } from "./device/oplog.js";
 import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
 import { pickFilesWithFallback } from "./file-picker.js";
+import { PAGE_PREVIEW_SCHEME_PRIVILEGE, PagePreviewManager } from "./page-preview.js";
 import { SpaceActions } from "./space-actions.js";
 import { SpaceFiles, SpaceFilesError } from "./space-files.js";
 import { SpacesError, SpacesService } from "./spaces.js";
@@ -28,22 +30,25 @@ import { createSecureWindow, openExternalSafe } from "./window.js";
 
 if (process.env.MB_USER_DATA) app.setPath("userData", process.env.MB_USER_DATA);
 app.enableSandbox();
-// Linux: системный диалог выбора файлов — GTK, а не портал XDG. Портал GNOME зависает на выборе файла
-// (журнал: xdg-desktop-portal-gnome убит, «Request cancelled by user»), и приложить файл нельзя.
+// Linux: system file picker dialog — GTK instead of XDG portal. The GNOME portal hangs on file selection
+// (log: xdg-desktop-portal-gnome killed, "Request cancelled by user"), preventing file attachment.
 if (process.platform === "linux") app.commandLine.appendSwitch("xdg-portal-required-version", "999");
 
 const E2E = process.env.MB_E2E === "1";
-// Один экземпляр: ссылка возврата из SSO (`megabrain://auth/callback`) приходит в уже запущенное приложение.
+// Single instance: the SSO callback link (`megabrain://auth/callback`) arrives at the already running application.
 if (!E2E && !app.requestSingleInstanceLock()) app.exit(0);
 
-protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  PAGE_PREVIEW_SCHEME_PRIVILEGE,
+]);
 
 const root = app.getAppPath();
 const profile = app.getPath("userData");
 const CONFIG = {
   cortexUrl: process.env.MB_CORTEX_URL ?? "https://cortex.megabrain.local",
   gatewayUrl: process.env.MB_GATEWAY_URL ?? "wss://gateway.megabrain.local/v1/connect",
-  // Дополнительный корневой сертификат — только для тестовых стендов, не в собранном приложении.
+  // Additional root certificate — only for test environments, not in the packaged application.
   gatewayCa: !app.isPackaged || E2E ? (process.env.MB_GATEWAY_CA_FILE ? readFileSync(process.env.MB_GATEWAY_CA_FILE, "utf8") : undefined) : undefined,
 };
 
@@ -52,6 +57,9 @@ let mainWindow: BrowserWindow | undefined;
 let approvalWindow: BrowserWindow | undefined;
 
 const emit = (e: UiEvent) => {
+  if (e.kind === "space.revoked" && e.reason !== "role_changed") {
+    void pagePreview?.closeForSpace(e.spaceId);
+  }
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(UI_EVENT_CHANNEL, e);
 };
 const logAttach = (msg: string) => {
@@ -59,8 +67,8 @@ const logAttach = (msg: string) => {
 };
 
 /**
- * Хранилище ключей ОС через safeStorage (инициализируется после `app.whenReady()`, чтобы на Linux успел
- * подключиться D-Bus libsecret/kwallet и асинхронный `os_crypt_async`); без него — только память.
+ * OS keychain via safeStorage (initialized after `app.whenReady()` so D-Bus libsecret/kwallet and
+ * asynchronous `os_crypt_async` can connect on Linux); without it, in-memory only.
  */
 async function initSecretStore(): Promise<SecretStore> {
   const hasAsync = typeof safeStorage.isAsyncEncryptionAvailable === "function";
@@ -89,7 +97,7 @@ const oidc: OidcLogin = new OidcLogin({
   uiLocale: () => language.language,
   openBrowser: async (url) => {
     if (E2E && process.env.MB_E2E_BROWSER === "follow") {
-      // Тестовый «системный браузер»: проходит вход у тестового провайдера и возвращает ссылку в приложение.
+      // Test "system browser": completes sign-in with the test provider and returns the callback link to the app.
       const res = await fetch(url, { redirect: "manual" });
       oidc.deliver(res.headers.get("location") ?? "");
       return;
@@ -98,7 +106,7 @@ const oidc: OidcLogin = new OidcLogin({
   },
 });
 
-// Язык интерфейса: профиль в cortex, до входа — последний известный, иначе язык ОС. Смена — событием окнам.
+// UI language: cortex profile, last known before sign-in, otherwise OS language. Changes are broadcast to windows via an event.
 const language = new LanguageService({
   file: join(profile, "language.json"),
   osLocale: () => app.getLocale(),
@@ -115,7 +123,7 @@ const language = new LanguageService({
   },
 });
 let languageCheckedAt = 0;
-/** Язык мог смениться в профиле (веб-консоль, другое устройство): проверка при возврате в окно, не чаще раза в минуту. */
+/** Language may have changed in the profile (web console, another device): check on window focus, at most once per minute. */
 const refreshLanguage = (force = false) => {
   if (!force && Date.now() - languageCheckedAt < 60_000) return;
   languageCheckedAt = Date.now();
@@ -134,7 +142,7 @@ const session = new SessionManager({
     const policy = JSON.stringify(s.policy ?? null);
     if (policy !== lastPolicy) {
       lastPolicy = policy;
-      // Изменённая политика: повторный client.hello с актуальными папками и инструментами.
+      // Updated policy: re-send client.hello with up-to-date folders and tools.
       core?.announce();
     }
     if (core) emit({ kind: "status", status: core.status() });
@@ -186,8 +194,8 @@ const approvals = new ApprovalQueue(
       approvalWindow = createSecureWindow({
         preload: join(root, "dist", "preload", "approval-preload.cjs"),
         url: `${APP_SCHEME}://${APP_HOST}/approval`,
-        width: 560,
-        height: 600,
+        width: 620,
+        height: 640,
         title: tr("Согласование — megabrain"),
         ...(mainWindow ? { parent: mainWindow } : {}),
       });
@@ -223,7 +231,7 @@ const pipeline = new DevicePipeline({
   confirmUpload: (c, signal) => approvals.askUpload(c, signal),
 });
 
-// Файлы пространства: запросы идут по соединению со шлюзом, сам файл читает исполнитель.
+// Workspace files: requests go over the gateway connection; the executor reads the file itself.
 const spaceFiles = new SpaceFiles({
   send: (m) => core.sendRequest(m),
   executor: { request: (m) => executor.request(m) },
@@ -258,10 +266,21 @@ const spaceActions = new SpaceActions({
   openPath: (p) => shell.openPath(p),
 });
 
-// Диалоги пользователя: смену текущего диалога (здесь или на другом устройстве) показывает лента.
+const e2eHangTimeout = E2E && process.env.MB_PAGE_HANG_TIMEOUT_MS ? Number(process.env.MB_PAGE_HANG_TIMEOUT_MS) : undefined;
+const pagePreview = new PagePreviewManager({
+  getMainWindow: () => mainWindow,
+  downloadHtml: (path, spaceId) => spaceActions.downloadHtml(path, spaceId),
+  emit,
+  preloadPath: join(root, "dist", "preload", "page-preview-preload.cjs"),
+  ...(e2eHangTimeout && Number.isFinite(e2eHangTimeout) && e2eHangTimeout > 0
+    ? { hangTimeoutMs: e2eHangTimeout, heartbeatIntervalMs: Math.min(200, Math.max(50, Math.floor(e2eHangTimeout / 5))) }
+    : {}),
+});
+
+// User conversations: switching the current conversation (here or on another device) is reflected in the feed.
 let refreshing: Promise<void> | undefined;
 let refreshAgain = false;
-/** Показать текущий диалог с сервера; повторные события во время запроса сливаются в один повтор. */
+/** Display the current conversation from the server; repeated events during the request coalesce into a single retry. */
 function refreshConversation(): void {
   if (refreshing) {
     refreshAgain = true;
@@ -286,6 +305,9 @@ const spacesService: SpacesService = new SpacesService({
   token: () => session.token,
   send: (m) => core.sendRequest(m),
   onSpaceRevoked: (notice) => core.revokeSpace(notice.spaceId, notice.reason, notice.role),
+  onThreadActivity: (ev) => core.handleThreadActivity(ev),
+  onThreadReadWatermark: (ev) => core.handleThreadReadWatermark(ev),
+  onThreadDeletedActivity: () => void spacesService.syncUnread().then((s) => core.applyUnreadSnapshot(s)).catch(() => undefined),
 });
 
 const core: ClientCore = new ClientCore({
@@ -305,19 +327,31 @@ const core: ClientCore = new ClientCore({
     };
   },
   canApprove: canDecideApproval,
+  spaceTitleOf: (spaceId) => spacesService.titleOf(spaceId),
+  threadTitleOf: (spaceId, threadId) => spacesService.threadTitleOf(spaceId, threadId),
+  onSyncUnread: () => void spacesService.syncUnread().then((s) => core.applyUnreadSnapshot(s)).catch(() => undefined),
   gatewayUrl: CONFIG.gatewayUrl,
   ...(CONFIG.gatewayCa ? { gatewayCa: CONFIG.gatewayCa } : {}),
   session,
   cursorFor: (a) => fileCursorStore(join(profile, `cursor-${Buffer.from(`${a.tenant}:${a.userId}`).toString("base64url")}`)),
   platform: {
-    notify: (title, body) => {
+    notify: (title, body, onClick) => {
       if (!Notification.isSupported()) return;
       const n = new Notification({ title, body });
       n.on("click", () => {
+        if (mainWindow?.isMinimized()) mainWindow.restore();
         mainWindow?.show();
         mainWindow?.focus();
+        onClick?.();
       });
       n.show();
+    },
+    setBadgeCount: (count) => {
+      try {
+        app.setBadgeCount(count);
+      } catch {
+        // on platforms without dock badge support
+      }
     },
     isFocused: () => mainWindow?.isFocused() === true,
     emit,
@@ -328,7 +362,7 @@ const core: ClientCore = new ClientCore({
   device: pipeline,
 });
 
-/** Сессия действует: папки этой учётной записи, приём вызовов, соединение. */
+/** Session is active: folders for this account, accepting calls, connection. */
 async function onSignedIn(): Promise<void> {
   const s = session.snapshot();
   roots.setAccount(s.account);
@@ -363,6 +397,7 @@ handle("session.login", async () => {
   }
 });
 handle("session.logout", async () => {
+  await pagePreview.closeAll();
   approvals.clear();
   await core.logout();
   roots.setAccount(undefined);
@@ -377,7 +412,7 @@ handle("dialog.send", (a) => {
     m.spaceId && m.threadId ? { spaceId: m.spaceId, threadId: m.threadId, mentions: m.mentions } : undefined,
   );
 });
-/** Файловая операция для интерфейса: результат или код ошибки (без исключения в renderer). */
+/** File operation for the UI: result or error code (without throwing into renderer). */
 const fileResult = async <T>(fn: () => Promise<T>) => {
   try {
     return { ok: true as const, value: await fn() };
@@ -481,7 +516,13 @@ handle("spaces.directory", (a) => {
   const req = Array.isArray(a) && a.length > 0 ? first<{ q?: string; departmentId?: number }>(a) : undefined;
   return fileResult(() => spacesService.getDirectory(req));
 });
-handle("threads.list", (a) => fileResult(() => spacesService.listThreads(first<{ spaceId: string }>(a).spaceId)));
+handle("threads.list", (a) =>
+  fileResult(async () => {
+    const list = await spacesService.listThreads(first<{ spaceId: string }>(a).spaceId);
+    core.rememberThreadModes(list);
+    return list;
+  }),
+);
 handle("threads.create", (a) =>
   fileResult(() => {
     const m = first<{ spaceId: string; title: string }>(a);
@@ -500,6 +541,43 @@ handle("threads.close", (a) =>
     core.unsubscribeThread(m.spaceId, m.threadId);
   }),
 );
+handle("threads.delete", (a) =>
+  fileResult(async () => {
+    const m = first<{ spaceId: string; threadId: string }>(a);
+    await spacesService.deleteThread(m.spaceId, m.threadId);
+    core.unsubscribeThread(m.spaceId, m.threadId, true);
+  }),
+);
+handle("spaces.unreadSync", () =>
+  fileResult(async () => {
+    const spaces = await spacesService.syncUnread();
+    core.applyUnreadSnapshot(spaces);
+    return spaces;
+  }),
+);
+handle("threads.markRead", (a) =>
+  fileResult(async () => {
+    const m = first<{ spaceId: string; threadId: string; seq: number }>(a);
+    spacesService.markThreadRead(m.spaceId, m.threadId, m.seq);
+  }),
+);
+handle("threads.readers", (a) =>
+  fileResult(() => {
+    const m = first<{ spaceId: string; threadId: string; seq: number }>(a);
+    return spacesService.listThreadReaders(m.spaceId, m.threadId, m.seq);
+  }),
+);
+handle("threads.setNotifyMode", (a) =>
+  fileResult(async () => {
+    const m = first<{ spaceId: string; threadId: string; mode: "all" | "mentions" | "muted" }>(a);
+    await spacesService.setThreadNotifyMode(m.spaceId, m.threadId, m.mode);
+    core.setThreadNotifyModeLocal(m.spaceId, m.threadId, m.mode);
+    void spacesService.syncUnread().then((s) => core.applyUnreadSnapshot(s)).catch(() => undefined);
+  }),
+);
+handle("ui.setActiveView", (a) => {
+  core.setActiveView(first<{ focused: boolean; screen: string; spaceId?: string; threadId?: string }>(a));
+});
 handle("artifacts.pin", (a) =>
   fileResult(() =>
     spacesService.pinArtifact(
@@ -512,7 +590,7 @@ handle("roots.pick", () => roots.pick());
 handle("roots.close", (a) => roots.close(first<{ rootId: string }>(a).rootId));
 handle("files.setEnabled", (a) => {
   const on = first<{ enabled: boolean }>(a).enabled;
-  // Выключение доступа к файлам прерывает идущие вызовы.
+  // Disabling file access aborts in-flight calls.
   if (!on) {
     pipeline.abortAll("files disabled");
     pipeline.reopen();
@@ -540,7 +618,7 @@ const withToken = async <T>(fn: (token: string) => Promise<T>) => {
 };
 handle("settings.getNotifications", () => withToken((t) => cortex.getNotifications(t)));
 handle("settings.saveNotifications", (a) => withToken((t) => cortex.saveNotifications(t, first<{ channel: "email" | "whatsapp" }>(a))));
-// Мастер уведомлений: вход в ящик открывается в системном браузере, окно приложения не уходит со своего интерфейса.
+// Notification wizard: mailbox sign-in opens in the system browser; the app window stays on its UI.
 handle("settings.connectMailbox", (a) =>
   withToken(async (t) => {
     const p = first<{ provider: string }>(a).provider;
@@ -567,6 +645,46 @@ handle("approval.open", (a) => {
   return true;
 });
 handle("link.open", (a) => openExternalSafe(first<{ url: string }>(a).url));
+handle("pagePreview.open", (a) => {
+  const m = first<{ path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }>(a);
+  return fileResult(() => pagePreview.open(m));
+});
+handle("pagePreview.setBounds", (a) => {
+  const m = first<{ previewId: string; bounds: PagePreviewBounds }>(a);
+  return pagePreview.setBounds(m.previewId, m.bounds);
+});
+handle("pagePreview.setVisible", (a) => {
+  const m = first<{ previewId: string; visible: boolean }>(a);
+  return pagePreview.setVisible(m.previewId, m.visible);
+});
+handle("pagePreview.reload", (a) => pagePreview.reload(first<{ previewId: string }>(a).previewId));
+handle("pagePreview.focus", (a) => pagePreview.focus(first<{ previewId: string }>(a).previewId));
+handle("pagePreview.close", (a) => pagePreview.close(first<{ previewId: string }>(a).previewId));
+handle("pagePreview.readSource", (a) =>
+  fileResult(async () => {
+    const m = first<{ path: string; spaceId?: string }>(a);
+    if (!isHtmlPath(m.path)) throw new SpaceFilesError("unsupported", "only html files can be read");
+    const cached = pagePreview.getCachedBytes(m.path, m.spaceId);
+    const data = cached ?? (await spaceActions.downloadHtml(m.path, m.spaceId));
+    return {
+      text: new TextDecoder("utf-8").decode(data),
+      bytes: data.byteLength,
+      editable: data.byteLength <= PAGE_EDITABLE_MAX_BYTES,
+    };
+  }),
+);
+handle("pagePreview.readReport", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.readReport(m.path, m.spaceId));
+});
+handle("pagePreview.openInBrowser", (a) => {
+  const m = first<{ path: string; spaceId?: string; confirmed: true }>(a);
+  return fileResult(() => spaceActions.openHtmlInBrowser(m.path, m.confirmed, m.spaceId));
+});
+handle("pagePreview.readThumbnail", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.readThumbnail(m.path, m.spaceId));
+});
 
 const approvalHandlers: Record<ApprovalChannel, (args: unknown) => unknown> = {
   "approval.current": () => approvals.current(),
@@ -574,7 +692,7 @@ const approvalHandlers: Record<ApprovalChannel, (args: unknown) => unknown> = {
   "approval.language": () => language.language,
 };
 
-/** Страница приложения: `app://ui/...` (у нестандартной для Node схемы `origin` равен "null", поэтому сверяются схема и хост). */
+/** Application page: `app://ui/...` (for a custom scheme in Node, `origin` is "null", so scheme and host are checked instead). */
 const fromApp = (wc: WebContents, frameUrl: string | undefined) => {
   if (wc.isDestroyed() || !frameUrl) return false;
   try {
@@ -588,7 +706,7 @@ const fromApp = (wc: WebContents, frameUrl: string | undefined) => {
 function registerIpc(): void {
   for (const channel of Object.keys(MAIN_INVOKE)) {
     ipcMain.handle(channel, async (e, ...args: unknown[]) => {
-      // Вызовы принимаются только от главного окна приложения.
+      // Calls are accepted only from the main application window.
       if (!fromApp(e.sender, e.senderFrame?.url) || e.sender.id !== mainWindow?.webContents.id) throw new Error("forbidden sender");
       const parsed = validateInvoke(MAIN_INVOKE, channel, args);
       const fn = handlers.get(channel);
@@ -598,18 +716,21 @@ function registerIpc(): void {
   }
   for (const channel of Object.keys(APPROVAL_INVOKE) as ApprovalChannel[]) {
     ipcMain.handle(channel, async (e, ...args: unknown[]) => {
-      // Решение принимается только из окна согласования.
+      // Decisions are accepted only from the approval window.
       if (!fromApp(e.sender, e.senderFrame?.url) || e.sender.id !== approvalWindow?.webContents.id) throw new Error("forbidden sender");
       return approvalHandlers[channel](validateInvoke(APPROVAL_INVOKE, channel, args));
     });
   }
+  ipcMain.on("pagePreview.unconsumedEscape", (e) => {
+    pagePreview.handleUnconsumedEscape(e.sender.id);
+  });
 }
 
-/** Ссылка возврата из SSO. */
+/** SSO callback URL. */
 function handleDeepLink(url: string | undefined): void {
   if (!url?.startsWith("megabrain://auth/callback")) return;
   const accepted = oidc.deliver(url);
-  // Диагностика входа без значений кода и state.
+  // Sign-in diagnostics without code and state values.
   if (!app.isPackaged) console.log(`[deeplink] callback received, accepted=${accepted}, pending=${oidc.inProgress}`);
 }
 app.on("open-url", (e, url) => {
@@ -631,9 +752,14 @@ function openMain(): void {
     forwardConsole: !app.isPackaged && !E2E,
   });
   mainWindow.on("focus", () => {
+    core.setWindowFocused(true);
     if (session.token) refreshLanguage();
   });
+  mainWindow.on("blur", () => {
+    core.setWindowFocused(false);
+  });
   mainWindow.on("closed", () => {
+    void pagePreview.closeAll();
     mainWindow = undefined;
   });
 }
@@ -648,19 +774,20 @@ void app.whenReady().then(async () => {
   });
   registerIpc();
   executor.start();
-  if (E2E) (globalThis as { __mb?: unknown }).__mb = { executor, core, session, roots, approvals, oplog };
+  if (E2E) (globalThis as { __mb?: unknown }).__mb = { executor, core, session, roots, approvals, oplog, pagePreview };
   openMain();
   handleDeepLink(process.argv.find((a) => a.startsWith("megabrain://")));
-  // Повторный запуск: сохранённая сессия — без нового входа.
+  // Subsequent launch: saved session — no re-authentication required.
   if (await session.restore()) await onSignedIn();
   else if (E2E && process.env.MB_E2E_AUTOLOGIN === "1") {
-    // Только для теста без управляющего протокола Playwright (проверка отсутствия слушающих портов).
+    // Only for testing without the Playwright control protocol (verifying no listening ports).
     await session.login().then(onSignedIn, () => undefined);
   } else emit({ kind: "status", status: core.status() });
 });
 
 app.on("window-all-closed", () => {
-  // Закрытие приложения: соединение закрывается, задачи на сервере продолжаются (task.cancel не отправляется).
+  // Closing the app: the connection is closed while server-side tasks continue (task.cancel is not sent).
+  void pagePreview.closeAll();
   core.shutdown();
   executor.stop();
   app.quit();

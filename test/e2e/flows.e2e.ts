@@ -196,13 +196,13 @@ test("approvals: Запрос пришёл при свёрнутом окне (5
 });
 
 test("notification-setup-wizard: подключение Gmail во внешнем браузере, номер WhatsApp кодом, пробное уведомление", async () => {
-  // Ссылка входа в ящик уходит в системный браузер — тест перехватывает её и «проходит вход» сам.
+  // Mailbox sign-in URL goes to the system browser — the test intercepts it and completes sign-in itself.
   await t.app.evaluate(({ shell }) => {
     const opened: string[] = [];
     (globalThis as { __opened?: string[] }).__opened = opened;
     shell.openExternal = async (url: string) => void opened.push(url);
   });
-  // Приглашение в пустом диалоге проверяет тест компонента: здесь диалог уже не пуст. Канала нет — мастер сразу спрашивает.
+  // Empty-chat prompt is verified by a component test; here the chat is already non-empty. No channel configured — the wizard prompts immediately.
   await t.page.getByTestId("nav-settings").click();
   await expect(t.page.getByTestId("wizard-choose")).toBeVisible();
 
@@ -218,7 +218,7 @@ test("notification-setup-wizard: подключение Gmail во внешне�
   await expect(t.page.getByTestId("test-sent")).toContainText("ivan@gmail.com");
   expect(cortex.testNotifications).toBe(1);
 
-  // WhatsApp: номер → код из шести клеток (сначала неверный) → готово.
+  // WhatsApp: phone number -> 6-digit code (invalid first) -> done.
   await t.page.getByTestId("nav-dialog").click();
   await t.page.getByTestId("nav-settings").click();
   await t.page.getByTestId("wizard-change").click();
@@ -245,7 +245,7 @@ test("conversation: Раскладка диалога — колонка шир�
   const user = await t.page.getByTestId("msg-user").last().boundingBox();
   const answer = await t.page.getByTestId("msg-assistant").last().boundingBox();
   if (!col || !input || !user || !answer) throw new Error("layout elements are not visible");
-  // Колонка не сжимается до ширины короткого текста: она не уже поля ввода.
+  // Column does not shrink to the short text width: it is at least as wide as the input field.
   expect(col.width).toBeGreaterThanOrEqual(input.width);
   expect(col.x + col.width - (user.x + user.width)).toBeLessThan(40);
   expect(answer.x - col.x).toBeLessThan(40);

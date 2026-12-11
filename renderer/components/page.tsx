@@ -2,7 +2,7 @@ import type { FormEvent, ReactNode } from "react";
 import { MaskedHeading } from "@/components/ui/rolling-text";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 
-/** Страница раздела: заголовок из-под маски, подзаголовок, содержимое по очереди поднимается. */
+/** Section page: unmasked heading, subtitle, and staggered rising content. */
 export function Page({
   testId,
   title,

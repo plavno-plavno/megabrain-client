@@ -44,7 +44,7 @@ describe("открытые папки", () => {
     expect(again.list().map((x) => x.path)).toEqual([next]);
     again.setAccount({ tenant: "acme", userId: "user:7" });
     expect(again.list()).toEqual([]);
-    // renderer не может передать путь: у roots.pick нет аргументов, лишние поля отклоняются.
+    // renderer cannot pass a path: roots.pick takes no arguments, extra fields are rejected.
     expect(() => validateInvoke(MAIN_INVOKE, "roots.pick", [{ path: "/etc" }])).toThrow();
   });
 

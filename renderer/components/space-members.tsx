@@ -14,6 +14,8 @@ import {
 import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Page } from "@/components/page";
+import { usePagePreviewOcclude } from "@/components/page-preview-occlusion";
+import { UserAvatar } from "@/components/user-avatar";
 
 function roleLabel(role: SpaceRole, t: ReturnType<typeof useT>): string {
   if (role === "owner") return t("Владелец");
@@ -40,7 +42,7 @@ function sameUserId(a: string, b: string): boolean {
   return a === b || a.replace(/^user:/, "") === b.replace(/^user:/, "");
 }
 
-/** Список участников пространства и управление составом/ролями с поиском и каталогом отделов. */
+/** Workspace member list and membership/role management with search and department directory. */
 export function SpaceMembersPage({
   spaceId,
   role,
@@ -63,6 +65,7 @@ export function SpaceMembersPage({
 
   const [directory, setDirectory] = useState<SpaceDirectory>({ departments: [], users: [] });
   const [catalogOpen, setCatalogOpen] = useState(false);
+  usePagePreviewOcclude(catalogOpen);
   const [catalogDeptId, setCatalogDeptId] = useState<number | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
   const [catalogRole, setCatalogRole] = useState<SpaceRole>("editor");
@@ -208,9 +211,7 @@ export function SpaceMembersPage({
                         }}
                         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-accent disabled:opacity-50"
                       >
-                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand/15 text-xs font-medium text-brand">
-                          {(u.name[0] ?? "?").toUpperCase()}
-                        </span>
+                        <UserAvatar name={u.name} email={u.email} avatarUrl={u.avatarUrl} seed={u.userId} size="md" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">{u.name}</span>
                           <span className="block truncate text-xs text-muted-foreground">
@@ -255,6 +256,7 @@ export function SpaceMembersPage({
           </div>
           {selectedUser ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="member-selected">
+              <UserAvatar name={selectedUser.name} email={selectedUser.email} avatarUrl={selectedUser.avatarUrl} seed={selectedUser.userId} size="xs" />
               <span>
                 {t("Выбран:")} <strong className="text-foreground">{selectedUser.name}</strong> ({selectedUser.email})
               </span>
@@ -283,9 +285,7 @@ export function SpaceMembersPage({
       <ul className="overflow-hidden rounded-2xl border border-border bg-card">
         {members.map((m) => (
           <li key={m.userId} data-testid="member-row" data-user-id={m.userId} className="flex items-center gap-3 border-b border-border px-5 py-3.5 last:border-b-0">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand/15 text-xs font-medium text-brand">
-              {(m.name[0] ?? "?").toUpperCase()}
-            </span>
+            <UserAvatar name={m.name} email={m.email} avatarUrl={m.avatarUrl} seed={m.userId} size="lg" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{m.name}</p>
               {m.email && m.email !== m.name ? <p className="truncate text-xs text-muted-foreground">{m.email}</p> : null}
@@ -412,9 +412,7 @@ export function SpaceMembersPage({
                 const path = departmentPath(u.departmentId, deptById);
                 return (
                   <div key={u.userId} data-testid="catalog-user" data-user-id={u.userId} className="flex items-center gap-3 px-5 py-3">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand/15 text-xs font-medium text-brand">
-                      {(u.name[0] ?? "?").toUpperCase()}
-                    </span>
+                    <UserAvatar name={u.name} email={u.email} avatarUrl={u.avatarUrl} seed={u.userId} size="lg" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{u.name}</p>
                       <p className="truncate text-xs text-muted-foreground">

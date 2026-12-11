@@ -1,7 +1,7 @@
 /**
- * Конвейер `device.call` в main (задачи 8.1–8.3, 8.8, 8.9, 9.2–9.5): сессия → объявленные инструменты →
- * схема аргументов → проверка пути → (для fs.upload: тип по политике и согласие пользователя) → исполнитель →
- * `device.result`. Повтор по `callId` не исполняет операцию второй раз.
+ * `device.call` pipeline in main (tasks 8.1–8.3, 8.8, 8.9, 9.2–9.5): session -> declared tools ->
+ * argument schema -> path check -> (for fs.upload: policy type check and user consent) -> executor ->
+ * `device.result`. Duplicate `callId` does not execute the operation a second time.
  */
 import { homedir } from "node:os";
 import { LOCAL_TOOL_SCHEMAS, type DeviceCall, type DeviceResult, type LocalToolName } from "@megabrain/contracts";
@@ -13,7 +13,7 @@ import type { OpLog } from "./oplog.js";
 
 export type DeviceErrorCode = Extract<DeviceResult, { ok: false }>["error"]["code"];
 
-/** Шлюз ждёт результат не дольше 25 с (bridge core), результат не больше 512 КБ. */
+/** Gateway waits up to 25 s for the result (bridge core); result size must not exceed 512 KB. */
 export const BRIDGE = { maxDeadlineMs: 25_000, maxResultBytes: 512 * 1024, keepResultsMs: 120_000 } as const;
 
 export interface Executor {
@@ -24,24 +24,24 @@ export interface Executor {
 export interface UploadConsent {
   readonly callId: string;
   readonly rootName: string;
-  /** Полный путь файла на устройстве — пользователь видит, что именно уходит. */
+  /** Full file path on the device — user sees exactly what is being uploaded. */
   readonly absPath: string;
   readonly size: number;
-  /** Назначение в пространстве (`inbox/...`). */
+  /** Destination in the space (`inbox/...`). */
   readonly target: string;
 }
 
 export interface PipelineOptions {
   readonly executor: Executor;
   readonly log: OpLog;
-  /** Действующие открытые папки (доступные, при включённом доступе к файлам). */
+  /** Active shared folders (accessible, with file access enabled). */
   readonly roots: () => readonly (OpenRoot & { readonly name: string })[];
-  /** Открытая папка известна, но сейчас недоступна (например, отключён сетевой диск). */
+  /** Shared folder is known but currently unavailable (e.g., network drive disconnected). */
   readonly unavailableRoot?: (rootId: string) => boolean;
-  /** Доступ к файлам включён и политика разрешает папки. */
+  /** File access is enabled and policy permits folders. */
   readonly enabled: () => boolean;
   readonly uploadFileTypes: () => readonly string[] | undefined;
-  /** Согласие пользователя на отправку файла (окно под управлением main); false — отказ или окно закрыто. */
+  /** User consent to upload a file (main-managed dialog); false if declined or dialog closed. */
   readonly confirmUpload: (c: UploadConsent, signal: AbortSignal) => Promise<boolean>;
   readonly deny?: DenyContext;
   readonly now?: () => number;
@@ -55,7 +55,7 @@ interface Entry {
 
 const fail = (callId: string, code: DeviceErrorCode, message: string): DeviceResult => ({ type: "device.result", callId, ok: false, error: { code, message } });
 
-/** Коды исполнителя → коды протокола. */
+/** Executor codes -> protocol codes. */
 const toProtocol = (code: string): DeviceErrorCode =>
   (["failed", "timeout", "not_found", "denied_by_user", "denied_by_policy", "outside_roots", "too_large", "unsupported"] as const).find((c) => c === code) ??
   (code === "root_unavailable" ? "not_found" : "failed");
@@ -70,7 +70,7 @@ export class DevicePipeline implements DeviceCallHandler {
     return (this.o.now ?? Date.now)();
   }
 
-  /** Сессия снова действует (после входа): приём вызовов возобновляется. */
+  /** Session is active again (after sign-in): call handling resumes. */
   reopen(): void {
     this.closed = false;
   }
@@ -79,7 +79,7 @@ export class DevicePipeline implements DeviceCallHandler {
     this.gc();
     const known = this.calls.get(call.callId);
     if (known) {
-      // Повтор того же callId: завершённый — тот же результат, идущий — ответ по завершении, без второго исполнения.
+      // Duplicate callId: if completed, return the same result; if in-flight, reply upon completion without re-executing.
       void known.result.then(send);
       return;
     }
@@ -128,10 +128,10 @@ export class DevicePipeline implements DeviceCallHandler {
       const roots = this.o.enabled() ? this.o.roots() : [];
       if (this.o.enabled() && !roots.some((r) => r.id === a.root) && this.o.unavailableRoot?.(a.root))
         return done(fail(call.callId, "not_found", "the opened folder is not available"));
-      // Инструменты объявляются только при непустом списке папок: иначе вызов не исполняется.
+      // Tools are declared only when the folder list is non-empty; otherwise the call is not executed.
       if (roots.length === 0) return done(fail(call.callId, "unsupported", "local file tools are not available on this device"));
       const deny = this.o.deny ?? { platform: process.platform, home: homedir() };
-      // Проверка пути в main; исполнитель повторяет её сам.
+      // Path validation in main; the executor repeats it independently.
       let rel: string;
       let absPath: string;
       let size = 0;
@@ -150,7 +150,7 @@ export class DevicePipeline implements DeviceCallHandler {
       if (call.tool === "fs.upload") {
         const u = parsed.data as unknown as { targetPath: string; maxBytes: number; expiresAt: string };
         const types = this.o.uploadFileTypes() ?? [];
-        // Шаг 1 до согласования и без открытия файла: тип по расширению и размер.
+        // Step 1 before consent and without opening the file: check type by extension and size.
         const ext = absPath.slice(absPath.lastIndexOf(".") + 1).toLowerCase();
         if (!(types.includes("*") || types.map((t) => t.toLowerCase().replace(/^\./, "")).includes(ext)))
           return done(fail(call.callId, "denied_by_policy", "file type is not allowed by the device policy"), rel);

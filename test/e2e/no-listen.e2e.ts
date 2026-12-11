@@ -7,7 +7,7 @@ import electronPath from "electron";
 import { startMockCortex } from "../mocks/mock-cortex.js";
 import { startMockGateway } from "../mocks/mock-gateway.js";
 
-/** Все потомки процесса (по /proc). */
+/** All process descendants (via /proc). */
 function tree(root: number): number[] {
   const parent = new Map<number, number>();
   for (const d of readdirSync("/proc")) {
@@ -16,7 +16,7 @@ function tree(root: number): number[] {
       const stat = readFileSync(`/proc/${d}/stat`, "utf8");
       parent.set(Number(d), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
     } catch {
-      // процесс завершился
+      // process exited
     }
   }
   const out = [root];
@@ -24,7 +24,7 @@ function tree(root: number): number[] {
   return out;
 }
 
-/** Слушающие TCP-сокеты (состояние 0A) и все UDP-сокеты, принадлежащие процессам. */
+/** Listening TCP sockets (state 0A) and all UDP sockets owned by the processes. */
 function listening(pids: number[]): string[] {
   const listen = new Set<string>();
   for (const f of ["/proc/net/tcp", "/proc/net/tcp6"])
@@ -45,7 +45,7 @@ function listening(pids: number[]): string[] {
         const m = /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`));
         if (m && listen.has(m[1] as string)) found.push(`pid ${pid} inode ${m[1]}`);
       } catch {
-        // дескриптор закрылся
+        // descriptor closed
       }
     }
   }
@@ -74,7 +74,7 @@ test("3.4: приложение не открывает ни одного слу
     stdio: "ignore",
   });
   try {
-    // Соединение со шлюзом установлено — приложение полностью запущено.
+    // Gateway connection established — application is fully started.
     await gw.waitFor("stream.resume", undefined, 30_000);
     const pids = tree(child.pid as number);
     expect(pids.length).toBeGreaterThanOrEqual(3);

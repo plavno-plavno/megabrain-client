@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUp, Bot, CircleCheck, CircleX, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, AtSign, Bot, Check, CheckCheck, Clock, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, X } from "lucide-react";
 import { displaySpaceMemberName, resolveSpaceMember, spaceStreamKey } from "../../src/shared/spaces";
-import { api, type AttachmentEvent, type DialogState, type SpaceAgentView, type SpaceMemberView, type SpaceRole } from "@/lib/api";
-import { useT } from "@/lib/i18n";
+import { api, type ArtifactPageMeta, type AttachmentEvent, type DialogState, type SpaceAgentView, type SpaceMemberView, type SpaceRole, type ThreadReaderView } from "@/lib/api";
+import { useI18n, useT } from "@/lib/i18n";
 import { Markdown } from "@/lib/markdown";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { cn } from "@/lib/utils";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
+import { PageProgressCard } from "@/components/page-progress-card";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
+import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
+import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 const ORCHESTRATOR_AGENT_ID = "harness";
@@ -37,6 +40,29 @@ function roleBadge(role: SpaceRole | undefined, t: ReturnType<typeof useT>): str
   return null;
 }
 
+function formatMsgTime(iso: string | undefined, locale: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+}
+
+function displayThreadTaskTitle(title: string, members: readonly SpaceMemberView[] | undefined, t: ReturnType<typeof useT>): string {
+  const withNames = title
+    .replace(/\[(user:\d+)\]/g, (_m, ref: string) => `[${displaySpaceMemberName(members, ref, undefined, ref)}]`)
+    .replace(/\[harness\]/g, `[${t("Оркестратор")}]`);
+  if (!withNames.startsWith("Контекст переписки в треде:")) return withNames;
+  const reqIdx = withNames.indexOf("\n\nТекущий запрос (");
+  if (reqIdx >= 0) {
+    const bodyAt = withNames.indexOf("):\n", reqIdx);
+    if (bodyAt >= 0) {
+      const rest = withNames.slice(bodyAt + 3).trim();
+      if (rest) return rest;
+    }
+  }
+  return withNames.replace(/^Контекст переписки в треде:\s*/, "");
+}
+
 function taskStatusLabel(status: string, t: ReturnType<typeof useT>): string {
   switch (status) {
     case "running":
@@ -58,12 +84,18 @@ function taskStatusLabel(status: string, t: ReturnType<typeof useT>): string {
   }
 }
 
-/** Многопользовательская лента треда пространства, упоминания @agent и ролевые ограничения для viewer. */
+/** Multi-user space thread feed, @agent mentions, and role restrictions for viewer. */
 export function SpaceThreadView({
   spaceId,
   threadId,
   threadTitle,
   spaceRole,
+  selfUserId,
+  latestSeq,
+  lastReadSeq,
+  otherReadWatermark,
+  unreadMentions = 0,
+  onMarkedRead,
   members,
   agents,
   dialog,
@@ -76,6 +108,12 @@ export function SpaceThreadView({
   threadId: string;
   threadTitle: string;
   spaceRole: SpaceRole;
+  selfUserId?: string;
+  latestSeq?: number;
+  lastReadSeq?: number;
+  otherReadWatermark?: number;
+  unreadMentions?: number;
+  onMarkedRead?: (seq: number) => void;
   members?: readonly SpaceMemberView[];
   agents: readonly SpaceAgentView[];
   dialog: DialogState;
@@ -84,7 +122,7 @@ export function SpaceThreadView({
   onRemoveAttachment: (id: string) => void;
   onSent: (streamKey: string) => void;
 }) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const streamKey = spaceStreamKey(spaceId, threadId);
   const isViewer = spaceRole === "viewer";
   const threadAttachments = attachments.filter((a) => a.streamKey === streamKey);
@@ -96,7 +134,11 @@ export function SpaceThreadView({
   const [targetAgent, setTargetAgent] = useState<TargetAgent | null>(null);
   const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
   const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
-  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta } | null>(null);
+  const [initialReadFloor, setInitialReadFloor] = useState<number | null>(null);
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [belowUnread, setBelowUnread] = useState(0);
+  const [readersState, setReadersState] = useState<{ seq: number; loading: boolean; list: readonly ThreadReaderView[] } | null>(null);
   const files = useSpaceFileActions(setFileMsg, spaceId);
   const canAttach = !isViewer && online;
   const { dragging, dropHandlers, attachDroppedFiles, resetDragging } = useFileDrop({
@@ -105,15 +147,66 @@ export function SpaceThreadView({
     onError: setFileMsg,
     t,
   });
-  const openAttachmentOrArtifact = (path: string) => (isTextPreviewablePath(path) ? setPreviewPath(path) : files.open(path));
+  const openAttachmentOrArtifact = (path: string, page?: ArtifactPageMeta) =>
+    isTextPreviewablePath(path) ? setPreviewTarget({ path, ...(page ? { page } : {}) }) : files.open(path);
   const end = useRef<HTMLDivElement>(null);
+  const dividerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const ctrlDownRef = useRef(false);
   const ctrlComboUsedRef = useRef(false);
   const ctrlHoldTriggeredRef = useRef(false);
   const ctrlHoldTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const isNearBottomRef = useRef(true);
+  const didInitialScrollRef = useRef(false);
+  const prevLenRef = useRef(0);
+  const lastSentSeqRef = useRef(0);
+  const seenSeqRef = useRef(0);
+  const markTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const markStartRef = useRef<number | null>(null);
+  const onMarkedReadRef = useRef(onMarkedRead);
+  onMarkedReadRef.current = onMarkedRead;
+  const effectiveLastRead = Math.max(lastReadSeq ?? 0, dialog.lastReadSeq ?? 0);
+  const effectiveOtherWatermark = Math.max(otherReadWatermark ?? 0, dialog.otherReadWatermark ?? 0);
+  const maxItemSeq = dialog.items.reduce((acc, it) => {
+    const seq = it.kind === "user" || it.kind === "assistant" ? (it.seq ?? 0) : 0;
+    return seq > acc ? seq : acc;
+  }, 0);
+  const targetReadSeq = dialog.items.length > 0 ? Math.max(maxItemSeq, latestSeq ?? 0) : maxItemSeq;
+
+  const flushMarkRead = useCallback(
+    (seq: number) => {
+      if (markTimerRef.current !== undefined) {
+        clearTimeout(markTimerRef.current);
+        markTimerRef.current = undefined;
+      }
+      markStartRef.current = null;
+      if (seq <= Math.max(effectiveLastRead, lastSentSeqRef.current)) return;
+      lastSentSeqRef.current = seq;
+      void api()?.markThreadRead?.({ spaceId, threadId, seq });
+      onMarkedReadRef.current?.(seq);
+    },
+    [effectiveLastRead, spaceId, threadId],
+  );
+  const flushMarkReadRef = useRef(flushMarkRead);
+  flushMarkReadRef.current = flushMarkRead;
+
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
   const openLink = (url: string) => void api()?.openLink(url);
+
+  const openReadersPopover = (seq: number) => {
+    if (readersState?.seq === seq) {
+      setReadersState(null);
+      return;
+    }
+    setReadersState({ seq, loading: true, list: [] });
+    void api()
+      ?.listThreadReaders?.({ spaceId, threadId, seq })
+      .then((res) => {
+        setReadersState((curr) =>
+          curr?.seq === seq ? { seq, loading: false, list: res?.ok ? res.value : [] } : curr,
+        );
+      });
+  };
 
   const clearCtrlHoldTimer = () => {
     if (ctrlHoldTimerRef.current !== undefined) {
@@ -124,16 +217,130 @@ export function SpaceThreadView({
 
   useEffect(() => {
     clearCtrlHoldTimer();
+    if (markTimerRef.current !== undefined) {
+      clearTimeout(markTimerRef.current);
+      markTimerRef.current = undefined;
+    }
+    markStartRef.current = null;
+    if (seenSeqRef.current > lastSentSeqRef.current) {
+      flushMarkReadRef.current(seenSeqRef.current);
+    }
+    lastSentSeqRef.current = 0;
+    seenSeqRef.current = 0;
+    didInitialScrollRef.current = false;
+    prevLenRef.current = 0;
+    isNearBottomRef.current = true;
+    setIsNearBottom(true);
+    setBelowUnread(0);
+    setInitialReadFloor(null);
+    setReadersState(null);
     ctrlDownRef.current = false;
     ctrlComboUsedRef.current = false;
     ctrlHoldTriggeredRef.current = false;
     setTargetAgent(null);
     setCtrlPickerOpen(false);
     setCtrlPickerIndex(0);
-    setPreviewPath(null);
+    setPreviewTarget(null);
     setFileMsg(null);
     resetDragging();
   }, [resetDragging, spaceId, threadId]);
+
+  useEffect(() => {
+    if (initialReadFloor !== null || dialog.items.length === 0 || targetReadSeq === 0) return;
+    if (effectiveLastRead < targetReadSeq) {
+      setInitialReadFloor(effectiveLastRead);
+    }
+  }, [dialog.items.length, effectiveLastRead, initialReadFloor, targetReadSeq]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onScroll = () => {
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const near = el.scrollHeight <= el.clientHeight || gap <= 64;
+      isNearBottomRef.current = near;
+      setIsNearBottom(near);
+      if (near) setBelowUnread(0);
+    };
+    onScroll();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scroller, spaceId, threadId]);
+
+  useEffect(() => {
+    const len = dialog.items.length;
+    if (len === 0) {
+      prevLenRef.current = 0;
+      return;
+    }
+    const added = len - prevLenRef.current;
+    prevLenRef.current = len;
+    if (!didInitialScrollRef.current) {
+      didInitialScrollRef.current = true;
+      if (dividerRef.current) {
+        void dividerRef.current.scrollIntoView?.({ block: "center" });
+        return;
+      }
+      if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.3 });
+      else void end.current?.scrollIntoView?.({ block: "end" });
+      return;
+    }
+    if (added > 0) {
+      if (isNearBottomRef.current) {
+        if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.5 });
+        else void end.current?.scrollIntoView?.({ block: "end" });
+      } else {
+        setBelowUnread((n) => n + added);
+      }
+    }
+  }, [dialog.items.length, lenis, initialReadFloor]);
+
+  useEffect(() => {
+    const isWindowActive = () =>
+      typeof document === "undefined" ||
+      (document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus()));
+
+    const evaluateRead = () => {
+      if (!online || targetReadSeq <= Math.max(effectiveLastRead, lastSentSeqRef.current)) return;
+      if (!isWindowActive() || !isNearBottomRef.current) return;
+      seenSeqRef.current = Math.max(seenSeqRef.current, targetReadSeq);
+      const now = Date.now();
+      markStartRef.current ??= now;
+      if (now - markStartRef.current >= 1500) {
+        flushMarkRead(targetReadSeq);
+        return;
+      }
+      if (markTimerRef.current !== undefined) clearTimeout(markTimerRef.current);
+      markTimerRef.current = setTimeout(() => {
+        if (online && isWindowActive() && isNearBottomRef.current) {
+          flushMarkRead(seenSeqRef.current || targetReadSeq);
+        }
+      }, 400);
+    };
+
+    const onBlur = () => {
+      if (markTimerRef.current !== undefined) {
+        clearTimeout(markTimerRef.current);
+        markTimerRef.current = undefined;
+      }
+      if (seenSeqRef.current > lastSentSeqRef.current) {
+        flushMarkRead(seenSeqRef.current);
+      }
+    };
+
+    evaluateRead();
+    window.addEventListener("focus", evaluateRead);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", evaluateRead);
+    const el = scroller.current;
+    el?.addEventListener("scroll", evaluateRead, { passive: true });
+    return () => {
+      window.removeEventListener("focus", evaluateRead);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", evaluateRead);
+      el?.removeEventListener("scroll", evaluateRead);
+    };
+  }, [effectiveLastRead, flushMarkRead, isNearBottom, online, scroller, targetReadSeq]);
 
   useEffect(() => {
     const resetCtrl = () => {
@@ -148,11 +355,6 @@ export function SpaceThreadView({
       resetCtrl();
     };
   }, []);
-
-  useEffect(() => {
-    if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
-    else void end.current?.scrollIntoView?.({ block: "end" });
-  }, [dialog.items.length, lenis]);
 
   const activeAgents = agents.filter((a) => a.status === "active");
   const activeIds = new Set(activeAgents.map((a) => a.agentId));
@@ -193,11 +395,14 @@ export function SpaceThreadView({
     const v = text.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
     if (!v) return;
     const foundMentions: string[] = targetAgent ? [`agent:${targetAgent.id}`] : [];
-    for (const m of v.matchAll(/(?:^|\s)@([a-zA-Z0-9_.-]+)/g)) {
+    for (const m of v.matchAll(/(?:^|\s)@([a-zA-Z0-9_.:-]+)/g)) {
       const id = m[1];
-      if (id && (activeIds.has(id) || id === ORCHESTRATOR_AGENT_ID)) {
+      if (!id) continue;
+      if (activeIds.has(id) || id === ORCHESTRATOR_AGENT_ID) {
         const mention = `agent:${id}`;
         if (!foundMentions.includes(mention)) foundMentions.push(mention);
+      } else if (id.startsWith("user:")) {
+        if (!foundMentions.includes(id)) foundMentions.push(id);
       }
     }
     setText("");
@@ -211,7 +416,7 @@ export function SpaceThreadView({
 
   return (
     <div className="flex h-full min-h-0" data-testid="space-thread">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="space-thread-main" {...dropHandlers}>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="space-thread-main" {...dropHandlers}>
       {dragging && canAttach ? (
         <div
           data-testid="thread-drop-overlay"
@@ -228,25 +433,59 @@ export function SpaceThreadView({
           {threadTitle}
         </h2>
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" data-testid="space-thread-feed">
+      <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto" data-testid="space-thread-feed">
         {dialog.items.length === 0 ? (
           <div className="grid h-full place-items-center px-6 py-12 text-center text-sm text-muted-foreground" data-testid="space-thread-empty">
             {t("В этом треде пока нет сообщений. Напишите коллегам или упомяните агента через @.")}
           </div>
         ) : (
           <div className="mx-auto w-full max-w-3xl space-y-4 px-6 py-6" data-testid="thread-column">
-            {dialog.items.map((it) => {
-              switch (it.kind) {
+            {(() => {
+              const firstUnreadTarget =
+                initialReadFloor !== null
+                  ? dialog.items.find(
+                      (x) => (x.kind === "user" || x.kind === "assistant") && x.seq !== undefined && x.seq > initialReadFloor,
+                    )
+                  : undefined;
+              return groupDialogItems(dialog.items).map((entry) => {
+                if (entry.kind === "tool-group") {
+                  return <ToolActivityLine key={`tg-${entry.id}`} tools={entry.tools} testId="thread-tool" className="ms-11" />;
+                }
+                const it = entry.item;
+                const divider =
+                  it === firstUnreadTarget ? (
+                    <div
+                      key={`unread-div-${initialReadFloor}`}
+                      ref={dividerRef}
+                      data-testid="unread-divider"
+                      className="my-2 flex items-center gap-3 text-xs font-medium text-sky-300"
+                    >
+                      <span className="h-px flex-1 bg-sky-500/35" />
+                      <span>{t("Непрочитанные сообщения")}</span>
+                      <span className="h-px flex-1 bg-sky-500/35" />
+                    </div>
+                  ) : null;
+
+                let node: ReactNode = null;
+                switch (it.kind) {
                 case "user": {
                   const member = resolveSpaceMember(members, it.author?.id);
                   const authorName = displaySpaceMemberName(members, it.author?.id, it.author?.name, t("Участник"));
                   const rLabel = roleBadge(it.author?.role ?? member?.role, t);
-                  return (
-                    <div key={`tu-${it.id}`} className="anim-rise flex items-start justify-start gap-3" data-testid="thread-msg-user" data-status={it.status}>
-                      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand/20 text-xs font-medium text-brand">
-                        {(authorName[0] ?? "?").toUpperCase()}
-                      </span>
-                      <div className="max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-sm">
+                  const isOwn = Boolean(selfUserId && it.author?.id === selfUserId);
+                  const isRead = Boolean(it.seq && it.seq <= effectiveOtherWatermark);
+                  const msgTime = formatMsgTime(it.ts, locale);
+                  node = (
+                    <div className="anim-rise flex items-start justify-start gap-3" data-testid="thread-msg-user" data-status={it.status}>
+                      <UserAvatar
+                        name={authorName}
+                        email={member?.email}
+                        avatarUrl={member?.avatarUrl}
+                        seed={it.author?.id ?? authorName}
+                        size="lg"
+                        className="mt-0.5"
+                      />
+                      <div className="relative max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-sm">
                         <div className="mb-1 flex items-center gap-2 text-xs">
                           <span className="font-medium text-foreground" data-testid="msg-author">
                             {authorName}
@@ -256,9 +495,60 @@ export function SpaceThreadView({
                               {rLabel}
                             </span>
                           ) : null}
+                          {msgTime ? <span className="ms-auto text-[11px] text-muted-foreground">{msgTime}</span> : null}
+                          {isOwn && it.status === "sending" ? (
+                            <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sending" title={t("Отправка…")}>
+                              <Clock className="h-3 w-3" />
+                            </span>
+                          ) : isOwn && it.status === "sent" && isRead && it.seq ? (
+                            <button
+                              type="button"
+                              data-testid="msg-status-read"
+                              title={t("Просмотрено")}
+                              aria-label={t("Просмотрено")}
+                              onClick={() => openReadersPopover(it.seq!)}
+                              className="inline-flex items-center text-sky-400 transition-colors hover:text-sky-300"
+                            >
+                              <CheckCheck className="h-3.5 w-3.5" />
+                            </button>
+                          ) : isOwn && it.status === "sent" ? (
+                            <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sent" title={t("Отправлено")}>
+                              <Check className="h-3.5 w-3.5" />
+                            </span>
+                          ) : null}
                         </div>
                         <p className="leading-relaxed whitespace-pre-wrap">{it.text}</p>
                         {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachmentOrArtifact} /> : null}
+                        {it.seq && readersState?.seq === it.seq ? (
+                          <div
+                            data-testid="readers-popover"
+                            className="mt-2 rounded-xl border border-border bg-background/95 p-2 text-xs shadow-lg"
+                          >
+                            <div className="mb-1 flex items-center justify-between gap-2 font-medium text-muted-foreground">
+                              <span>{t("Просмотрено")}</span>
+                              <button type="button" onClick={() => setReadersState(null)} aria-label={t("Закрыть")} className="hover:text-foreground">
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                            {readersState.loading ? (
+                              <p className="text-muted-foreground">{t("Загрузка…")}</p>
+                            ) : readersState.list.length === 0 ? (
+                              <p className="text-muted-foreground">{t("Пока никто не прочитал")}</p>
+                            ) : (
+                              <ul className="space-y-1">
+                                {readersState.list.map((r) => {
+                                  const rm = resolveSpaceMember(members, r.userId);
+                                  return (
+                                    <li key={r.userId} className="flex items-center justify-between gap-3">
+                                      <span className="truncate">{rm?.name ?? r.userId}</span>
+                                      <span className="shrink-0 text-[11px] text-muted-foreground">{formatMsgTime(r.readAt, locale)}</span>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        ) : null}
                         {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
                         {it.status === "failed" && !isViewer ? (
                           <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
@@ -276,13 +566,19 @@ export function SpaceThreadView({
                       </div>
                     </div>
                   );
+                  break;
                 }
-                case "assistant":
-                  return (
-                    <div key={`ta-${it.id}`} className="anim-rise flex items-start gap-3" data-testid="thread-msg-agent" data-final={String(it.final)}>
-                      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-brand">
-                        {it.final ? <Bot className="h-4 w-4" /> : <SpiralMark spin className="h-4 w-4" />}
-                      </span>
+                case "assistant": {
+                  const isOrchestrator = !it.author?.id || it.author.id === ORCHESTRATOR_AGENT_ID;
+                  node = (
+                    <div className="anim-rise flex items-start gap-3" data-testid="thread-msg-agent" data-final={String(it.final)}>
+                      {isOrchestrator ? (
+                        <OrchestratorAvatar size="lg" spin={!it.final} className="mt-0.5" />
+                      ) : (
+                        <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-brand">
+                          {it.final ? <Bot className="h-4 w-4" /> : <SpiralMark spin className="h-4 w-4" />}
+                        </span>
+                      )}
                       <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card/50 px-4 py-3 text-sm leading-relaxed">
                         <div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
                           <span className="font-medium text-foreground" data-testid="agent-author">
@@ -295,40 +591,43 @@ export function SpaceThreadView({
                               v{it.author.agentVersion}
                             </span>
                           ) : null}
+                          {it.ts ? <span className="ms-auto text-[11px]">{formatMsgTime(it.ts, locale)}</span> : null}
                         </div>
                         <Markdown text={it.text} openLink={openLink} />
                       </div>
                     </div>
                   );
+                  break;
+                }
                 case "tool":
                   if (it.artifact && it.outcome === "ok") {
                     const path = it.artifact.path;
-                    return <ArtifactCard key={`tt-${it.id}`} title={it.artifact.title} path={path} onOpen={() => openAttachmentOrArtifact(path)} onSave={() => files.save(path)} />;
+                    const page = it.artifact.page;
+                    node = (
+                      <ArtifactCard
+                        title={it.artifact.title}
+                        path={path}
+                        page={page}
+                        onOpen={() => openAttachmentOrArtifact(path, page)}
+                        onSave={() => files.save(path)}
+                      />
+                    );
                   }
-                  return (
-                    <div key={`tt-${it.id}`} className="anim-fade ms-11 flex items-center gap-2 text-xs text-muted-foreground" data-testid="thread-tool" data-outcome={it.outcome ?? "running"}>
-                      {it.outcome === undefined ? (
-                        <SpiralMark spin className="h-3.5 w-3.5" />
-                      ) : it.outcome === "ok" ? (
-                        <CircleCheck className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <CircleX className="h-3.5 w-3.5 text-red-400" />
-                      )}
-                      <span className="font-mono">{it.summary ?? it.tool}</span>
-                      {it.outcome && it.outcome !== "ok" ? ` — ${t({ failed: "ошибка", denied: "запрещено", rejected: "отклонено", cancelled: "отменено" }[it.outcome])}` : ""}
-                    </div>
-                  );
+                  break;
+                case "page_progress":
+                  node = <PageProgressCard item={it} spaceId={spaceId} className="ms-11" />;
+                  break;
                 case "task": {
                   const k = dialog.tasks[it.id];
-                  if (!k) return null;
+                  if (!k) break;
                   const done = FINAL.has(k.status);
-                  return (
-                    <div key={`tk-${it.id}`} className="anim-rise ms-11 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="thread-task" data-status={k.status}>
+                  node = (
+                    <div className="anim-rise ms-11 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="thread-task" data-status={k.status}>
                       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
                         {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{k.title}</p>
+                        <p className="truncate font-medium">{displayThreadTaskTitle(k.title, members, t)}</p>
                         <p className="text-xs text-muted-foreground">{taskStatusLabel(k.status, t)}</p>
                       </div>
                       {!done && !isViewer ? (
@@ -338,13 +637,13 @@ export function SpaceThreadView({
                       ) : null}
                     </div>
                   );
+                  break;
                 }
                 case "approval": {
                   const a = dialog.approvals[it.id];
-                  if (!a) return null;
-                  return (
+                  if (!a) break;
+                  node = (
                     <div
-                      key={`tp-${it.id}`}
                       className={cn(
                         "anim-rise ms-11 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
                         a.outcome === undefined ? "border-white/40 bg-white/[0.06]" : "border-border bg-card",
@@ -371,14 +670,53 @@ export function SpaceThreadView({
                       )}
                     </div>
                   );
+                  break;
                 }
-                default:
-                  return null;
-              }
-            })}
+                }
+                return (
+                  <Fragment key={`${it.kind}-${it.id}`}>
+                    {divider}
+                    {node}
+                  </Fragment>
+                );
+              });
+            })()}
             <div ref={end} />
           </div>
         )}
+        {!isNearBottom && (belowUnread > 0 || unreadMentions > 0) ? (
+          <div className="sticky bottom-3 me-4 flex justify-end gap-2">
+            {unreadMentions > 0 ? (
+              <button
+                type="button"
+                data-testid="jump-to-mention"
+                onClick={() => {
+                  if (dividerRef.current) void dividerRef.current.scrollIntoView?.({ block: "center" });
+                  else void end.current?.scrollIntoView?.({ block: "end" });
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-full border border-sky-400/50 bg-card px-3 text-xs font-medium text-sky-300 shadow-lg hover:bg-accent"
+              >
+                <AtSign className="h-3.5 w-3.5" />
+                <span>{unreadMentions}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-testid="jump-to-bottom"
+              onClick={() => {
+                setBelowUnread(0);
+                isNearBottomRef.current = true;
+                setIsNearBottom(true);
+                if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.4 });
+                else void end.current?.scrollIntoView?.({ block: "end" });
+              }}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground shadow-lg hover:bg-accent"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+              {belowUnread > 0 ? <span>{belowUnread}</span> : null}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {isViewer ? (
@@ -416,7 +754,11 @@ export function SpaceThreadView({
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <Bot className={cn("h-3.5 w-3.5 shrink-0", opt.id === null ? "text-muted-foreground" : "text-sky-400")} />
+                    {opt.isOrchestrator ? (
+                      <OrchestratorAvatar size="xs" />
+                    ) : (
+                      <Bot className={cn("h-3.5 w-3.5 shrink-0", opt.id === null ? "text-muted-foreground" : "text-sky-400")} />
+                    )}
                     <span className="truncate font-medium">{opt.title}</span>
                   </span>
                   <span className="shrink-0 font-mono text-xs text-muted-foreground">{opt.subtitle}</span>
@@ -447,7 +789,7 @@ export function SpaceThreadView({
           {targetAgent !== null ? (
             <div className="mb-2 flex items-center gap-2" data-testid="agent-target-badge">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-0.5 text-xs text-sky-200">
-                <Bot className="h-3.5 w-3.5 text-sky-400" />
+                {targetAgent.isOrchestrator ? <OrchestratorAvatar size="xs" /> : <Bot className="h-3.5 w-3.5 text-sky-400" />}
                 <span>
                   {t("Для агента:")} <strong>{targetAgent.title}</strong>
                 </span>
@@ -604,14 +946,15 @@ export function SpaceThreadView({
         </form>
       )}
       </div>
-      {previewPath ? (
+      {previewTarget ? (
         <FilePreviewPane
-          path={previewPath}
+          path={previewTarget.path}
           spaceId={spaceId}
           canEdit={!isViewer}
-          onClose={() => setPreviewPath(null)}
-          onOpenExternal={() => files.open(previewPath)}
-          onSave={() => files.save(previewPath)}
+          page={previewTarget.page}
+          onClose={() => setPreviewTarget(null)}
+          onOpenExternal={() => files.open(previewTarget.path)}
+          onSave={() => files.save(previewTarget.path)}
         />
       ) : null}
     </div>

@@ -1,10 +1,10 @@
-/** Документы-фикстуры для fs.read и fs.upload: PDF, DOCX, XLSX, повреждённый документ, исполняемый файл под видом .pdf. */
+/** Fixture documents for fs.read and fs.upload: PDF, DOCX, XLSX, corrupted document, executable disguised as .pdf. */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 
-/** Минимальный корректный PDF с одной строкой текста (латиница: стандартный шрифт без встраивания). */
+/** Minimal valid PDF with a single line of text (Latin: standard non-embedded font). */
 export function minimalPdf(text: string): Buffer {
   const stream = `BT /F1 12 Tf 72 720 Td (${text.replace(/[()\\]/g, "\\$&")}) Tj ET`;
   const objs = [
@@ -62,6 +62,6 @@ export async function writeDocs(dir: string): Promise<void> {
   );
   writeFileSync(join(dir, "broken.pdf"), Buffer.from("%PDF-1.4\n1 0 obj << garbage"));
   writeFileSync(join(dir, "image.bin"), Buffer.from([0, 1, 2, 3, 0, 0, 255, 254, 0, 7]));
-  // Исполняемый файл с расширением .pdf: сигнатура PE.
+  // Executable file with .pdf extension: PE signature.
   writeFileSync(join(dir, "invoice.pdf"), Buffer.concat([Buffer.from("MZ"), Buffer.alloc(200, 0x90)]));
 }

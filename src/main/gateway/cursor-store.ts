@@ -2,14 +2,14 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { PERSONAL_STREAM_KEY } from "../../shared/spaces.js";
 
-/** Курсор последнего обработанного события — непрозрачное значение, хранится в main на диске (design, решение 4). */
+/** Cursor of the last processed event — opaque value persisted on disk by main (design, decision 4). */
 export interface CursorStore {
   get(): Promise<string | undefined>;
   set(cursor: string): Promise<void>;
   clear(): Promise<void>;
 }
 
-/** Расширенный хранилище курсоров: раздельные позиции для `"personal"` и тредов общих пространств. */
+/** Extended cursor store: separate positions for `"personal"` and shared space threads. */
 export interface MultiCursorStore extends CursorStore {
   getFor(streamKey: string): Promise<string | undefined>;
   setFor(streamKey: string, cursor: string): Promise<void>;
@@ -53,10 +53,10 @@ export function fileMultiCursorStore(file: string, maxKeys = DEFAULT_MAX_KEYS): 
           return;
         }
       } catch {
-        // невалидный JSON: падаем в обратную миграцию строки курсора ниже
+        // invalid JSON: fall back to legacy cursor string migration below
       }
     }
-    // Обратная миграция прежнего одиночного строкового курсора в ключ "personal".
+    // Backward migration of the legacy single-string cursor into the "personal" key.
     cursors.set(PERSONAL_STREAM_KEY, raw);
   };
 
@@ -90,7 +90,7 @@ export function fileMultiCursorStore(file: string, maxKeys = DEFAULT_MAX_KEYS): 
     },
     setFor: async (streamKey, cursor) => {
       await load();
-      // Обновление порядка LRU: удаляем и вставляем заново в конец Map.
+      // Update LRU order: delete and re-insert at the end of the Map.
       cursors.delete(streamKey);
       cursors.set(streamKey, cursor);
       await persist();

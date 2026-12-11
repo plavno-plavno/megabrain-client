@@ -1,8 +1,8 @@
 /**
- * Mock-шлюз megabrain-core (задача 3.1): протокол клиент↔шлюз по схемам `@megabrain/contracts` 0.1.0.
- * wss с самоподписанным сертификатом, токен из `Authorization: Bearer`, подпротокол `megabrain.v1`,
- * поток событий с курсорами и снимком, `device.call` адресату, отзыв и истечение сессии, разрыв по команде.
- * Ведёт журнал принятых сообщений клиента.
+ * Mock megabrain-core gateway (task 3.1): client↔gateway protocol per `@megabrain/contracts` 0.1.0 schemas.
+ * wss with self-signed certificate, token from `Authorization: Bearer`, `megabrain.v1` subprotocol,
+ * event stream with cursors and snapshot, targeted `device.call`, session revocation and expiration, on-demand disconnect.
+ * Logs received client messages.
  */
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -34,46 +34,48 @@ interface Conn {
 
 export interface MockGateway {
   readonly url: string;
-  /** Сертификат сервера (PEM) — клиент доверяет ему в тестах. */
+  /** Server certificate (PEM) — trusted by the client in tests. */
   readonly ca: string;
   readonly received: Received[];
   readonly connections: () => number;
-  /** Действующий токен. */
+  /** Active token. */
   addToken(token: string, session: MockSession): void;
-  /** Отозвать сессию: открытые соединения закрываются 4403, новые отклоняются 403. */
+  /** Revoke session: open connections close with 4403, new ones are rejected with 403. */
   revoke(token: string): void;
-  /** Срок токена истёк: соединения закрываются 4401, новые отклоняются 401. */
+  /** Token expired: connections close with 4401, new ones are rejected with 401. */
   expire(token: string): void;
-  /** Добавить событие в поток пользователя и разослать возобновлённым соединениям. */
+  /** Append an event to the user stream and broadcast it to resumed connections. */
   publish(userId: string, draft: StreamEventDraft): StreamEvent;
-  /** Отдать снимок вместо пропуска при курсоре старше `retainFrom`. */
+  /** Append an extended stream event (e.g. `page.progress` or `tool.finished` with `artifact.page`) to the personal stream. */
+  publishExtended(userId: string, draft: Record<string, unknown>, opts?: { cursor?: string | false }): Record<string, unknown>;
+  /** Serve a snapshot instead of a gap when the cursor is older than `retainFrom`. */
   setRetainFrom(userId: string, cursorIndex: number, snapshot: Omit<StreamSnapshot, "type" | "cursor">): void;
-  /** Добавить событие в поток треда пространства (для подписанных соединений). */
+  /** Append an event to a space thread stream (for subscribed connections). */
   publishThread(spaceId: string, threadId: string, draft: Record<string, unknown>): Record<string, unknown>;
-  /** Отдать снимок для треда пространства вместо пропуска при устаревшем курсоре. */
+  /** Serve a snapshot for a space thread instead of a gap when the cursor is stale. */
   setThreadRetainFrom(spaceId: string, threadId: string, cursorIndex: number, snapshot: Record<string, unknown>): void;
-  /** Отправить сырое сообщение всем соединениям пользователя. */
+  /** Send a raw message to all connections of the user. */
   sendToUser(userId: string, payload: Record<string, unknown>): void;
-  /** Адресная команда устройству. */
+  /** Targeted command to a device. */
   deviceCall(deviceId: string, call: Omit<DeviceCall, "type">): boolean;
-  /** Оборвать все соединения (без кода закрытия, как при сетевом сбое). */
+  /** Drop all connections (without a close code, simulating a network failure). */
   drop(): void;
-  /** Остановить приём соединений; `start` возобновляет на том же порту. */
+  /** Stop accepting connections; `start` resumes on the same port. */
   stop(): Promise<void>;
   start(): Promise<void>;
   close(): Promise<void>;
-  /** Ждать сообщение клиента. */
+  /** Wait for a client message. */
   waitFor<T extends ClientMessage["type"]>(type: T, pred?: (m: Extract<ClientMessage, { type: T }>) => boolean, ms?: number): Promise<Extract<ClientMessage, { type: T }>>;
-  /** Ждать сырое сообщение клиента (включая расширения spaces/threads). */
+  /** Wait for a raw client message (including spaces/threads extensions). */
   waitForRaw(type: string, pred?: (m: Record<string, unknown>) => boolean, ms?: number): Promise<Record<string, unknown>>;
-  /** Обработчик реплики (например, ответить потоком). */
+  /** Turn handler (e.g., respond with a stream). */
   onUserMessage?: (userId: string, m: Extract<ClientMessage, { type: "user.message" }>) => void;
-  /** Обработчик сырых сообщений (для space/thread RPC и сообщений в тредах). */
+  /** Raw message handler (for space/thread RPC and thread messages). */
   onRawMessage?: (sender: { userId: string; connectionId: number }, m: Record<string, unknown>, reply: (payload: Record<string, unknown>) => void) => void;
 }
 
 const sendChecked = (ws: WebSocket, m: unknown) => {
-  // Mock сам проходит контракт: всё, что он шлёт, — валидное ServerMessage.
+  // Mock complies with the contract itself: everything it sends is a valid ServerMessage.
   ws.send(JSON.stringify(ServerMessage.parse(m)));
 };
 
@@ -114,7 +116,15 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
   };
   const isExtendedSpaceMsg = (m: Record<string, unknown>): boolean => {
     const t = m.type;
-    if (t === "space.subscribe" || t === "space.unsubscribe" || t === "threads.list" || t === "threads.create" || t === "threads.read" || t === "artifacts.pin") {
+    if (
+      t === "space.subscribe" ||
+      t === "space.unsubscribe" ||
+      t === "threads.list" ||
+      t === "threads.create" ||
+      t === "threads.read" ||
+      t === "artifacts.pin" ||
+      (typeof t === "string" && t.startsWith("files."))
+    ) {
       return true;
     }
     return "spaceId" in m || "threadId" in m || "streamKey" in m;
@@ -186,7 +196,11 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
           const last = s[s.length - 1];
           sendChecked(c.ws, { type: "stream.snapshot", cursor: last?.cursor ?? "c0", ...ret.snapshot });
         } else {
-          for (const e of s.slice(idx + 1)) sendChecked(c.ws, e);
+          for (const e of s.slice(idx + 1)) {
+            const rawE = e as unknown as Record<string, unknown>;
+            if (rawE.type === "page.progress" || "artifact" in rawE) sendRaw(c.ws, rawE);
+            else sendChecked(c.ws, e);
+          }
         }
         c.resumed = true;
         return;
@@ -252,6 +266,13 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
       const e = { ...draft, cursor: `c${++seq}` } as StreamEvent;
       streamOf(userId).push(e);
       for (const c of conns) if (c.session.userId === userId && c.resumed) sendChecked(c.ws, e);
+      return e;
+    },
+    publishExtended(userId, draft, pOpts) {
+      const cursor = pOpts?.cursor === false ? undefined : (pOpts?.cursor ?? `c${++seq}`);
+      const e = cursor !== undefined ? { ...draft, cursor } : { ...draft };
+      if (cursor !== undefined) streamOf(userId).push(e as unknown as StreamEvent);
+      for (const c of conns) if (c.session.userId === userId && c.resumed) sendRaw(c.ws, e);
       return e;
     },
     setRetainFrom(userId, cursorIndex, snapshot) {

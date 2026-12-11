@@ -74,7 +74,7 @@ describe("соединение со шлюзом", () => {
       hello: () => hello(roots),
       cursor: memoryCursorStore(),
       onMessage: (m) => {
-        if ("cursor" in m && m.type !== "stream.snapshot") shown.push(m.cursor);
+        if ("cursor" in m && typeof m.cursor === "string" && m.type !== "stream.snapshot") shown.push(m.cursor);
         if (m.type === "device.call") shown.push(`call:${m.callId}`);
       },
       onStatus: (s) => statuses.push(s),
@@ -137,7 +137,7 @@ describe("соединение со шлюзом", () => {
     for (let i = 0; i < 3; i += 1) gw.publish("user:42", { type: "assistant.delta", responseId: "r1", text: `часть ${i}` });
     await until(() => shown.length === 3);
     gw.drop();
-    // Пока клиент офлайн, ответ продолжается.
+    // Response continues while the client is offline.
     gw.publish("user:42", { type: "assistant.delta", responseId: "r1", text: "часть 3" });
     gw.publish("user:42", { type: "assistant.message", responseId: "r1", text: "часть 0часть 1часть 2часть 3" });
     await until(() => gw.received.filter((r) => r.message.type === "stream.resume").length === 2);

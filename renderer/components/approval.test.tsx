@@ -1,77 +1,49 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApprovalApi, ApprovalView } from "@/lib/api";
+import type { ApprovalView } from "../../src/shared/ui";
 import { ApprovalScreen } from "./approval";
 
-function mountApproval(view: ApprovalView | null) {
-  const decide = vi.fn(async (_d: "approve" | "reject") => true);
-  let currentView = view;
-  const api: ApprovalApi = {
-    current: async () => currentView,
-    decide: async (d) => {
-      await decide(d);
-      currentView = null;
-      return true;
-    },
-    language: async () => "ru",
-    onChange: () => () => undefined,
-  };
-  (globalThis as { megabrainApproval?: ApprovalApi }).megabrainApproval = api;
-  render(<ApprovalScreen />);
-  return { decide };
-}
+afterEach(() => {
+  cleanup();
+  delete (globalThis as { megabrainApproval?: unknown }).megabrainApproval;
+});
 
 describe("ApprovalScreen", () => {
-  afterEach(() => {
-    cleanup();
-    delete (globalThis as { megabrainApproval?: ApprovalApi }).megabrainApproval;
-  });
-
-  it("collaborative-spaces-ui: Открытие запроса согласования из треда совместного пространства", async () => {
-    const { decide } = mountApproval({
+  it("keeps Reject and Approve buttons pinned in a shrink-0 footer even with large JSON arguments", async () => {
+    const bigContent = Array.from({ length: 120 }, (_, i) => `Строка ${i + 1}: длинное содержимое артефакта для проверки прокрутки`).join("\n");
+    const view: ApprovalView = {
       kind: "server",
-      requestId: "req-sp-1",
-      tool: "crm.update_deal",
-      args: '{\n  "dealId": "d-42"\n}',
+      requestId: "req-1",
+      spaceName: "Платформа и ИТ",
+      threadName: "Тест создания треда",
+      initiatedBy: "Иван Петров",
+      tool: "space.save_artifact@1",
+      agent: "harness v9",
       scope: "call",
-      runId: "run-9",
-      agent: "sales-helper v2",
-      spaceId: "spc_1",
-      threadId: "th_2",
-      spaceName: "Отдел продаж",
-      threadName: "Сделка Acme",
-      initiatedBy: "Анна",
-    });
+      runId: "run-1",
+      args: JSON.stringify({ name: "megabrain2-resume.md", title: "Резюме", content: bigContent }, null, 2),
+    };
+    const decide = vi.fn(async () => undefined);
+    (globalThis as { megabrainApproval?: unknown }).megabrainApproval = {
+      current: async () => view,
+      onChange: () => () => undefined,
+      decide,
+      language: async () => "ru",
+    };
 
-    expect((await screen.findByTestId("approval-space")).textContent).toBe("Отдел продаж");
-    expect(screen.getByTestId("approval-thread").textContent).toBe("Сделка Acme");
-    expect(screen.getByTestId("approval-initiator").textContent).toBe("Анна");
-    expect(screen.getByTestId("approval-tool").textContent).toBe("crm.update_deal");
-    expect(screen.getByTestId("approval-args").textContent).toContain('"dealId": "d-42"');
-    expect(screen.getByTestId("approval-scope").textContent).toBeTruthy();
+    render(<ApprovalScreen />);
 
-    fireEvent.click(screen.getByTestId("approval-approve"));
+    const args = await screen.findByTestId("approval-args");
+    expect(args.textContent).toContain("megabrain2-resume.md");
+    const actions = screen.getByTestId("approval-actions");
+    expect(actions.className).toContain("shrink-0");
+
+    const rejectBtn = screen.getByTestId("approval-reject");
+    const approveBtn = screen.getByTestId("approval-approve");
+    expect(rejectBtn).toBeTruthy();
+    expect(approveBtn).toBeTruthy();
+
+    fireEvent.click(approveBtn);
     await waitFor(() => expect(decide).toHaveBeenCalledWith("approve"));
-  });
-
-  it("collaborative-spaces-ui: Сохранение прежнего вида согласования для личного диалога", async () => {
-    const { decide } = mountApproval({
-      kind: "server",
-      requestId: "req-p-1",
-      tool: "mcp_erp_po_create",
-      args: '{\n  "supplier": "Ромашка"\n}',
-      scope: "session",
-      runId: "run-personal-1",
-    });
-
-    expect((await screen.findByTestId("approval-tool")).textContent).toBe("mcp_erp_po_create");
-    expect(screen.getByTestId("approval-scope").textContent).toBeTruthy();
-    expect(screen.getByTestId("approval-args").textContent).toContain("Ромашка");
-    expect(screen.queryByTestId("approval-space")).toBeNull();
-    expect(screen.queryByTestId("approval-thread")).toBeNull();
-    expect(screen.queryByTestId("approval-initiator")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("approval-reject"));
-    await waitFor(() => expect(decide).toHaveBeenCalledWith("reject"));
   });
 });

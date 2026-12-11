@@ -1,6 +1,6 @@
 /**
- * Безопасное отображение вывода модели (задача 4.3): подмножество Markdown разбирается в элементы React.
- * HTML не интерпретируется (выводится как текст), ссылки — только http(s) и только через main (`link.open`).
+ * Safe rendering of model output (task 4.3): parses a Markdown subset into React elements.
+ * Raw HTML is not interpreted (rendered as text); links allow http(s) only and open exclusively via main (`link.open`).
  */
 import { Fragment, type ReactNode } from "react";
 
@@ -18,7 +18,7 @@ export function isSafeUrl(url: string): boolean {
 
 type OpenLink = (url: string) => void;
 
-/** Встроенная разметка: `код`, **жирный**, *курсив*, [текст](ссылка). */
+/** Inline formatting: `code`, **bold**, *italic*, [text](url). */
 export function renderInline(text: string, openLink: OpenLink, key = "i"): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
@@ -61,7 +61,7 @@ export function renderInline(text: string, openLink: OpenLink, key = "i"): React
   return out;
 }
 
-/** Ячейки строки таблицы `| a | b |`: крайние вертикальные черты необязательны, `\|` — черта внутри ячейки. */
+/** Table row cells `| a | b |`: outer pipes are optional, `\\|` escapes a pipe inside a cell. */
 export function tableCells(line: string): string[] {
   const t = line
     .trim()
@@ -73,7 +73,7 @@ const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 const isTableStart = (lines: string[], i: number) => (lines[i] as string).includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1] as string);
 const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
 
-/** Блоки: код в ```, заголовки, таблицы, цитаты, разделители, списки, абзацы. */
+/** Blocks: fenced code in ```, headings, tables, blockquotes, horizontal rules, lists, paragraphs. */
 export function Markdown({ text, openLink }: { text: string; openLink: OpenLink }) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];

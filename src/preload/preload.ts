@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 
-// Фиксированный набор методов для renderer'а (design, решение 2). Каналы — только из этого файла;
-// main дополнительно проверяет каждый вызов по схеме (src/shared/ipc.ts).
+// Fixed set of methods for the renderer (design, decision 2). Channels must come only from this file;
+// main additionally validates every call against the schema (src/shared/ipc.ts).
 const invoke = (channel: string, ...args: unknown[]): Promise<unknown> => ipcRenderer.invoke(channel, ...args);
 
 const MIME_EXT: Record<string, string> = {
@@ -67,7 +67,7 @@ const api = {
     invoke("space.list", { ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }),
   attachFiles: (space?: { spaceId?: string; streamKey?: string }) =>
     space?.spaceId || space?.streamKey ? invoke("space.attachPick", space) : invoke("space.attachPick"),
-  /** Перетащенные или вставленные файлы: путь берётся из File, а при его отсутствии — байты буфера. */
+  /** Dropped or pasted files: uses the path from File, or buffer bytes if unavailable. */
   attachDropped: (files: File[], space?: { spaceId?: string; streamKey?: string }) => attachDroppedFiles(files, space),
   openSpaceFile: (path: string, spaceId?: string) => invoke("space.open", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceMarkdown: (path: string, spaceId?: string) => invoke("space.readMarkdown", { path, ...(spaceId ? { spaceId } : {}) }),
@@ -75,7 +75,7 @@ const api = {
   writeSpaceText: (path: string, content: string, spaceId?: string) =>
     invoke("space.writeText", { path, content, ...(spaceId ? { spaceId } : {}) }),
   listConversations: () => invoke("conversations.list"),
-  /** Сделать диалог текущим; без идентификатора — начать новый. */
+  /** Switches to the given conversation; starts a new one if no ID is provided. */
   switchConversation: (conversationId?: string) => invoke("conversations.switch", conversationId ? { conversationId } : {}),
   saveSpaceFile: (path: string, spaceId?: string) => invoke("space.save", { path, ...(spaceId ? { spaceId } : {}) }),
   deleteSpaceFile: (path: string, spaceId?: string) => invoke("space.delete", { path, ...(spaceId ? { spaceId } : {}) }),
@@ -96,6 +96,13 @@ const api = {
   createThread: (req: { spaceId: string; title: string }) => invoke("threads.create", req),
   openThread: (req: { spaceId: string; threadId: string }) => invoke("threads.open", req),
   closeThread: (req: { spaceId: string; threadId: string }) => invoke("threads.close", req),
+  deleteThread: (req: { spaceId: string; threadId: string }) => invoke("threads.delete", req),
+  syncUnread: () => invoke("spaces.unreadSync"),
+  markThreadRead: (req: { spaceId: string; threadId: string; seq: number }) => invoke("threads.markRead", req),
+  listThreadReaders: (req: { spaceId: string; threadId: string; seq: number }) => invoke("threads.readers", req),
+  setThreadNotifyMode: (req: { spaceId: string; threadId: string; mode: "all" | "mentions" | "muted" }) =>
+    invoke("threads.setNotifyMode", req),
+  setActiveView: (req: { focused: boolean; screen: string; spaceId?: string; threadId?: string }) => invoke("ui.setActiveView", req),
   pinArtifact: (req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }) =>
     invoke("artifacts.pin", req),
   cancelTask: (taskId: string) => invoke("task.cancel", { taskId }),
@@ -114,6 +121,19 @@ const api = {
   getLanguage: () => invoke("settings.getLanguage"),
   openApproval: (requestId: string) => invoke("approval.open", { requestId }),
   openLink: (url: string) => invoke("link.open", { url }),
+  openPagePreview: (req: { path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }) =>
+    invoke("pagePreview.open", req),
+  setPagePreviewBounds: (req: { previewId: string; bounds: { x: number; y: number; width: number; height: number } }) =>
+    invoke("pagePreview.setBounds", req),
+  setPagePreviewVisible: (req: { previewId: string; visible: boolean }) => invoke("pagePreview.setVisible", req),
+  reloadPagePreview: (previewId: string) => invoke("pagePreview.reload", { previewId }),
+  focusPagePreview: (previewId: string) => invoke("pagePreview.focus", { previewId }),
+  closePagePreview: (previewId: string) => invoke("pagePreview.close", { previewId }),
+  readPageSource: (path: string, spaceId?: string) => invoke("pagePreview.readSource", { path, ...(spaceId ? { spaceId } : {}) }),
+  readPageReport: (path: string, spaceId?: string) => invoke("pagePreview.readReport", { path, ...(spaceId ? { spaceId } : {}) }),
+  openPageInBrowser: (req: { path: string; spaceId?: string; confirmed: true }) => invoke("pagePreview.openInBrowser", req),
+  readPageThumbnail: (path: string, spaceId?: string) =>
+    invoke("pagePreview.readThumbnail", { path, ...(spaceId ? { spaceId } : {}) }),
   onEvent: (listener: (event: unknown) => void): (() => void) => {
     const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
     ipcRenderer.on("ui.event", handler);

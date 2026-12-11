@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { utilityProcess, type UtilityProcess } from "electron";
 import type { ExecutorRequest, ExecutorResponse } from "../shared/executor-protocol.js";
 
-/** Хозяин служебного процесса исполнителя в main: запуск, запросы с ответом, перезапуск после сбоя. */
+/** Host for the executor worker process in main: spawn, request-response, restart on crash. */
 export class ExecutorHost {
   private child: UtilityProcess | undefined;
   private readonly pending = new Map<string, (r: ExecutorResponse) => void>();
@@ -14,8 +14,8 @@ export class ExecutorHost {
   }
 
   start(): void {
-    // Без сети и без переменных окружения main (токен туда не попадает ни в каком виде).
-    // Предел памяти кучи: тяжёлый или вредоносный документ роняет только исполнитель, main его перезапускает.
+    // No network access and no main environment variables (tokens never leak there in any form).
+    // Heap memory limit: a heavy or malicious document only crashes the executor; main restarts it.
     const child = utilityProcess.fork(this.entry, [], { serviceName: "megabrain-executor", env: {}, stdio: "inherit", execArgv: ["--max-old-space-size=1024"] });
     child.on("message", (m: ExecutorResponse) => {
       const done = this.pending.get(m.id);
@@ -25,7 +25,7 @@ export class ExecutorHost {
       }
     });
     child.on("exit", () => {
-      // Сбой парсера не роняет main: все ожидающие получают ошибку, процесс запускается заново.
+      // Parser crash does not take down main: all pending callers receive an error and the process respawns.
       for (const [id, done] of this.pending) done({ kind: "result", id, ok: false, error: { code: "failed", message: "executor crashed" } });
       this.pending.clear();
       if (this.child === child) {

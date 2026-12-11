@@ -17,7 +17,7 @@ describe("IPC: фиксированный набор и проверка выз�
     expect(() => validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "" }])).toThrow(IpcValidationError);
     expect(() => validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "hi", deviceId: "x" }])).toThrow(IpcValidationError);
     expect(() => validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "hi" }, "extra"])).toThrow(IpcValidationError);
-    // Путь строкой из renderer'а не принимается: папку выбирает пользователь в диалоге main.
+    // A string path from the renderer is not accepted: the user selects the folder via a main dialog.
     expect(() => validateInvoke(MAIN_INVOKE, "roots.pick", ["/home/user"])).toThrow(IpcValidationError);
     expect(() => validateInvoke(MAIN_INVOKE, "link.open", [{ url: "not a url" }])).toThrow(IpcValidationError);
     expect(validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "привет" }])).toEqual([{ text: "привет" }]);
@@ -82,5 +82,66 @@ describe("IPC: фиксированный набор и проверка выз�
     expect(() => validateInvoke(MAIN_INVOKE, "spaces.create", [{ title: "Команда", token: "leak" }])).toThrow(IpcValidationError);
     expect(() => validateInvoke(MAIN_INVOKE, "threads.create", [{ spaceId: "spc_01", title: "Тред", role: "owner" }])).toThrow(IpcValidationError);
     expect(() => validateInvoke(MAIN_INVOKE, "artifacts.pin", [{ spaceId: "spc_01", path: "artifacts/a.md", pinned: true, extra: 1 }])).toThrow(IpcValidationError);
+  });
+
+  it("html-page-preview: Отклонение недопустимого пути, координат, флага подтверждения или лишних полей", () => {
+    const validSha = "a".repeat(64);
+    expect(
+      validateInvoke(MAIN_INVOKE, "pagePreview.open", [
+        { path: "artifacts/r/deck.html", spaceId: "spc_01", expectedSha256: validSha, reportPath: "artifacts/r/deck.report.json" },
+      ]),
+    ).toEqual([{ path: "artifacts/r/deck.html", spaceId: "spc_01", expectedSha256: validSha, reportPath: "artifacts/r/deck.report.json" }]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "pagePreview.setBounds", [{ previewId: "p-0123456789abcdef", bounds: { x: 400, y: 60, width: 800, height: 600 } }]),
+    ).toEqual([{ previewId: "p-0123456789abcdef", bounds: { x: 400, y: 60, width: 800, height: 600 } }]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.setVisible", [{ previewId: "p-0123456789abcdef", visible: false }])).toEqual([
+      { previewId: "p-0123456789abcdef", visible: false },
+    ]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.reload", [{ previewId: "p-0123456789abcdef" }])).toEqual([{ previewId: "p-0123456789abcdef" }]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.focus", [{ previewId: "p-0123456789abcdef" }])).toEqual([{ previewId: "p-0123456789abcdef" }]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.close", [{ previewId: "p-0123456789abcdef" }])).toEqual([{ previewId: "p-0123456789abcdef" }]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.readSource", [{ path: "docs/draft.html" }])).toEqual([{ path: "docs/draft.html" }]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.readReport", [{ path: "artifacts/r/deck.report.json" }])).toEqual([
+      { path: "artifacts/r/deck.report.json" },
+    ]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.openInBrowser", [{ path: "artifacts/r/deck.html", confirmed: true }])).toEqual([
+      { path: "artifacts/r/deck.html", confirmed: true },
+    ]);
+    expect(validateInvoke(MAIN_INVOKE, "pagePreview.readThumbnail", [{ path: "artifacts/r/thumb.png", spaceId: "spc_01" }])).toEqual([
+      { path: "artifacts/r/thumb.png", spaceId: "spc_01" },
+    ]);
+
+    // Invalid paths (.derived/, .., ., absolute)
+    for (const badPath of [".derived/artifacts/a.html", "artifacts/../secret.html", "docs/./a.html", "/etc/passwd"]) {
+      expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.open", [{ path: badPath }])).toThrow(IpcValidationError);
+      expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.readSource", [{ path: badPath }])).toThrow(IpcValidationError);
+      expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.readReport", [{ path: badPath }])).toThrow(IpcValidationError);
+      expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.openInBrowser", [{ path: badPath, confirmed: true }])).toThrow(IpcValidationError);
+      expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.readThumbnail", [{ path: badPath }])).toThrow(IpcValidationError);
+    }
+
+    // Negative / invalid bounds
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "pagePreview.setBounds", [{ previewId: "p-1", bounds: { x: 0, y: 0, width: -10, height: 100 } }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "pagePreview.setBounds", [{ previewId: "p-1", bounds: { x: -1, y: 0, width: 100, height: 100 } }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "pagePreview.setBounds", [{ previewId: "p-1", bounds: { x: 0, y: 0, width: Number.NaN, height: 100 } }]),
+    ).toThrow(IpcValidationError);
+
+    // confirmed: false or missing on openInBrowser
+    expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.openInBrowser", [{ path: "artifacts/r/deck.html", confirmed: false }])).toThrow(
+      IpcValidationError,
+    );
+    expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.openInBrowser", [{ path: "artifacts/r/deck.html" }])).toThrow(IpcValidationError);
+
+    // Extra properties rejected by .strict()
+    expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.open", [{ path: "artifacts/r/deck.html", extra: true }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "pagePreview.setVisible", [{ previewId: "p-1", visible: true, extra: 1 }])).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "pagePreview.openInBrowser", [{ path: "artifacts/r/deck.html", confirmed: true, extra: 1 }]),
+    ).toThrow(IpcValidationError);
   });
 });

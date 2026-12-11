@@ -1,9 +1,18 @@
 /**
- * Модель ленты диалога: одна и та же в main (снимок для интерфейса) и в renderer (применение событий).
- * Без Node.js и Electron. Состояние определяет сервер (спека `conversation`), локальны только статусы
- * отправки собственных реплик.
+ * Conversation feed model: shared between main (UI snapshot) and renderer (applying events).
+ * Free of Node.js and Electron. State is server-authoritative (spec `conversation`); only the send status
+ * of local user messages is client-side.
  */
 import type { ApprovalRequest, StreamEvent, StreamSnapshot, TaskUpdate } from "@megabrain/contracts";
+import {
+  isHtmlPath,
+  PAGE_PROGRESS_STEPS,
+  type PageProgressChecks,
+  type PageProgressEvent,
+  type PageProgressPhase,
+  type PageProgressReview,
+  type PageProgressStep,
+} from "./page-agent";
 import type { Artifact } from "./space-files.js";
 import type { MessageAuthor, ThreadMessageEvent } from "./spaces.js";
 
@@ -18,6 +27,7 @@ export type DialogItem =
       readonly attachments?: readonly string[];
       readonly author?: MessageAuthor;
       readonly ts?: string;
+      readonly seq?: number;
     }
   | {
       readonly kind: "assistant";
@@ -26,6 +36,8 @@ export type DialogItem =
       readonly final: boolean;
       readonly author?: MessageAuthor;
       readonly runId?: string;
+      readonly ts?: string;
+      readonly seq?: number;
     }
   | {
       readonly kind: "tool";
@@ -33,14 +45,30 @@ export type DialogItem =
       readonly tool: string;
       readonly summary?: string;
       readonly outcome?: "ok" | "failed" | "denied" | "rejected" | "cancelled";
-      /** Сохранённый агентом артефакт: карточка в ленте. */
+      /** Artifact saved by the agent: card in the feed. */
       readonly artifact?: Artifact;
       readonly author?: MessageAuthor;
       readonly runId?: string;
     }
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "notification"; readonly id: string; readonly title: string; readonly body: string; readonly link?: string }
-  | { readonly kind: "approval"; readonly id: string };
+  | { readonly kind: "approval"; readonly id: string }
+  | {
+      readonly kind: "page_progress";
+      readonly id: string;
+      readonly runId: string;
+      readonly parentRunId: string;
+      readonly phase: PageProgressPhase;
+      readonly completedSteps: readonly PageProgressStep[];
+      readonly iteration: number;
+      readonly maxIterations: number;
+      readonly message?: string;
+      readonly checks?: PageProgressChecks;
+      readonly review?: PageProgressReview;
+      readonly thumbnail?: string;
+      readonly collapsed?: boolean;
+      readonly author?: MessageAuthor;
+    };
 
 export type Approval = Omit<ApprovalRequest, "type" | "cursor"> & {
   readonly outcome?: "approved" | "rejected" | "withdrawn" | "expired";
@@ -56,12 +84,15 @@ export interface DialogState {
   readonly items: readonly DialogItem[];
   readonly tasks: Readonly<Record<string, Task>>;
   readonly approvals: Readonly<Record<string, Approval>>;
+  readonly lastReadSeq?: number;
+  readonly otherReadWatermark?: number;
 }
 
-/** События ленты: события потока шлюза, снимок и локальные статусы реплик. */
+/** Feed events: gateway stream events, snapshots, and local message statuses. */
 export type DialogEvent =
   | StreamEvent
   | ThreadMessageEvent
+  | PageProgressEvent
   | StreamSnapshot
   | {
       readonly type: "local.user";
@@ -70,8 +101,10 @@ export type DialogEvent =
       readonly status: UserMessageStatus;
       readonly attachments?: readonly string[];
       readonly author?: MessageAuthor;
+      readonly ts?: string;
     }
-  | { readonly type: "local.status"; readonly id: string; readonly status: UserMessageStatus };
+  | { readonly type: "local.status"; readonly id: string; readonly status: UserMessageStatus }
+  | { readonly type: "local.watermark"; readonly lastReadSeq?: number; readonly otherReadWatermark?: number };
 
 export const emptyDialog = (): DialogState => ({ items: [], tasks: {}, approvals: {} });
 
@@ -83,6 +116,21 @@ function upsert(items: readonly DialogItem[], kind: DialogItem["kind"], id: stri
   const copy = [...items];
   copy[i] = make(items[i]);
   return copy;
+}
+
+function computeCompletedSteps(
+  prev: Extract<DialogItem, { kind: "page_progress" }> | undefined,
+  phase: PageProgressPhase,
+  iteration: number,
+): readonly PageProgressStep[] {
+  if (phase === "done") return [...PAGE_PROGRESS_STEPS];
+  const newIteration = prev !== undefined && iteration > prev.iteration;
+  const stepIdx = (PAGE_PROGRESS_STEPS as readonly string[]).indexOf(phase);
+  if (stepIdx >= 0) {
+    return PAGE_PROGRESS_STEPS.slice(0, stepIdx);
+  }
+  if (newIteration) return ["analyze", "plan"];
+  return prev?.completedSteps ?? [];
 }
 
 export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
@@ -100,21 +148,35 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           status: e.status,
           ...(e.attachments?.length ? { attachments: e.attachments } : {}),
           ...(e.author ? { author: e.author } : {}),
+          ...(e.ts ? { ts: e.ts } : {}),
         })),
       };
     case "local.status":
       return { ...s, items: s.items.map((x) => (x.kind === "user" && x.id === e.id ? { ...x, status: e.status } : x)) };
+    case "local.watermark":
+      return {
+        ...s,
+        ...(e.lastReadSeq !== undefined ? { lastReadSeq: Math.max(s.lastReadSeq ?? 0, e.lastReadSeq) } : {}),
+        ...(e.otherReadWatermark !== undefined ? { otherReadWatermark: Math.max(s.otherReadWatermark ?? 0, e.otherReadWatermark) } : {}),
+      };
     case "thread.message":
       return {
         ...s,
-        items: upsert(s.items, "user", e.messageId, () => ({
-          kind: "user",
-          id: e.messageId,
-          text: e.text,
-          status: "sent",
-          author: e.author,
-          ...(e.attachments?.length ? { attachments: e.attachments } : {}),
-        })),
+        items: upsert(s.items, "user", e.messageId, (p) => {
+          const prev = p as Extract<DialogItem, { kind: "user" }> | undefined;
+          const seq = e.seq ?? prev?.seq;
+          const ts = e.ts ?? prev?.ts;
+          return {
+            kind: "user",
+            id: e.messageId,
+            text: e.text,
+            status: "sent",
+            author: e.author,
+            ...(e.attachments?.length ? { attachments: e.attachments } : {}),
+            ...(ts ? { ts } : {}),
+            ...(seq ? { seq } : {}),
+          };
+        }),
       };
     case "assistant.delta": {
       const author = authorOf(e);
@@ -123,7 +185,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         ...s,
         items: upsert(s.items, "assistant", e.responseId, (p) => {
           const prev = p as Extract<DialogItem, { kind: "assistant" }> | undefined;
-          // Окончательный ответ уже пришёл — запоздавшие фрагменты его не портят.
+          // Final response has already arrived — late chunks must not corrupt it.
           if (prev?.final) return prev;
           const nextAuthor = author ?? prev?.author;
           const nextRunId = runId ?? prev?.runId;
@@ -141,7 +203,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
     case "assistant.reset": {
       const author = authorOf(e);
       const runId = runIdOf(e);
-      // Сервер повторил вызов модели: накопленный текст убирается, фрагменты придут заново.
+      // Server retried the model call: accumulated text is cleared and chunks will arrive anew.
       return {
         ...s,
         items: upsert(s.items, "assistant", e.responseId, (p) => {
@@ -162,6 +224,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
     case "assistant.message": {
       const author = authorOf(e);
       const runId = runIdOf(e);
+      const ext = e as { seq?: number; ts?: string };
       const hasExact = s.items.some((x) => x.kind === "assistant" && x.id === e.responseId);
       if (!hasExact && runId) {
         const matchIdx = s.items.findLastIndex(
@@ -179,6 +242,8 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
             final: true,
             ...(nextAuthor ? { author: nextAuthor } : {}),
             runId,
+            ...(ext.ts ? { ts: ext.ts } : {}),
+            ...(ext.seq ? { seq: ext.seq } : {}),
           };
           return { ...s, items: copy };
         }
@@ -189,6 +254,8 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           const prev = p as Extract<DialogItem, { kind: "assistant" }> | undefined;
           const nextAuthor = author ?? prev?.author;
           const nextRunId = runId ?? prev?.runId;
+          const nextTs = ext.ts ?? prev?.ts;
+          const nextSeq = ext.seq ?? prev?.seq;
           return {
             kind: "assistant",
             id: e.responseId,
@@ -196,6 +263,8 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
             final: true,
             ...(nextAuthor ? { author: nextAuthor } : {}),
             ...(nextRunId ? { runId: nextRunId } : {}),
+            ...(nextTs ? { ts: nextTs } : {}),
+            ...(nextSeq ? { seq: nextSeq } : {}),
           };
         }),
       };
@@ -215,25 +284,74 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         })),
       };
     }
+    case "page.progress": {
+      const thumb = typeof e.thumbnail === "string" ? e.thumbnail : e.thumbnail?.path;
+      const hasMatchingArtifact =
+        e.phase === "done" &&
+        s.items.some(
+          (x) =>
+            x.kind === "tool" &&
+            x.outcome === "ok" &&
+            x.artifact !== undefined &&
+            (x.artifact.page !== undefined || isHtmlPath(x.artifact.path)) &&
+            (!x.runId || x.runId === e.runId || x.runId === e.parentRunId),
+        );
+      return {
+        ...s,
+        items: upsert(s.items, "page_progress", e.runId, (p) => {
+          const prev = p as Extract<DialogItem, { kind: "page_progress" }> | undefined;
+          const newIter = prev !== undefined && e.iteration > prev.iteration;
+          const completedSteps = computeCompletedSteps(prev, e.phase, e.iteration);
+          const nextMessage = e.message !== undefined ? e.message : newIter ? undefined : prev?.message;
+          const nextChecks = e.checks ?? (newIter ? undefined : prev?.checks);
+          const nextReview = e.review ?? (newIter ? undefined : prev?.review);
+          const nextThumb = thumb ?? prev?.thumbnail;
+          const nextAuthor = e.author ?? prev?.author;
+          const nextCollapsed = e.phase === "failed" ? false : hasMatchingArtifact ? true : prev?.collapsed;
+          return {
+            kind: "page_progress",
+            id: e.runId,
+            runId: e.runId,
+            parentRunId: e.parentRunId,
+            phase: e.phase,
+            completedSteps,
+            iteration: e.iteration,
+            maxIterations: e.maxIterations,
+            ...(nextMessage !== undefined ? { message: nextMessage } : {}),
+            ...(nextChecks !== undefined ? { checks: nextChecks } : {}),
+            ...(nextReview !== undefined ? { review: nextReview } : {}),
+            ...(nextThumb !== undefined ? { thumbnail: nextThumb } : {}),
+            ...(nextCollapsed !== undefined ? { collapsed: nextCollapsed } : {}),
+            ...(nextAuthor !== undefined ? { author: nextAuthor } : {}),
+          };
+        }),
+      };
+    }
     case "tool.finished": {
       const artifact = (e as { artifact?: Artifact }).artifact;
       const author = authorOf(e);
       const runId = runIdOf(e);
-      return {
-        ...s,
-        items: upsert(s.items, "tool", e.toolCallId, (p) => {
-          const prev = p as Extract<DialogItem, { kind: "tool" }> | undefined;
-          const nextAuthor = author ?? prev?.author;
-          const nextRunId = runId ?? prev?.runId;
-          return {
-            ...(prev ?? { kind: "tool", id: e.toolCallId, tool: e.tool }),
-            outcome: e.outcome,
-            ...(artifact ? { artifact } : {}),
-            ...(nextAuthor ? { author: nextAuthor } : {}),
-            ...(nextRunId ? { runId: nextRunId } : {}),
-          };
-        }),
-      };
+      let nextItems = upsert(s.items, "tool", e.toolCallId, (p) => {
+        const prev = p as Extract<DialogItem, { kind: "tool" }> | undefined;
+        const nextAuthor = author ?? prev?.author;
+        const nextRunId = runId ?? prev?.runId;
+        return {
+          ...(prev ?? { kind: "tool", id: e.toolCallId, tool: e.tool }),
+          outcome: e.outcome,
+          ...(artifact ? { artifact } : {}),
+          ...(nextAuthor ? { author: nextAuthor } : {}),
+          ...(nextRunId ? { runId: nextRunId } : {}),
+        };
+      });
+      if (e.outcome === "ok" && artifact && (artifact.page || isHtmlPath(artifact.path))) {
+        nextItems = nextItems.map((x) => {
+          if (x.kind !== "page_progress" || x.phase === "failed") return x;
+          const matchesRun = !runId || x.runId === runId || x.parentRunId === runId;
+          if (x.phase === "done" || matchesRun) return { ...x, collapsed: true };
+          return x;
+        });
+      }
+      return { ...s, items: nextItems };
     }
     case "approval.request": {
       const { type: _t, cursor: _c, ...a } = e;
@@ -261,9 +379,10 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         })),
       };
     case "stream.snapshot": {
-      // Снимок заменяет показанный диалог, ожидающие согласования и статусы задач (спека «Получен снимок диалога»).
+      // Snapshot replaces the displayed conversation, pending approvals, and task statuses (spec "Conversation snapshot received").
+      const snapExt = e as { lastReadSeq?: number; otherReadWatermark?: number };
       const items: DialogItem[] = e.messages.map((m) => {
-        const ext = m as { attachments?: string[]; author?: MessageAuthor; runId?: string; ts?: string };
+        const ext = m as { attachments?: string[]; author?: MessageAuthor; runId?: string; ts?: string; seq?: number };
         return m.role === "user"
           ? {
               kind: "user",
@@ -273,6 +392,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
               ...(ext.attachments ? { attachments: ext.attachments } : {}),
               ...(ext.author ? { author: ext.author } : {}),
               ...(ext.ts ? { ts: ext.ts } : {}),
+              ...(ext.seq ? { seq: ext.seq } : {}),
             }
           : {
               kind: "assistant",
@@ -281,6 +401,8 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
               final: true,
               ...(ext.author ? { author: ext.author } : {}),
               ...(ext.runId ? { runId: ext.runId } : {}),
+              ...(ext.ts ? { ts: ext.ts } : {}),
+              ...(ext.seq ? { seq: ext.seq } : {}),
             };
       });
       const approvals: Record<string, Approval> = {};
@@ -293,10 +415,16 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         tasks[t.taskId] = t;
         items.push({ kind: "task", id: t.taskId });
       }
-      return { items, tasks, approvals };
+      return {
+        items,
+        tasks,
+        approvals,
+        ...(snapExt.lastReadSeq !== undefined ? { lastReadSeq: snapExt.lastReadSeq } : {}),
+        ...(snapExt.otherReadWatermark !== undefined ? { otherReadWatermark: snapExt.otherReadWatermark } : {}),
+      };
     }
   }
 }
 
-/** Ожидающие решения запросы согласования. */
+/** Approval requests awaiting a decision. */
 export const pendingApprovals = (s: DialogState): Approval[] => Object.values(s.approvals).filter((a) => a.outcome === undefined);
