@@ -4,11 +4,16 @@
  * event stream with cursors and snapshot, targeted `device.call`, session revocation and expiration, on-demand disconnect.
  * Logs received client messages.
  */
+import { createHash } from "node:crypto";
+import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { generate } from "selfsigned";
 import { WebSocketServer, type WebSocket } from "ws";
 import { parseClientMessage, ServerMessage, type ClientMessage, type DeviceCall, type StreamEvent, type StreamEventDraft, type StreamSnapshot } from "@megabrain/contracts";
+import type { ShownMessage } from "../../src/shared/conversations.js";
+import type { SearchContextMessage, SearchHit, SearchHitKind, SearchTotalByCategory } from "../../src/shared/search.js";
+import type { SpaceFile } from "../../src/shared/space-files.js";
 
 export interface MockSession {
   readonly userId: string;
@@ -30,6 +35,46 @@ interface Conn {
   deviceId?: string;
   resumed: boolean;
   readonly subscriptions: Set<string>;
+}
+
+export interface MockSearchContextEntry {
+  readonly scope: "personal" | "space";
+  readonly spaceId?: string;
+  readonly conversationId?: string;
+  readonly threadId?: string;
+  readonly focusMessageId: string;
+  readonly messages: readonly SearchContextMessage[];
+  readonly hasOlder: boolean;
+  readonly hasNewer: boolean;
+}
+
+export interface MockSearchConfig {
+  hits?: readonly SearchHit[];
+  contexts?: readonly MockSearchContextEntry[];
+  delayMs?: number | ((req: Record<string, unknown>) => number);
+  error?: { code: string; message: string } | ((req: Record<string, unknown>) => { code: string; message: string } | undefined);
+}
+
+export interface MockConversationsConfig {
+  currentId?: string;
+  conversations?: ReadonlyArray<{ id: string; title: string; updatedAt: string; messageCount: number; messages: readonly ShownMessage[] }>;
+  switchConflict?: boolean | ((conversationId?: string) => boolean);
+}
+
+export interface MockStoredFile {
+  readonly path: string;
+  readonly spaceId?: string;
+  readonly bytes: Uint8Array;
+  readonly sha256: string;
+  readonly mediaType: string;
+  readonly createdAt: string;
+  readonly author: { readonly user: string; readonly agent?: string; readonly runId?: string };
+}
+
+export interface MockFilesConfig {
+  readonly enabled: boolean;
+  /** Space IDs where writes are rejected with `forbidden` (e.g., viewer role). */
+  readonly readonlySpaceIds?: readonly string[];
 }
 
 export interface MockGateway {
@@ -72,6 +117,16 @@ export interface MockGateway {
   onUserMessage?: (userId: string, m: Extract<ClientMessage, { type: "user.message" }>) => void;
   /** Raw message handler (for space/thread RPC and thread messages). */
   onRawMessage?: (sender: { userId: string; connectionId: number }, m: Record<string, unknown>, reply: (payload: Record<string, unknown>) => void) => void;
+  /** Configure built-in `search.query` and `search.context` responses. */
+  configureSearch(cfg: MockSearchConfig | null): void;
+  /** Configure built-in `conversations.*` responses (including `conflict` on `conversations.switch`). */
+  configureConversations(cfg: MockConversationsConfig | null): void;
+  /** Enable built-in in-memory binary file store for `files.*` (`encoding: "base64"`, `expectedSha256` -> `conflict`). */
+  configureFiles(cfg: MockFilesConfig | null): Promise<void>;
+  /** Seed or overwrite a file in the built-in mock file store. */
+  putFile(path: string, content: Uint8Array | string, opts?: { spaceId?: string; mediaType?: string; author?: { user: string; agent?: string } }): MockStoredFile;
+  /** Read a file from the built-in mock file store. */
+  getFile(path: string, spaceId?: string): MockStoredFile | undefined;
 }
 
 const sendChecked = (ws: WebSocket, m: unknown) => {
@@ -98,8 +153,48 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
   const retain = new Map<string, { from: number; snapshot: Omit<StreamSnapshot, "type" | "cursor"> }>();
   const conns = new Set<Conn>();
   const received: Received[] = [];
+  let searchCfg: MockSearchConfig | null = null;
+  let convCfg: MockConversationsConfig | null = null;
+  let filesCfg: MockFilesConfig | null = null;
+  const fileStore = new Map<string, MockStoredFile>();
+  let fileHttpServer: HttpServer | null = null;
+  let fileHttpPort = 0;
   let seq = 0;
   let nextConn = 1;
+
+  const fileStoreKey = (path: string, spaceId?: string) => `${spaceId ?? ""}\0${path}`;
+  const toSpaceFile = (f: MockStoredFile): SpaceFile => ({
+    path: f.path,
+    size: f.bytes.byteLength,
+    mediaType: f.mediaType,
+    createdAt: f.createdAt,
+    sha256: f.sha256,
+    author: f.author,
+  });
+  const ensureFileHttpServer = async () => {
+    if (fileHttpServer) return;
+    fileHttpServer = createHttpServer((req, res) => {
+      const u = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (u.pathname !== "/download") {
+        res.writeHead(404).end();
+        return;
+      }
+      const path = u.searchParams.get("path") ?? "";
+      const spaceId = u.searchParams.get("spaceId") || undefined;
+      const stored = fileStore.get(fileStoreKey(path, spaceId));
+      if (!stored) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": stored.mediaType,
+        "content-length": String(stored.bytes.byteLength),
+      });
+      res.end(Buffer.from(stored.bytes));
+    });
+    await new Promise<void>((r) => fileHttpServer!.listen(0, "127.0.0.1", r));
+    fileHttpPort = (fileHttpServer.address() as AddressInfo).port;
+  };
 
   const streamOf = (u: string) => {
     let s = streams.get(u);
@@ -107,7 +202,11 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
     return s;
   };
 
-  const wss = new WebSocketServer({ noServer: true, handleProtocols: (p) => (p.has("megabrain.v1") ? "megabrain.v1" : false) });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 20 * 1024 * 1024,
+    handleProtocols: (p) => (p.has("megabrain.v1") ? "megabrain.v1" : false),
+  });
   let server: Server;
   let port = opts.port ?? 0;
 
@@ -122,12 +221,39 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
       t === "threads.list" ||
       t === "threads.create" ||
       t === "threads.read" ||
+      t === "threads.delete" ||
+      t === "threads.mark_read" ||
+      t === "threads.readers" ||
+      t === "threads.notify_mode" ||
+      t === "spaces.unread.sync" ||
       t === "artifacts.pin" ||
-      (typeof t === "string" && t.startsWith("files."))
+      t === "search.query" ||
+      t === "search.context" ||
+      (typeof t === "string" && (t.startsWith("files.") || t.startsWith("conversations.")))
     ) {
       return true;
     }
     return "spaceId" in m || "threadId" in m || "streamKey" in m;
+  };
+  const computeTotalByCategory = (hits: readonly SearchHit[]): SearchTotalByCategory => {
+    let spaces = 0;
+    let chats = 0;
+    let threads = 0;
+    let files = 0;
+    for (const h of hits) {
+      if (h.kind === "space") spaces += 1;
+      else if (h.kind === "conversation" || h.kind === "personal_message") chats += 1;
+      else if (h.kind === "thread" || h.kind === "thread_message") threads += 1;
+      else if (h.kind === "file") files += 1;
+    }
+    return { spaces, chats, threads, files };
+  };
+  const replyLater = (ws: WebSocket, payload: Record<string, unknown>, delayMs: number) => {
+    const send = () => {
+      if (ws.readyState === ws.OPEN) sendRaw(ws, payload);
+    };
+    if (delayMs > 0) setTimeout(send, delayMs);
+    else send();
   };
   const threadStoreKey = (spaceId: string, threadId: string) => `thread:${spaceId}:${threadId}`;
   const threadSubKey = (spaceId: string, threadId: string) => `${spaceId}:${threadId}`;
@@ -168,6 +294,177 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
         c.subscriptions.delete(threadSubKey(rawObj.spaceId, rawObj.threadId));
       } else if (type === "user.message") {
         mock.onUserMessage?.(c.session.userId, rawObj as never);
+      } else if (type === "search.query" && searchCfg) {
+        const requestId = typeof rawObj.requestId === "string" ? rawObj.requestId : "s-0";
+        const delayMs = typeof searchCfg.delayMs === "function" ? searchCfg.delayMs(rawObj) : (searchCfg.delayMs ?? 0);
+        const err = typeof searchCfg.error === "function" ? searchCfg.error(rawObj) : searchCfg.error;
+        if (err) {
+          replyLater(c.ws, { type: "error", code: err.code, message: err.message, ref: requestId }, delayMs);
+        } else {
+          const q = typeof rawObj.query === "string" ? rawObj.query.trim() : "";
+          const qLower = q.toLowerCase();
+          const spaceIdFilter = typeof rawObj.spaceId === "string" ? rawObj.spaceId : undefined;
+          const typesFilter = Array.isArray(rawObj.types) ? new Set(rawObj.types as SearchHitKind[]) : null;
+          const limit = typeof rawObj.limit === "number" ? rawObj.limit : 20;
+          const offset = typeof rawObj.offset === "number" ? rawObj.offset : 0;
+          const baseMatched = (searchCfg.hits ?? []).filter((h) => {
+            if (spaceIdFilter && h.spaceId !== spaceIdFilter) return false;
+            if (!qLower) return true;
+            const hay = `${h.title} ${h.snippet} ${h.filePath ?? ""} ${h.spaceTitle ?? ""} ${h.threadTitle ?? ""} ${h.conversationTitle ?? ""}`.toLowerCase();
+            return hay.includes(qLower);
+          });
+          const totalByCategory = computeTotalByCategory(baseMatched);
+          const typed = typesFilter ? baseMatched.filter((h) => typesFilter.has(h.kind)) : baseMatched;
+          const page = typed.slice(offset, offset + limit);
+          replyLater(
+            c.ws,
+            {
+              type: "search.results",
+              requestId,
+              query: q,
+              totalByCategory,
+              hits: page,
+              hasMore: offset + page.length < typed.length,
+            },
+            delayMs,
+          );
+        }
+      } else if (type === "search.context" && searchCfg) {
+        const requestId = typeof rawObj.requestId === "string" ? rawObj.requestId : "s-0";
+        const delayMs = typeof searchCfg.delayMs === "function" ? searchCfg.delayMs(rawObj) : (searchCfg.delayMs ?? 0);
+        const err = typeof searchCfg.error === "function" ? searchCfg.error(rawObj) : searchCfg.error;
+        if (err) {
+          replyLater(c.ws, { type: "error", code: err.code, message: err.message, ref: requestId }, delayMs);
+        } else {
+          const scope = rawObj.scope === "space" ? "space" : "personal";
+          const msgId = typeof rawObj.messageId === "string" ? rawObj.messageId : "";
+          const found = (searchCfg.contexts ?? []).find(
+            (e) =>
+              e.scope === scope &&
+              e.focusMessageId === msgId &&
+              (scope === "space" ? e.spaceId === rawObj.spaceId && e.threadId === rawObj.threadId : e.conversationId === rawObj.conversationId),
+          );
+          if (!found) {
+            replyLater(c.ws, { type: "error", code: "not_found", message: "context message not found", ref: requestId }, delayMs);
+          } else {
+            replyLater(
+              c.ws,
+              {
+                type: "search.context.result",
+                requestId,
+                scope: found.scope,
+                ...(found.spaceId ? { spaceId: found.spaceId } : {}),
+                ...(found.conversationId ? { conversationId: found.conversationId } : {}),
+                ...(found.threadId ? { threadId: found.threadId } : {}),
+                focusMessageId: found.focusMessageId,
+                messages: found.messages,
+                hasOlder: found.hasOlder,
+                hasNewer: found.hasNewer,
+              },
+              delayMs,
+            );
+          }
+        }
+      } else if (type === "conversations.list" && convCfg) {
+        const requestId = typeof rawObj.requestId === "string" ? rawObj.requestId : "c-0";
+        const list = convCfg.conversations ?? [];
+        sendRaw(c.ws, {
+          type: "conversations.listing",
+          requestId,
+          currentId: convCfg.currentId ?? list[0]?.id ?? "conv-default",
+          conversations: list.map(({ id, title, updatedAt, messageCount }) => ({ id, title, updatedAt, messageCount })),
+        });
+      } else if (type === "conversations.read" && convCfg) {
+        const requestId = typeof rawObj.requestId === "string" ? rawObj.requestId : "c-0";
+        const cid = typeof rawObj.conversationId === "string" ? rawObj.conversationId : "";
+        const found = (convCfg.conversations ?? []).find((x) => x.id === cid);
+        if (!found) {
+          sendRaw(c.ws, { type: "error", code: "not_found", message: "conversation not found", ref: requestId });
+        } else {
+          sendRaw(c.ws, { type: "conversations.transcript", requestId, conversationId: found.id, messages: found.messages });
+        }
+      } else if (type === "conversations.switch" && convCfg) {
+        const requestId = typeof rawObj.requestId === "string" ? rawObj.requestId : "c-0";
+        const cid = typeof rawObj.conversationId === "string" ? rawObj.conversationId : undefined;
+        const conflict = typeof convCfg.switchConflict === "function" ? convCfg.switchConflict(cid) : Boolean(convCfg.switchConflict);
+        if (conflict) {
+          sendRaw(c.ws, { type: "error", code: "conflict", message: "active run in progress", ref: requestId });
+        } else {
+          const list = convCfg.conversations ?? [];
+          const found = cid ? list.find((x) => x.id === cid) : list[0];
+          if (cid && !found) {
+            sendRaw(c.ws, { type: "error", code: "not_found", message: "conversation not found", ref: requestId });
+          } else {
+            const targetId = found?.id ?? cid ?? "conv-new";
+            convCfg = { ...convCfg, currentId: targetId };
+            sendRaw(c.ws, { type: "conversations.switched", requestId, conversationId: targetId, messages: found?.messages ?? [] });
+          }
+        }
+      } else if (filesCfg?.enabled && typeof type === "string" && type.startsWith("files.")) {
+        const requestId = typeof rawObj.requestId === "string" ? rawObj.requestId : "f-0";
+        const spaceId = typeof rawObj.spaceId === "string" ? rawObj.spaceId : undefined;
+        if (type === "files.list") {
+          const prefix = typeof rawObj.prefix === "string" ? rawObj.prefix : "";
+          const files = [...fileStore.values()]
+            .filter((f) => (f.spaceId ?? undefined) === spaceId && (!prefix || f.path.startsWith(prefix)))
+            .map(toSpaceFile);
+          sendRaw(c.ws, { type: "files.listing", requestId, files });
+        } else if (type === "files.download") {
+          const path = typeof rawObj.path === "string" ? rawObj.path : "";
+          const stored = fileStore.get(fileStoreKey(path, spaceId));
+          if (!stored) {
+            sendRaw(c.ws, { type: "error", code: "not_found", message: "file not found", ref: requestId });
+          } else {
+            const qs = new URLSearchParams({ path, ...(spaceId ? { spaceId } : {}) });
+            sendRaw(c.ws, {
+              type: "files.download.ready",
+              requestId,
+              url: `http://127.0.0.1:${fileHttpPort}/download?${qs.toString()}`,
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            });
+          }
+        } else if (type === "files.write") {
+          const path = typeof rawObj.path === "string" ? rawObj.path : "";
+          const content = typeof rawObj.content === "string" ? rawObj.content : "";
+          const encoding = rawObj.encoding === "base64" ? "base64" : "utf8";
+          const expectedSha256 = typeof rawObj.expectedSha256 === "string" ? rawObj.expectedSha256 : undefined;
+          const mediaType = typeof rawObj.mediaType === "string" ? rawObj.mediaType : "application/octet-stream";
+          if (spaceId && filesCfg.readonlySpaceIds?.includes(spaceId)) {
+            sendRaw(c.ws, { type: "error", code: "forbidden", message: "viewer cannot write files", ref: requestId });
+          } else {
+            const existing = fileStore.get(fileStoreKey(path, spaceId));
+            if (expectedSha256 && (!existing || existing.sha256.toLowerCase() !== expectedSha256.toLowerCase())) {
+              sendRaw(c.ws, {
+                type: "error",
+                code: "conflict",
+                message: existing ? `file was modified concurrently (currentSha256=${existing.sha256})` : "target file does not exist",
+                ref: requestId,
+              });
+            } else {
+              const bytes = encoding === "base64" ? new Uint8Array(Buffer.from(content, "base64")) : new TextEncoder().encode(content);
+              if (bytes.byteLength > 10 * 1024 * 1024) {
+                sendRaw(c.ws, { type: "error", code: "too_large", message: "file exceeds 10 MiB limit", ref: requestId });
+              } else {
+                const sha256 = createHash("sha256").update(bytes).digest("hex");
+                const stored: MockStoredFile = {
+                  path,
+                  ...(spaceId ? { spaceId } : {}),
+                  bytes,
+                  sha256,
+                  mediaType,
+                  createdAt: new Date().toISOString(),
+                  author: { user: c.session.userId },
+                };
+                fileStore.set(fileStoreKey(path, spaceId), stored);
+                sendRaw(c.ws, { type: "files.written", requestId, file: toSpaceFile(stored) });
+              }
+            }
+          }
+        } else if (type === "files.delete") {
+          const path = typeof rawObj.path === "string" ? rawObj.path : "";
+          fileStore.delete(fileStoreKey(path, spaceId));
+          sendRaw(c.ws, { type: "files.deleted", requestId, path });
+        }
       }
       mock.onRawMessage?.({ userId: c.session.userId, connectionId: c.id }, rawObj, (p) => sendRaw(c.ws, p));
       return;
@@ -311,6 +608,10 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
     start: listen,
     async close() {
       await mock.stop().catch(() => undefined);
+      if (fileHttpServer) {
+        await new Promise<void>((r) => fileHttpServer!.close(() => r()));
+        fileHttpServer = null;
+      }
       wss.close();
     },
     async waitFor(type, pred, ms = 5_000) {
@@ -333,6 +634,34 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
         if (Date.now() > deadline) throw new Error(`mock gateway: ${type} not received; got ${received.map((r) => r.message.type).join(",")}`);
         await new Promise((r) => setTimeout(r, 20));
       }
+    },
+    configureSearch(cfg) {
+      searchCfg = cfg;
+    },
+    configureConversations(cfg) {
+      convCfg = cfg;
+    },
+    async configureFiles(cfg) {
+      filesCfg = cfg;
+      if (cfg?.enabled) await ensureFileHttpServer();
+    },
+    putFile(path, content, fOpts) {
+      const bytes = typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const stored: MockStoredFile = {
+        path,
+        ...(fOpts?.spaceId ? { spaceId: fOpts.spaceId } : {}),
+        bytes,
+        sha256,
+        mediaType: fOpts?.mediaType ?? "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        createdAt: new Date().toISOString(),
+        author: fOpts?.author ?? { user: "user:42" },
+      };
+      fileStore.set(fileStoreKey(path, fOpts?.spaceId), stored);
+      return stored;
+    },
+    getFile(path, spaceId) {
+      return fileStore.get(fileStoreKey(path, spaceId));
     },
   };
   return mock;

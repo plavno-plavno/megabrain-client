@@ -78,7 +78,7 @@ export function SpacesNav({
   return (
     <div data-testid="spaces-nav" className="space-y-1.5">
       <div className="flex items-center justify-between px-3">
-        <p className="text-xs text-muted-foreground">{t("Пространства")}</p>
+        <p className="text-xs text-muted-foreground light:font-semibold light:text-foreground">{t("Пространства")}</p>
         <button
           type="button"
           disabled={!canCreate}
@@ -90,19 +90,19 @@ export function SpacesNav({
           data-testid="space-create-btn"
           title={canCreate ? t("Новое пространство") : t("Нет права создавать пространства")}
           aria-label={canCreate ? t("Новое пространство") : t("Нет права создавать пространства")}
-          className="rounded-full p-1 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-white hover:text-black disabled:pointer-events-none disabled:opacity-40"
+          className="rounded-full p-1 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
       </div>
       {!canCreate ? (
-        <p className="px-3 text-[11px] text-muted-foreground/80" data-testid="space-create-hint">
+        <p className="px-3 text-[11px] text-muted-foreground" data-testid="space-create-hint">
           {t("Создание пространств недоступно")}
         </p>
       ) : null}
 
       {spaces.length === 0 ? (
-        <p className="px-3 py-1 text-sm text-muted-foreground/70" data-testid="spaces-empty">
+        <p className="px-3 py-1 text-sm text-muted-foreground" data-testid="spaces-empty">
           {t("Нет пространств")}
         </p>
       ) : (
@@ -120,19 +120,19 @@ export function SpacesNav({
               data-space-id={sp.id}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex h-8 w-full items-center gap-2 rounded-lg px-3 text-start text-sm transition-colors",
-                active ? "bg-accent text-white" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
+                "nav-item nav-entry flex h-8 w-full items-center gap-2 rounded-lg px-3 text-start text-sm transition-colors",
+                active ? "bg-accent text-accent-foreground" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
               )}
             >
-              <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <Users className="h-3.5 w-3.5 shrink-0 dark:text-muted-foreground" />
               <span className={cn("min-w-0 flex-1 truncate", unreadCount > 0 && !active && "font-semibold text-foreground")}>{sp.title}</span>
               {unreadMentions > 0 ? (
-                <span data-testid="space-mentions-badge" className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                <span data-testid="space-mentions-badge" className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-info">
                   @
                 </span>
               ) : null}
               {unreadCount > 0 ? (
-                <span data-testid="space-badge" className="shrink-0 min-w-[18px] rounded-full bg-sky-500 px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums text-white">
+                <span data-testid="space-badge" className="shrink-0 min-w-[18px] rounded-full bg-sky-700 px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums text-white">
                   {unreadCount}
                 </span>
               ) : null}
@@ -157,7 +157,7 @@ export function SpacesNav({
                 required
                 placeholder={t("Например, Отдел продаж")}
                 data-testid="create-space-title"
-                className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-white/40"
+                className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-foreground/40"
               />
             </div>
             <div className="space-y-1.5">
@@ -171,11 +171,11 @@ export function SpacesNav({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={t("Кратко о целях команды (необязательно)")}
                 data-testid="create-space-description"
-                className="w-full resize-none rounded-xl border border-input bg-background p-3 text-sm outline-none focus:border-white/40"
+                className="w-full resize-none rounded-xl border border-input bg-background p-3 text-sm outline-none focus:border-foreground/40"
               />
             </div>
             {error ? (
-              <p className="text-xs text-red-300" data-testid="create-space-error">
+              <p className="text-xs text-danger" data-testid="create-space-error">
                 {error}
               </p>
             ) : null}

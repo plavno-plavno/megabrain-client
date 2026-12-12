@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { approvalApi, type ApprovalView } from "@/lib/api";
+import { useLightTheme } from "@/lib/appearance";
 import { Button } from "@/components/ui/button";
 import { FileUp, ShieldCheck } from "lucide-react";
 import { useT, type T } from "@/lib/i18n";
@@ -10,6 +11,7 @@ const size = (n: number, t: T) => (n < 1024 ? t("{n} Б", { n }) : n < 1024 * 10
 
 /** Approval dialog: actual call arguments, approval scope, single decision. */
 export function ApprovalScreen() {
+  useLightTheme();
   const t = useT();
   const [view, setView] = useState<ApprovalView | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);

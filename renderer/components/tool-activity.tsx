@@ -132,8 +132,8 @@ function deduplicateSteps(tools: readonly ToolDialogItem[], t: T): GroupedStep[]
 
 function StepIcon({ outcome }: { outcome: ToolOutcome }) {
   if (outcome === "running") return <SpiralMark spin className="h-3.5 w-3.5 shrink-0" />;
-  if (outcome === "ok") return <CircleCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />;
-  return <CircleX className="h-3.5 w-3.5 shrink-0 text-red-400" />;
+  if (outcome === "ok") return <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" />;
+  return <CircleX className="h-3.5 w-3.5 shrink-0 text-danger" />;
 }
 
 /** Claude-style single-line live progress indicator collapsing a sequence of background tool calls. */

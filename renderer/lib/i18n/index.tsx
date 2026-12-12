@@ -1,5 +1,6 @@
 "use client";
 
+import "@/lib/zod-csp";
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { DEFAULT_LANGUAGE, fill, isLanguage, LOCALE, translate, type Dict, type Language, type Vars } from "../../../src/shared/i18n";
 import { api, approvalApi } from "@/lib/api";

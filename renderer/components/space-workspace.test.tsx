@@ -114,6 +114,45 @@ describe("SpaceWorkspace", () => {
     await waitFor(() => expect(openThread).toHaveBeenCalledWith({ spaceId: "spc_1", threadId: "th_1" }));
   });
 
+  it("переключает треды в компактном меню, сохраняя текст и адресата каждого черновика", async () => {
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      getSpace: async () => ({ ok: true, value: sampleSpace() }),
+      listThreads: async () => ({
+        ok: true,
+        value: ["Общий", "Продажи"].map((title, i) => ({
+          id: "th_" + i, spaceId: "spc_1", title, updatedAt: "2026-12-10T10:00:00Z", messageCount: 0,
+        })),
+      }),
+      openThread: async ({ spaceId, threadId }) => ({ ok: true, value: { streamKey: spaceStreamKey(spaceId, threadId), dialog: emptyDialog() } }),
+      closeThread: async () => ({ ok: true, value: undefined }),
+    };
+    const props = {
+      spaceId: "spc_1", online: true, dialogs: {}, attachments: [],
+      onThreadLoaded: vi.fn(), onRemoveAttachment: vi.fn(), onSent: vi.fn(),
+    };
+    const { rerender } = render(<SpaceWorkspace {...props} compact />);
+    const picker = await screen.findByRole("combobox", { name: "Треды" });
+    expect(screen.getByTestId("thread-list").closest("[hidden]")).toBeTruthy();
+    const input = screen.getByTestId("thread-input") as HTMLTextAreaElement;
+    expect(input.classList.contains("text-[17px]")).toBe(true);
+    expect(screen.getByTestId("thread-composer").classList.contains("max-w-chat")).toBe(true);
+    fireEvent.change(input, { target: { value: "Мой черновик" } });
+    fireEvent.keyDown(input, { key: "Control" });
+    fireEvent.keyUp(input, { key: "Control" });
+    expect(screen.getByTestId("agent-target-badge")).toBeTruthy();
+    fireEvent.change(picker, { target: { value: "th_1" } });
+    expect(input.value).toBe("");
+    expect(screen.queryByTestId("agent-target-badge")).toBeNull();
+    fireEvent.change(picker, { target: { value: "th_0" } });
+    rerender(<SpaceWorkspace {...props} />);
+    expect(screen.queryByTestId("thread-picker")).toBeNull();
+    expect(screen.getByTestId("thread-list").closest("[hidden]")).toBeNull();
+    expect(screen.getByTestId("thread-title").textContent).toBe("Общий");
+    expect(screen.getByTestId("thread-input")).toBe(input);
+    expect(input.value).toBe("Мой черновик");
+    expect(screen.getByTestId("agent-target-badge")).toBeTruthy();
+  });
+
   it("показывает ошибку при неуспешной загрузке списка тредов", async () => {
     (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
       getSpace: async () => ({ ok: true, value: sampleSpace("editor") }),
@@ -259,5 +298,82 @@ describe("SpaceWorkspace", () => {
 
     await screen.findByTestId("thread-item");
     expect(screen.queryAllByTestId("thread-delete")).toEqual([]);
+  });
+
+  it("workspace-search-ui: Открытие HTML-артефакта пространства в сплит-панели с отчетом проверки", async () => {
+    const openPagePreview = vi.fn(async () => ({
+      ok: true as const,
+      value: { previewId: "p-0123456789abcdef", electronVersion: "45.7.0", sha256: "a".repeat(64), bytes: 2048 },
+    }));
+    const readPageReport = vi.fn(async () => ({
+      ok: true as const,
+      value: { status: "passed" as const, kind: "presentation", build: { electron: "45.7.0" } },
+    }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      getSpace: async () => ({ ok: true, value: sampleSpace("editor") }),
+      listThreads: async () => ({ ok: true, value: [] }),
+      listSpace: async (prefix) => ({
+        ok: true,
+        value:
+          prefix === "artifacts/"
+            ? [
+                {
+                  path: "artifacts/page-builder/r1/deck.html",
+                  size: 2048,
+                  mediaType: "text/html",
+                  createdAt: "2026-12-11T10:00:00Z",
+                  author: { user: "user:1", agent: "page-builder" },
+                },
+                {
+                  path: "artifacts/page-builder/r1/deck.report.json",
+                  size: 512,
+                  mediaType: "application/json",
+                  createdAt: "2026-12-11T10:00:01Z",
+                  author: { user: "user:1", agent: "page-builder" },
+                },
+              ]
+            : [],
+      }),
+      openPagePreview,
+      readPageReport,
+      setPagePreviewBounds: vi.fn(async () => true),
+      setPagePreviewVisible: vi.fn(async () => true),
+      closePagePreview: vi.fn(async () => true),
+      onEvent: () => () => undefined,
+    };
+
+    render(
+      <SpaceWorkspace
+        spaceId="spc_1"
+        online
+        dialogs={{}}
+        attachments={[]}
+        targetFile={{
+          nonce: 7,
+          path: "artifacts/page-builder/r1/deck.html",
+          section: "artifacts/",
+          reportPath: "artifacts/page-builder/r1/deck.report.json",
+          searchQuery: "слайд",
+        }}
+        onThreadLoaded={vi.fn()}
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("space-tab-files").getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(screen.getByTestId("space-section-artifacts").getAttribute("aria-selected")).toBe("true"));
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() =>
+      expect(openPagePreview).toHaveBeenCalledWith({
+        path: "artifacts/page-builder/r1/deck.html",
+        spaceId: "spc_1",
+        reportPath: "artifacts/page-builder/r1/deck.report.json",
+      }),
+    );
+    expect(screen.getByTestId("html-mode-report")).toBeTruthy();
+    expect(await screen.findByTestId("html-status-badge")).toBeTruthy();
   });
 });

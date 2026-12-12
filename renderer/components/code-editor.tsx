@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
@@ -13,7 +13,7 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching, foldGutter, indentOnInput, syntaxHighlighting } from "@codemirror/language";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { highlightSelectionMatches, search, searchKeymap, SearchQuery, setSearchQuery } from "@codemirror/search";
 import { classHighlighter } from "@lezer/highlight";
 import { css } from "@codemirror/lang-css";
 import { html } from "@codemirror/lang-html";
@@ -78,10 +78,10 @@ export function languageForPath(path: string): EditorLanguage {
 }
 
 /**
- * Static dark theme and `.tok-*` colors for `classHighlighter`.
+ * The shadow root inherits color-scheme and the application palette, so a theme switch keeps the editor state.
  * Mounted into `ShadowRoot.adoptedStyleSheets` (in browser) without inline `<style>` under strict CSP `style-src 'self'`.
  */
-const DARK_EDITOR_THEME = EditorView.theme(
+const EDITOR_THEME = EditorView.theme(
   {
     ":host": {
       display: "block",
@@ -90,8 +90,8 @@ const DARK_EDITOR_THEME = EditorView.theme(
     },
     "&": {
       height: "100%",
-      color: "#f5f5f5",
-      backgroundColor: "#0a0a0a",
+      color: "var(--foreground)",
+      backgroundColor: "var(--background)",
       fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
       fontSize: "13px",
       lineHeight: "1.6",
@@ -103,26 +103,26 @@ const DARK_EDITOR_THEME = EditorView.theme(
     },
     ".cm-content": {
       padding: "12px 0",
-      caretColor: "#38bdf8",
+      caretColor: "light-dark(#0369a1, #38bdf8)",
     },
     ".cm-line": {
       padding: "0 16px",
     },
     ".cm-gutters": {
-      backgroundColor: "#0f0f10",
-      color: "#6b7280",
-      borderRight: "1px solid #242424",
+      backgroundColor: "var(--sidebar)",
+      color: "var(--muted-foreground)",
+      borderRight: "1px solid var(--border)",
       userSelect: "none",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "#18181b",
-      color: "#e5e7eb",
+      backgroundColor: "var(--accent)",
+      color: "var(--foreground)",
     },
     ".cm-activeLine": {
-      backgroundColor: "rgba(255, 255, 255, 0.04)",
+      backgroundColor: "color-mix(in srgb, var(--foreground) 4%, transparent)",
     },
     "&.cm-focused .cm-cursor": {
-      borderLeftColor: "#38bdf8",
+      borderLeftColor: "light-dark(#0369a1, #38bdf8)",
     },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
       backgroundColor: "rgba(56, 189, 248, 0.24)",
@@ -132,13 +132,13 @@ const DARK_EDITOR_THEME = EditorView.theme(
       borderRadius: "2px",
     },
     ".cm-matchingBracket": {
-      backgroundColor: "rgba(255, 255, 255, 0.14)",
+      backgroundColor: "var(--accent)",
       outline: "1px solid rgba(56, 189, 248, 0.55)",
     },
     ".cm-panels": {
-      backgroundColor: "#141416",
-      color: "#f5f5f5",
-      borderTop: "1px solid #242424",
+      backgroundColor: "var(--card)",
+      color: "var(--foreground)",
+      borderTop: "1px solid var(--border)",
     },
     ".cm-searchMatch": {
       backgroundColor: "rgba(250, 204, 21, 0.22)",
@@ -147,43 +147,42 @@ const DARK_EDITOR_THEME = EditorView.theme(
       backgroundColor: "rgba(56, 189, 248, 0.35)",
     },
     ".cm-textfield": {
-      backgroundColor: "#1d1d20",
-      color: "#f5f5f5",
-      border: "1px solid #343434",
+      backgroundColor: "var(--background)",
+      color: "var(--foreground)",
+      border: "1px solid var(--input)",
       borderRadius: "6px",
       padding: "2px 6px",
     },
     ".cm-button": {
       backgroundImage: "none",
-      backgroundColor: "#26262a",
-      color: "#f5f5f5",
-      border: "1px solid #343434",
+      backgroundColor: "var(--secondary)",
+      color: "var(--foreground)",
+      border: "1px solid var(--input)",
       borderRadius: "6px",
       padding: "2px 8px",
       cursor: "pointer",
     },
-    ".tok-keyword": { color: "#c084fc" },
-    ".tok-operator": { color: "#93c5fd" },
-    ".tok-punctuation": { color: "#9ca3af" },
-    ".tok-string": { color: "#86efac" },
-    ".tok-number": { color: "#fdba74" },
-    ".tok-bool, .tok-null, .tok-atom": { color: "#fb923c" },
-    ".tok-propertyName": { color: "#7dd3fc" },
-    ".tok-variableName": { color: "#e5e7eb" },
-    ".tok-typeName, .tok-className": { color: "#fde047" },
-    ".tok-function": { color: "#60a5fa" },
-    ".tok-comment": { color: "#6b7280", fontStyle: "italic" },
-    ".tok-heading": { color: "#ffffff", fontWeight: "600" },
+    ".tok-keyword": { color: "light-dark(#7e22ce, #c084fc)" },
+    ".tok-operator": { color: "light-dark(#1d4ed8, #93c5fd)" },
+    ".tok-punctuation": { color: "light-dark(#52525b, #9ca3af)" },
+    ".tok-string": { color: "light-dark(#166534, #86efac)" },
+    ".tok-number": { color: "light-dark(#9a3412, #fdba74)" },
+    ".tok-bool, .tok-null, .tok-atom": { color: "light-dark(#9a3412, #fb923c)" },
+    ".tok-propertyName": { color: "light-dark(#075985, #7dd3fc)" },
+    ".tok-variableName": { color: "var(--foreground)" },
+    ".tok-typeName, .tok-className": { color: "light-dark(#854d0e, #fde047)" },
+    ".tok-function": { color: "light-dark(#1d4ed8, #60a5fa)" },
+    ".tok-comment": { color: "var(--muted-foreground)", fontStyle: "italic" },
+    ".tok-heading": { color: "var(--foreground)", fontWeight: "600" },
     ".tok-strong": { fontWeight: "600" },
     ".tok-emphasis": { fontStyle: "italic" },
-    ".tok-link": { color: "#38bdf8", textDecoration: "underline" },
-    ".tok-tagName": { color: "#f87171" },
-    ".tok-attributeName": { color: "#fdba74" },
-    ".tok-attributeValue": { color: "#86efac" },
-    ".tok-meta": { color: "#a1a1aa" },
-    ".tok-invalid": { color: "#fca5a5", textDecoration: "underline wavy #ef4444" },
+    ".tok-link": { color: "light-dark(#0369a1, #38bdf8)", textDecoration: "underline" },
+    ".tok-tagName": { color: "light-dark(#b91c1c, #f87171)" },
+    ".tok-attributeName": { color: "light-dark(#9a3412, #fdba74)" },
+    ".tok-attributeValue": { color: "light-dark(#166534, #86efac)" },
+    ".tok-meta": { color: "light-dark(#52525b, #a1a1aa)" },
+    ".tok-invalid": { color: "light-dark(#b91c1c, #fca5a5)", textDecoration: "underline wavy #ef4444" },
   },
-  { dark: true },
 );
 
 const LARGE_READONLY_BYTES = 2 * 1024 * 1024;
@@ -207,6 +206,7 @@ export function CodeEditor({
   path,
   readOnly = false,
   largeFile = false,
+  highlightQuery,
   onChange,
   onSave,
   className,
@@ -215,6 +215,7 @@ export function CodeEditor({
   path: string;
   readOnly?: boolean;
   largeFile?: boolean;
+  highlightQuery?: string;
   onChange?: (next: string) => void;
   onSave?: () => void;
   className?: string;
@@ -227,7 +228,7 @@ export function CodeEditor({
   onChangeRef.current = onChange;
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
-  const lang = languageForPath(path);
+  const lang = useMemo(() => languageForPath(path), [path]);
   const lightReadOnly = readOnly && (largeFile || value.length > LARGE_READONLY_BYTES || hasVeryLongLine(value));
 
   useEffect(() => {
@@ -272,9 +273,10 @@ export function CodeEditor({
           indentOnInput(),
           bracketMatching(),
           highlightActiveLine(),
+          search(),
           ...(lightReadOnly ? [] : [highlightSelectionMatches(), EditorView.lineWrapping]),
           syntaxHighlighting(classHighlighter),
-          DARK_EDITOR_THEME,
+          EDITOR_THEME,
           lang.extension,
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
@@ -313,6 +315,26 @@ export function CodeEditor({
     }
   }, [value]);
 
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const trimmed = highlightQuery?.trim() ?? "";
+    if (!trimmed) {
+      view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: "" })) });
+      return;
+    }
+    const query = new SearchQuery({ search: trimmed, caseSensitive: false });
+    view.dispatch({ effects: setSearchQuery.of(query) });
+    const docLower = view.state.doc.toString().toLowerCase();
+    const idx = docLower.indexOf(trimmed.toLowerCase());
+    if (idx >= 0) {
+      view.dispatch({
+        selection: { anchor: idx, head: idx + trimmed.length },
+        effects: EditorView.scrollIntoView(idx, { y: "center" }),
+      });
+    }
+  }, [highlightQuery, value, path]);
+
   return (
     <div
       ref={hostRef}
@@ -320,6 +342,7 @@ export function CodeEditor({
       data-language={lang.label}
       data-readonly={String(readOnly)}
       data-light-mode={String(lightReadOnly)}
+      data-highlight-query={highlightQuery?.trim() ?? ""}
       className={className ?? "h-full min-h-0 w-full"}
     />
   );

@@ -5,17 +5,23 @@
  * restores them from the raw message after schema validation.
  */
 import { z } from "zod";
+import { ArtifactDocMeta, isDocxPath, Sha256Hex } from "./docx.js";
 import { ArtifactPageMeta } from "./page-agent.js";
 import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
+
+export { isDocxPath };
 
 export const SpaceFile = z.object({
   path: z.string().min(1).max(1024),
   size: z.number().int().nonnegative(),
   mediaType: z.string().max(200),
   createdAt: z.string().max(40),
+  sha256: Sha256Hex.optional(),
   author: z.object({ user: z.string(), agent: z.string().optional(), runId: z.string().optional() }),
 });
 export type SpaceFile = z.infer<typeof SpaceFile>;
+export type SpaceFilePreview = { kind: "image"; dataUrl: string } | { kind: "document"; text: string };
+export const isExtractableDocument = (path: string): boolean => /\.(pdf|docx|xlsx)$/i.test(path);
 
 const requestId = z.string().min(1).max(200);
 
@@ -38,7 +44,7 @@ export const FilesReply = z.discriminatedUnion("type", [
 export type FilesReply = z.infer<typeof FilesReply>;
 
 const BaseArtifact = z.object({ path: z.string().min(1).max(1024), title: z.string().max(500), mediaType: z.string().max(200) });
-export const Artifact = BaseArtifact.extend({ page: ArtifactPageMeta.optional() });
+export const Artifact = BaseArtifact.extend({ page: ArtifactPageMeta.optional(), doc: ArtifactDocMeta.optional() });
 export type Artifact = z.infer<typeof Artifact>;
 
 const Attachments = z.array(z.string().min(1).max(1024)).max(10);
@@ -105,8 +111,17 @@ export function withExtensions<T extends { type: string }>(parsed: T, raw: unkno
     if (rawArtifact && typeof rawArtifact === "object") {
       const base = BaseArtifact.safeParse(rawArtifact);
       if (base.success) {
-        const page = ArtifactPageMeta.safeParse((rawArtifact as Record<string, unknown>).page);
-        out = { ...out, artifact: page.success ? { ...base.data, page: page.data } : base.data };
+        const rec = rawArtifact as Record<string, unknown>;
+        const page = ArtifactPageMeta.safeParse(rec.page);
+        const doc = ArtifactDocMeta.safeParse(rec.doc);
+        out = {
+          ...out,
+          artifact: {
+            ...base.data,
+            ...(page.success ? { page: page.data } : {}),
+            ...(doc.success ? { doc: doc.data } : {}),
+          },
+        };
       }
     }
     return out as T;

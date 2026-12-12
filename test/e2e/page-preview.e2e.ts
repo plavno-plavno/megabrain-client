@@ -196,6 +196,19 @@ test("Electron 45.7.0 закреплён, CSP app://ui строгая и пот�
   const electronVer = await t.app.evaluate(() => process.versions.electron);
   expect(electronVer).toBe("45.7.0");
 
+  // The compiled page must be visible before the first layout or behavior check.
+  gw.publishExtended(USER, {
+    type: "page.progress", runId: "run_deck_1", parentRunId: "parent_1", phase: "generate", iteration: 2, maxIterations: 3,
+    plan: { title: "Презентация Q4", sections: ["Продажи", "Динамика"] },
+    thumbnail: "data:image/png;base64," + thumbBytes.toString("base64"),
+  });
+  const live = t.page.getByTestId("page-build-pane");
+  await expect(live).toBeVisible();
+  await expect(t.page.getByTestId("dialog-main")).toBeVisible();
+  await expect.poll(() => live.locator("img").evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await expect(t.page.getByTestId("page-progress-card").first()).toContainText("Презентация Q4");
+  await expect(t.page.getByTestId("page-progress-checks")).toHaveCount(0);
+
   // 1. Live 6-step page.progress with PNG thumbnail.
   gw.publishExtended(USER, {
     type: "page.progress",

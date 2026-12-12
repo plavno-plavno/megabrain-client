@@ -26,7 +26,7 @@ function when(iso: string, locale: string): string {
 }
 
 /** Sidebar conversations: start a new conversation or return to previous ones (`conversation` spec, "Previous conversations"). */
-export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: () => void }) {
+export function ConversationsNav({ online, visible = true, onOpen }: { online: boolean; visible?: boolean; onOpen: () => void }) {
   const { t, locale } = useI18n();
   const [list, setList] = useState<ConversationList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,7 +71,7 @@ export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: 
   return (
     <div data-testid="conversations">
       <div className="flex items-center justify-between px-3 pb-1">
-        <p className="text-xs text-muted-foreground">{t("Диалоги")}</p>
+        <p className="text-xs text-muted-foreground light:font-semibold light:text-foreground">{t("Диалоги")}</p>
         <button
           type="button"
           onClick={() => go()}
@@ -79,7 +79,7 @@ export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: 
           data-testid="conversation-new"
           title={t("Новый диалог")}
           aria-label={t("Новый диалог")}
-          className="rounded-full p-1 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-white hover:text-black disabled:pointer-events-none disabled:opacity-40"
+          className="rounded-full p-1 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
         >
           {busy === "new" ? <SpiralMark spin className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
         </button>
@@ -94,21 +94,21 @@ export function ConversationsNav({ online, onOpen }: { online: boolean; onOpen: 
             disabled={!online && !current}
             data-testid="conversation"
             data-current={current ? "true" : undefined}
-            aria-current={current ? "true" : undefined}
+            aria-current={visible && current ? "true" : undefined}
             title={c.title || t("Новый диалог")}
             className={cn(
-              "flex h-8 w-full items-center gap-2 rounded-lg px-3 text-start text-sm transition-colors disabled:opacity-40",
-              current ? "bg-accent text-white" : "text-foreground/70 hover:bg-accent/50 hover:text-foreground",
+              "nav-item nav-entry flex h-8 w-full items-center gap-2 rounded-lg px-3 text-start text-sm transition-colors disabled:opacity-40",
+              visible && current ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent/50 hover:text-foreground",
             )}
           >
-            {busy === c.id ? <SpiralMark spin className="h-3.5 w-3.5 shrink-0" /> : <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-60" />}
+            {busy === c.id ? <SpiralMark spin className="h-3.5 w-3.5 shrink-0" /> : <MessageSquare className="h-3.5 w-3.5 shrink-0 dark:opacity-60" />}
             <span className="min-w-0 flex-1 truncate">{c.title || t("Новый диалог")}</span>
             {c.messageCount > 0 ? <span className="shrink-0 text-xs text-muted-foreground">{when(c.updatedAt, locale)}</span> : null}
           </button>
         );
       })}
       {msg ? (
-        <p className="px-3 py-1 text-xs text-red-300" data-testid="conversations-msg">
+        <p className="px-3 py-1 text-xs text-danger" data-testid="conversations-msg">
           {msg}
         </p>
       ) : null}

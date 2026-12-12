@@ -69,13 +69,13 @@ function Tile({
       data-testid={testId}
       className={cn(
         "group anim-rise flex w-full items-center gap-4 rounded-2xl border bg-card px-4 py-4 text-start transition-[border-color,background-color] duration-700 [transition-timing-function:var(--ease-out)]",
-        disabled ? "cursor-not-allowed border-border opacity-45" : "border-border hover:border-white/25 hover:bg-white/[0.03]",
-        selected && "border-white/60",
+        disabled ? "cursor-not-allowed border-border opacity-45" : "border-border hover:border-foreground/25 hover:bg-foreground/[0.03]",
+        selected && "border-foreground/60",
       )}
     >
       <span
         className={cn(
-          "grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-[0_8px_24px_-12px_rgba(0,0,0,.8)] transition-transform duration-700 [transition-timing-function:var(--ease-out)]",
+          "grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-md transition-transform duration-700 [transition-timing-function:var(--ease-out)]",
           !disabled && "group-hover:scale-[1.04]",
           tile,
         )}
@@ -145,7 +145,7 @@ function CodeInput({ onComplete, disabled, error }: { onComplete: (code: string)
           data-testid={`otp-${i}`}
           className={cn(
             "h-14 w-11 rounded-xl border bg-transparent text-center text-2xl font-semibold tabular-nums outline-none transition-[border-color,transform] duration-300",
-            d ? "border-white/70 scale-[1.04]" : "border-input",
+            d ? "border-foreground/70 scale-[1.04]" : "border-input",
             "focus:border-[#7a5cff]",
             error && "border-red-400/70",
           )}
@@ -162,7 +162,7 @@ function Back({ onClick }: { onClick: () => void }) {
       type="button"
       onClick={onClick}
       data-testid="wizard-back"
-      className="anim-fade inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-white"
+      className="anim-fade inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
     >
       <ArrowLeft className="h-4 w-4 rtl:-scale-x-100" /> {t("Назад")}
     </button>
@@ -315,19 +315,19 @@ export function Settings() {
                     <span className="block text-[15px] font-medium">{d.title}</span>
                     <span className="block truncate text-sm text-muted-foreground">{d.detail}</span>
                   </span>
-                  <Check className="h-5 w-5 text-emerald-300" />
+                  <Check className="h-5 w-5 text-success" />
                 </div>
               );
             })()}
             {s.mailbox?.state === "reauth_required" ? (
-              <p className="rounded-2xl border border-amber-300/30 bg-amber-300/[0.06] px-4 py-3 text-sm text-amber-100" data-testid="reauth">
+              <p className="rounded-2xl border border-amber-300/30 bg-amber-300/[0.06] px-4 py-3 text-sm text-warning" data-testid="reauth">
                 {t("{provider} больше не пускает megabrain в ящик {address}. Пока письма идут на рабочую почту — войдите ещё раз, чтобы вернуть.", {
                   provider: PROVIDER[s.mailbox.provider].name,
                   address: s.mailbox.address,
                 })}{" "}
                 <button
                   type="button"
-                  className="underline underline-offset-4 hover:text-white"
+                  className="underline underline-offset-4 hover:text-foreground"
                   onClick={() => void connectMail(s.mailbox?.provider ?? "google")}
                   data-testid="reauth-login"
                 >
@@ -476,7 +476,7 @@ export function Settings() {
             <Lead>
               {rich(t("Отправили код в WhatsApp на {phone}. Введите его здесь."), {
                 phone: (
-                  <b dir="ltr" className="font-medium text-white">
+                  <b dir="ltr" className="font-medium text-foreground">
                     {phone}
                   </b>
                 ),
@@ -488,7 +488,7 @@ export function Settings() {
               {resendIn > 0 ? (
                 <span data-testid="resend-timer">{t("Новый код можно запросить через {sec} с", { sec: resendIn })}</span>
               ) : (
-                <button type="button" onClick={() => void sendCode()} className="underline underline-offset-4 hover:text-white" data-testid="resend">
+                <button type="button" onClick={() => void sendCode()} className="underline underline-offset-4 hover:text-foreground" data-testid="resend">
                   {t("Прислать код ещё раз")}
                 </button>
               )}
@@ -526,7 +526,7 @@ export function Settings() {
         ) : null}
 
         {msg ? (
-          <p className="anim-rise text-sm text-red-300" data-testid="settings-msg" role="alert">
+          <p className="anim-rise text-sm text-danger" data-testid="settings-msg" role="alert">
             {t(msg)}
           </p>
         ) : null}
@@ -588,7 +588,7 @@ export function NotificationPrompt({ onSetup }: { onSetup: () => void }) {
           dismissPrompt();
           setShow(false);
         }}
-        className="text-muted-foreground transition-colors hover:text-white"
+        className="text-muted-foreground transition-colors hover:text-foreground"
         data-testid="notify-prompt-dismiss"
       >
         <X className="h-4 w-4" />

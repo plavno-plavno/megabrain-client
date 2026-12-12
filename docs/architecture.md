@@ -6,7 +6,7 @@
 
 | Процесс | Что делает | Чего у него нет |
 |---|---|---|
-| **main** (`src/main`) | Соединение со шлюзом, токен в хранилище ключей ОС, открытые папки, политика устройства, окна согласования, конвейер `device.call`, раздача интерфейса по схеме `app://ui` с CSP | Разбора недоверенных документов |
+| **main** (`src/main`) | Соединение со шлюзом, токен в хранилище ключей ОС, открытые папки, политика устройства, окна согласования, конвейер `device.call`, раздача интерфейса по схеме `app://ui` с CSP, ограниченный разбор/компиляция `.docx` в `DocBlueprint` v1 (лимит 10 МБ и защита от ZIP-бомб) | Исполнения кода документов и передачи сырых байт ZIP/XML в renderer |
 | **исполнитель** (`src/executor`, `utilityProcess`) | Файловые операции и извлечение текста из PDF/DOCX/XLSX; повторная проверка пути | Токена, сети, переменных окружения main |
 | **renderer** (`renderer`, Next.js статическим экспортом, shadcn/ui, Tailwind v4) | Только интерфейс | Node.js, файловой системы, токена; `sandbox`, `contextIsolation`, CSP без `unsafe-inline` |
 | **окно согласования** (renderer со своим preload) | Показывает фактические параметры `approval.request` и принимает решение пользователя | Доступа к диалогу и остальным методам |
@@ -32,6 +32,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `attachDropped` | `space.attachPaths` | Приложить перетащенные или вставленные файлы: путь берёт preload (`webUtils.getPathForFile`) или байты через `space.attachBuffers`, renderer пути не задаёт |
 | `openSpaceFile` | `space.open` | Скачать файл пространства во временный каталог и открыть; исполняемые типы только сохраняются |
 | `readSpaceMarkdown` | `space.readMarkdown` | Скачать и декодировать Markdown-файл (`.md`) пространства для предпросмотра в приложении |
+| `readSpacePreview` | `space.readPreview` | Показать справа растровое изображение или текст из PDF, DOCX или XLSX. Файлы до 10 МБ, только чтение. Исполнитель извлекает текст, после чего клиент удаляет временную копию |
 | `readSpaceText` | `space.readText` | Скачать и декодировать текстовый или кодовый файл пространства для редактора и предпросмотра |
 | `writeSpaceText` | `space.writeText` | Сохранить изменённый текстовый или кодовый файл в пространство новой версией |
 | `saveSpaceFile` | `space.save` | Сохранить файл пространства в место, выбранное в системном диалоге |
@@ -84,6 +85,11 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `readPageReport` | `pagePreview.readReport` | Скачать (до 2 МБ) и провалидировать сопроводительный отчёт проверки `.report.json` |
 | `openPageInBrowser` | `pagePreview.openInBrowser` | После явного подтверждения (`confirmed: true`) записать временную `.html`-копию и открыть её в системном браузере |
 | `readPageThumbnail` | `pagePreview.readThumbnail` | Скачать растровую миниатюру прогресса (PNG/JPEG/WebP до 512 КБ, без SVG) и вернуть `data:` URI |
+| `searchWorkspace` | `search.query` | Выполнить серверный полнотекстовый поиск по рабочему пространству через шлюз (`search.query` / `search.results`) без кэширования на диск |
+| `getSearchContext` | `search.context` | Загрузить окно исторических сообщений вокруг целевого сообщения (`search.context` / `search.context.result`) для режима просмотра истории |
+| `readDocx` | `files.readDocx` | Скачать `.docx` в main (до 10 МБ с защитой от ZIP-бомб) и разобрать в Zod-валидированный `DocBlueprint` v1 (`lossless` / `imported`) |
+| `writeDocx` | `files.writeDocx` | Скомпилировать `DocBlueprint` v1 в `.docx` в main (до 10 МБ) и сохранить через `files.write` (`encoding: "base64"`, опциональный `expectedSha256`) |
+| `createDocx` | `files.createDocx` | Создать новый документ Word `docs/<safe-slug>.docx` по стартовому шаблону в main и вернуть `DocBlueprint` и `sha256` |
 | `onEvent` | `ui.event` (main → renderer) | Подписка на события диалога и состояния |
 
 ### window.megabrainApproval (только окно согласования)
@@ -128,5 +134,7 @@ main и исполнитель обмениваются сообщениями `
 | Клиент — единственный исполнитель политики устройства | Политику применяет main; модифицированный клиент может её обойти, поэтому сервер не полагается на неё: отзыв устройства и права на инструменты проверяет core | вне клиента |
 | Неподписанные сборки | Только внутренний пилот; подписание и автообновление — этап 3 | — |
 | Недоверенный HTML-артефакт в предпросмотре (сеть, хранилище, IPC, диалоги, зависания) | Изолированный `WebContentsView` с новой in-memory сессией `session.fromPartition` и схемой `agent-page://<previewId>`, без `<iframe>` и без ослабления CSP `app://ui`; 100% блок сети (`webRequest` + ответная CSP), запрет разрешений/`window.open`/навигации/скачиваний, подавление `beforeunload` и JS-диалогов через CDP, сторож `__sandboxTick` + `render-process-gone`, минимальный preload без `contextBridge`, проверка SHA-256 и лимита 10 МБ | `src/main/page-preview.test.ts`, `src/shared/ipc.test.ts`, `test/e2e/page-preview.e2e.ts` |
+| Вредоносные сниппеты поиска, перехват хоткея из HTML-предпросмотра и утечка выдачи на диск | Строгая валидация `search.query` и `search.context` (`.strict()`), отмена запросов при обрыве/выходе и нулевое кэширование запросов, сниппетов и исторического контекста на диске; подсветка совпадений только React-элементами `<mark>` по диапазонам сервера без `dangerouslySetInnerHTML` и без ослабления CSP; перехват `Cmd/Ctrl+K` внутри HTML-предпросмотра исключительно в main (`before-input-event`) без прав в `page-preview-preload.ts`; файлы открываются строго в правой 60% сплит-панели | `src/shared/search.test.ts`, `src/shared/ipc.test.ts`, `src/main/search.test.ts`, `src/main/page-preview.test.ts`, `test/int/search.int.test.ts`, `renderer/components/workspace-search.test.tsx`, `test/e2e/workspace-search.e2e.ts` |
+| Вредоносные `.docx` (ZIP-бомбы, XXE, `javascript:`-ссылки, SVG, ослабление CSP редактором) | Скачивание, разбор и компиляция `.docx` исключительно в main с лимитом 10 МБ, защитой от ZIP-бомб (≤ 500 записей, ≤ 40 МБ распакованных данных, коэффициент ≤ 100:1, запрет `..`), `processEntities: false`, белым списком ссылок (`http:`/`https:`/`mailto:`) и magic-byte проверкой растровых PNG/JPEG/WebP; renderer получает только провалидированный JSON `DocBlueprint` v1 через 3 `.strict()` IPC-канала и рендерит TipTap Core (`injectCSS: false`, только статические CSS-классы) в правой 60% сплит-панели при неизменной `style-src 'self'` | `src/shared/docx-kit/docx-kit.test.ts`, `src/shared/ipc.test.ts`, `src/main/space-files.test.ts`, `test/int/docx.int.test.ts`, `renderer/components/docx-editor.test.tsx`, `test/e2e/docx-editor.e2e.ts` |
 
 Остаточные риски этапа 1: исполнитель делает единственный сетевой запрос — `PUT` по временной ссылке загрузки из `fs.upload` (после согласия пользователя), поэтому полностью без сети он не работает; журнал операций хранится в профиле открытым текстом (пути и итоги, без содержимого); полная модель угроз — до этапа 2.

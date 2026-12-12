@@ -40,7 +40,7 @@ export function SpaceRosterPage({
                 <span
                   className={cn(
                     "rounded-full px-2.5 py-0.5 text-xs",
-                    a.status === "active" ? "bg-emerald-500/15 text-emerald-300" : "bg-muted text-muted-foreground",
+                    a.status === "active" ? "bg-emerald-500/15 text-success" : "bg-muted text-muted-foreground",
                   )}
                 >
                   {a.status === "active" ? t("Активен") : t("Остановлен")}
@@ -72,7 +72,7 @@ export function SpaceRosterPage({
                   data-testid="connection-approval"
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs",
-                    c.requiresApproval ? "bg-amber-500/15 text-amber-200" : "bg-emerald-500/15 text-emerald-300",
+                    c.requiresApproval ? "bg-amber-500/15 text-warning" : "bg-emerald-500/15 text-success",
                   )}
                 >
                   {c.requiresApproval ? <ShieldAlert className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}

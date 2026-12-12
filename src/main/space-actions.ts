@@ -1,6 +1,17 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import {
+  DOCX_MAX_BYTES,
+  DOCX_MIME,
+  isDocxPath,
+  type DocBlueprint,
+  type DocTemplateId,
+  type DocxCreateResult,
+  type DocxReadResult,
+  type DocxWriteResult,
+} from "../shared/docx.js";
+import { compileDocx, createBlueprintFromTemplate, DocxKitError, parseDocx } from "../shared/docx-kit/index.js";
 import {
   isHtmlPath,
   PAGE_PREVIEW_MAX_BYTES,
@@ -8,7 +19,7 @@ import {
   PAGE_THUMBNAIL_MAX_BYTES,
   PageVerificationReport,
 } from "../shared/page-agent.js";
-import { fileName, isTextPreviewablePath, type SpaceFile } from "../shared/space-files.js";
+import { fileName, isExtractableDocument, isTextPreviewablePath, type SpaceFile, type SpaceFilePreview } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
 import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
 
@@ -18,6 +29,7 @@ export const MAX_ATTACHMENTS = 10;
 const MAX_DOWNLOAD = 200 * 1024 * 1024;
 /** Markdown file preview limit in the UI, bytes. */
 const MAX_PREVIEW = 2 * 1024 * 1024;
+const MAX_BINARY_PREVIEW = 10 * 1024 * 1024;
 /**
  * File types safe to open with the system default app immediately after download. Executables and scripts
  * (which the agent might save) are only saved: opening them would execute them.
@@ -27,7 +39,7 @@ const OPENABLE = /\.(pdf|txt|md|csv|json|xml|html?|docx?|xlsx?|pptx?|odt|ods|odp
 export const canOpen = (path: string): boolean => OPENABLE.test(path);
 
 export interface SpaceActionsDeps {
-  readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> & Partial<Pick<SpaceFiles, "write">>;
+  readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> & Partial<Pick<SpaceFiles, "write" | "previewDocument" | "list">>;
   readonly emit: (e: UiEvent) => void;
   /** Directory for files to be opened (temporary). */
   readonly tempDir: () => string;
@@ -38,6 +50,7 @@ export interface SpaceActionsDeps {
   readonly openPath: (path: string) => Promise<string>;
   readonly fetch?: typeof fetch;
   readonly log?: (msg: string) => void;
+  readonly tr?: (key: string) => string;
 }
 
 /** User actions on space files: attach, open, save. */
@@ -151,6 +164,27 @@ export class SpaceActions {
     if (err) throw new SpaceFilesError("failed", err);
   }
 
+  /** A read-only artifact preview. Never hand the original document to the renderer. */
+  async readPreview(path: string, spaceId?: string): Promise<SpaceFilePreview> {
+    const ext = extname(path).slice(1).toLowerCase();
+    if (/^(png|jpe?g|webp|gif)$/.test(ext)) {
+      const data = await this.download(path, spaceId, MAX_BINARY_PREVIEW);
+      const mime = detectRasterImageMime(data) ?? (/^GIF8[79]a$/.test(Buffer.from(data.subarray(0, 6)).toString("latin1")) ? "image/gif" : null);
+      if (!mime) throw new SpaceFilesError("unsupported", "invalid image");
+      return { kind: "image", dataUrl: `data:${mime};base64,${Buffer.from(data).toString("base64")}` };
+    }
+    if (!isExtractableDocument(path) || !this.d.files.previewDocument) throw new SpaceFilesError("unsupported", "no inline preview");
+    const data = await this.download(path, spaceId, MAX_BINARY_PREVIEW);
+    const dir = await mkdtemp(join(this.d.tempDir(), "megabrain-preview-"));
+    try {
+      const target = join(dir, `preview.${ext}`);
+      await writeFile(target, data, { mode: 0o600 });
+      return { kind: "document", text: await this.d.files.previewDocument(target) };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
   /** Downloads and decodes a Markdown file (`.md`) for in-app preview. */
   async readMarkdown(path: string, spaceId?: string): Promise<string> {
     if (!/\.md$/i.test(path)) throw new SpaceFilesError("unsupported", "only markdown files can be previewed");
@@ -229,6 +263,124 @@ export class SpaceActions {
     const err = await this.d.openPath(target);
     if (err) throw new SpaceFilesError("failed", err);
   }
+
+  /** Downloads a `.docx` in main (<= 10 MiB), enforces ZIP-bomb guards, and returns a validated `DocBlueprint` v1. */
+  async readDocx(path: string, spaceId?: string): Promise<DocxReadResult> {
+    if (!isDocxPath(path)) throw new SpaceFilesError("unsupported", "only docx files can be read");
+    const data = await this.download(path, spaceId, DOCX_MAX_BYTES);
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    try {
+      const parsed = await parseDocx(data);
+      return {
+        blueprint: parsed.blueprint,
+        sha256,
+        fidelity: parsed.fidelity,
+        warnings: parsed.warnings,
+        wordCount: parsed.wordCount,
+        sectionsCount: parsed.sectionsCount,
+        estimatedPages: parsed.estimatedPages,
+        size: parsed.size,
+      };
+    } catch (e) {
+      throw mapDocxKitError(e);
+    }
+  }
+
+  /** Compiles a `DocBlueprint` v1 in main (<= 10 MiB) and writes base64 bytes with optional `expectedSha256`. */
+  async writeDocx(path: string, blueprint: DocBlueprint, expectedSha256?: string, spaceId?: string): Promise<DocxWriteResult> {
+    if (!isDocxPath(path)) throw new SpaceFilesError("unsupported", "only docx files can be written");
+    if (!this.d.files.write) throw new SpaceFilesError("unavailable", "file writing is not supported");
+    let compiled;
+    try {
+      compiled = await compileDocx(blueprint);
+    } catch (e) {
+      throw mapDocxKitError(e);
+    }
+    const base64 = Buffer.from(compiled.bytes).toString("base64");
+    const file = await this.d.files.write(path, base64, DOCX_MIME, spaceId, {
+      encoding: "base64",
+      ...(expectedSha256 ? { expectedSha256 } : {}),
+    });
+    return {
+      file,
+      sha256: file.sha256 ?? compiled.sha256,
+      wordCount: compiled.wordCount,
+      sectionsCount: compiled.sectionsCount,
+      estimatedPages: compiled.estimatedPages,
+    };
+  }
+
+  /** Creates a new `docs/<safe-slug>.docx` from a starter template, compiles in main, and writes to space. */
+  async createDocx(opts: { name: string; title?: string; template?: DocTemplateId; spaceId?: string }): Promise<DocxCreateResult> {
+    if (!this.d.files.write) throw new SpaceFilesError("unavailable", "file writing is not supported");
+    const baseSlug = toSafeDocxSlug(opts.name);
+    let path = `docs/${baseSlug}.docx`;
+    if (this.d.files.list) {
+      try {
+        const existing = new Set((await this.d.files.list("docs/", opts.spaceId)).map((f) => f.path.toLowerCase()));
+        if (existing.has(path.toLowerCase())) {
+          for (let n = 2; n <= 999; n++) {
+            const candidate = `docs/${baseSlug}-${n}.docx`;
+            if (!existing.has(candidate.toLowerCase())) {
+              path = candidate;
+              break;
+            }
+          }
+        }
+      } catch {
+        // Best-effort collision check; write proceeds with baseSlug if listing fails.
+      }
+    }
+    const displayTitle = opts.title?.trim() || opts.name.replace(/\.docx$/i, "").trim() || undefined;
+    const blueprint = createBlueprintFromTemplate(opts.template ?? "blank", displayTitle, this.d.tr);
+    let compiled;
+    try {
+      compiled = await compileDocx(blueprint);
+    } catch (e) {
+      throw mapDocxKitError(e);
+    }
+    const base64 = Buffer.from(compiled.bytes).toString("base64");
+    const file = await this.d.files.write(path, base64, DOCX_MIME, opts.spaceId, { encoding: "base64" });
+    return {
+      file,
+      blueprint,
+      sha256: file.sha256 ?? compiled.sha256,
+      wordCount: compiled.wordCount,
+      sectionsCount: compiled.sectionsCount,
+      estimatedPages: compiled.estimatedPages,
+    };
+  }
+}
+
+function mapDocxKitError(e: unknown): SpaceFilesError {
+  if (e instanceof SpaceFilesError) return e;
+  if (e instanceof DocxKitError) {
+    if (e.code === "DOC_TOO_LARGE") return new SpaceFilesError("too_large", e.message);
+    if (e.code === "INVALID_BLUEPRINT") return new SpaceFilesError("invalid_args", e.message);
+    return new SpaceFilesError("invalid_docx", e.message);
+  }
+  return new SpaceFilesError("invalid_docx", e instanceof Error ? e.message : "invalid docx");
+}
+
+const CYR_MAP: Readonly<Record<string, string>> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y",
+  к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f",
+  х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+};
+
+/** Normalizes any user-entered document name into a safe slug for `docs/<slug>.docx`. */
+export function toSafeDocxSlug(raw: string): string {
+  const withoutExt = raw.trim().replace(/\.docx$/i, "");
+  let translit = "";
+  for (const ch of withoutExt.toLowerCase()) {
+    translit += CYR_MAP[ch] ?? ch;
+  }
+  const slug = translit
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .slice(0, 80);
+  return slug || "document";
 }
 
 /** Magic-byte signature check for raster thumbnails (PNG, JPEG, WebP). Rejects SVG and arbitrary data. */

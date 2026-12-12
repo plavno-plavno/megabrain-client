@@ -10,11 +10,11 @@ import { SpiralMark } from "@/components/ui/spring-logo";
 function statusTone(status: ArtifactPageStatus): string {
   switch (status) {
     case "passed":
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+      return "border-emerald-500/30 bg-emerald-500/10 text-success";
     case "passed_with_warnings":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+      return "border-amber-500/30 bg-amber-500/10 text-warning";
     case "best_effort":
-      return "border-orange-500/30 bg-orange-500/10 text-orange-200";
+      return "border-orange-500/30 bg-orange-500/10 text-caution";
   }
 }
 
@@ -70,7 +70,7 @@ export function PageReportView({
   if (error || !report) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center" data-testid="page-report-error">
-        <AlertTriangle className="h-6 w-6 text-amber-300" />
+        <AlertTriangle className="h-6 w-6 text-warning" />
         <p className="max-w-md text-sm text-muted-foreground">{error ?? t("Отчёт проверки недоступен или повреждён.")}</p>
         {onRetry ? (
           <Button variant="outline" onClick={onRetry} data-testid="page-report-retry" className="h-8 px-3 text-xs">
@@ -158,12 +158,12 @@ export function PageReportView({
               </h3>
               <div className="flex items-center gap-2 text-xs">
                 {report.checks.errors !== undefined ? (
-                  <span className={cn("font-mono", report.checks.errors > 0 ? "text-red-300" : "text-emerald-300")}>
+                  <span className={cn("font-mono", report.checks.errors > 0 ? "text-danger" : "text-success")}>
                     {t("Ошибки: {n}", { n: report.checks.errors })}
                   </span>
                 ) : null}
                 {report.checks.warnings !== undefined ? (
-                  <span className={cn("font-mono", report.checks.warnings > 0 ? "text-amber-200" : "text-muted-foreground")}>
+                  <span className={cn("font-mono", report.checks.warnings > 0 ? "text-warning" : "text-muted-foreground")}>
                     {t("Предупреждения: {n}", { n: report.checks.warnings })}
                   </span>
                 ) : null}
@@ -175,7 +175,7 @@ export function PageReportView({
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-medium">axe-core</span>
                   {axe.violations !== undefined ? (
-                    <span className={cn("font-mono", axe.violations > 0 ? "text-red-300" : "text-emerald-300")}>
+                    <span className={cn("font-mono", axe.violations > 0 ? "text-danger" : "text-success")}>
                       {t("Нарушения: {n}", { n: axe.violations })}
                     </span>
                   ) : null}
@@ -206,9 +206,9 @@ export function PageReportView({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 font-medium">
                           {passed === false ? (
-                            <XCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                            <XCircle className="h-3.5 w-3.5 shrink-0 text-danger" />
                           ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
                           )}
                           <span>{label}</span>
                           {dims ? <span className="font-mono text-muted-foreground">{dims}</span> : null}
@@ -259,9 +259,9 @@ export function PageReportView({
                     <li key={idx} className="rounded-lg border border-border/70 bg-card/60 px-3 py-2 text-xs">
                       <div className="flex items-center gap-1.5 font-medium">
                         {ok ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
                         ) : (
-                          <XCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                          <XCircle className="h-3.5 w-3.5 shrink-0 text-danger" />
                         )}
                         <span className="break-words">{sc.name}</span>
                       </div>
@@ -288,7 +288,7 @@ export function PageReportView({
                   data-testid="report-vlm-overall"
                   className={cn(
                     "rounded-full border px-2 py-0.5 font-mono text-xs font-medium",
-                    visual.pass === false ? "border-amber-500/30 bg-amber-500/10 text-amber-200" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+                    visual.pass === false ? "border-amber-500/30 bg-amber-500/10 text-warning" : "border-emerald-500/30 bg-emerald-500/10 text-success",
                   )}
                 >
                   {visual.overall.toFixed(1)} / 5

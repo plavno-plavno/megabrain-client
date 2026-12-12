@@ -1,14 +1,21 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, AtSign, Bot, Check, CheckCheck, Clock, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, X } from "lucide-react";
 import { displaySpaceMemberName, resolveSpaceMember, spaceStreamKey } from "../../src/shared/spaces";
-import { api, type ArtifactPageMeta, type AttachmentEvent, type DialogState, type SpaceAgentView, type SpaceMemberView, type SpaceRole, type ThreadReaderView } from "@/lib/api";
+import { api, type ArtifactDocMeta, type ArtifactPageMeta, type AttachmentEvent, type DialogState, type SpaceAgentView, type SpaceMemberView, type SpaceRole, type ThreadReaderView } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
 import { Markdown } from "@/lib/markdown";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
-import { cn } from "@/lib/utils";
+import { cn, isDocxPath } from "@/lib/utils";
+import {
+  HistoricalContextView,
+  useMessageFocus,
+  type HistoricalContextState,
+  type MessageFocusTarget,
+} from "@/components/historical-context";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
+import { usePageBuildPreview } from "@/components/page-build-pane";
 import { PageProgressCard } from "@/components/page-progress-card";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
@@ -101,12 +108,15 @@ export function SpaceThreadView({
   dialog,
   attachments,
   online,
+  focusTarget,
+  reviseDoc,
+  threadLoaded = false,
   onRemoveAttachment,
   onSent,
 }: {
   spaceId: string;
   threadId: string;
-  threadTitle: string;
+  threadTitle: ReactNode;
   spaceRole: SpaceRole;
   selfUserId?: string;
   latestSeq?: number;
@@ -119,26 +129,48 @@ export function SpaceThreadView({
   dialog: DialogState;
   attachments: readonly AttachmentEvent[];
   online: boolean;
+  focusTarget?: MessageFocusTarget | null;
+  reviseDoc?: { readonly path: string; readonly nonce: number } | null;
+  threadLoaded?: boolean;
   onRemoveAttachment: (id: string) => void;
   onSent: (streamKey: string) => void;
 }) {
   const { t, locale } = useI18n();
   const streamKey = spaceStreamKey(spaceId, threadId);
   const isViewer = spaceRole === "viewer";
+  // The reply is the outcome of a thread run. Keep its bookkeeping out of the conversation,
+  // including when a snapshot appends old tasks after all the messages.
+  const feedItems = useMemo(() => dialog.items.filter((item) => {
+    if (item.kind !== "task") return true;
+    const task = dialog.tasks[item.id];
+    return task && !(task.kind === "agent_run" && task.status === "completed");
+  }), [dialog.items, dialog.tasks]);
   const threadAttachments = attachments.filter((a) => a.streamKey === streamKey);
   const uploading = threadAttachments.some((a) => a.state === "uploading");
   const ready = threadAttachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
 
-  const [text, setText] = useState("");
+  // Both navigation modes switch threads in place. Keep the draft and its recipient together.
+  const [drafts, setDrafts] = useState<Record<string, { text: string; targetAgent: TargetAgent | null }>>({});
+  const { text = "", targetAgent = null } = drafts[streamKey] ?? {};
+  const setText = (value: string) => setDrafts((prev) => ({ ...prev, [streamKey]: { text: value, targetAgent } }));
+  const setTargetAgent = (agent: TargetAgent | null) => setDrafts((prev) => ({ ...prev, [streamKey]: { text, targetAgent: agent } }));
   const [fileMsg, setFileMsg] = useState<string | null>(null);
-  const [targetAgent, setTargetAgent] = useState<TargetAgent | null>(null);
   const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
   const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
-  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta; doc?: ArtifactDocMeta } | null>(null);
+  const lastReviseNonceRef = useRef<number | null>(null);
+  const build = usePageBuildPreview(dialog.items);
+  const inspectBuild = (runId: string) => {
+    setPreviewTarget(null);
+    build.open(runId);
+  };
   const [initialReadFloor, setInitialReadFloor] = useState<number | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [belowUnread, setBelowUnread] = useState(0);
   const [readersState, setReadersState] = useState<{ seq: number; loading: boolean; list: readonly ThreadReaderView[] } | null>(null);
+  const [historical, setHistorical] = useState<{ state: HistoricalContextState; nonce: number } | null>(null);
+  const historyNonceRef = useRef(0);
+  const fetchedFocusNonceRef = useRef<number | null>(null);
   const files = useSpaceFileActions(setFileMsg, spaceId);
   const canAttach = !isViewer && online;
   const { dragging, dropHandlers, attachDroppedFiles, resetDragging } = useFileDrop({
@@ -147,8 +179,7 @@ export function SpaceThreadView({
     onError: setFileMsg,
     t,
   });
-  const openAttachmentOrArtifact = (path: string, page?: ArtifactPageMeta) =>
-    isTextPreviewablePath(path) ? setPreviewTarget({ path, ...(page ? { page } : {}) }) : files.open(path);
+  const openAttachment = (path: string) => (isTextPreviewablePath(path) || isDocxPath(path) ? setPreviewTarget({ path }) : files.open(path));
   const end = useRef<HTMLDivElement>(null);
   const dividerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -192,6 +223,12 @@ export function SpaceThreadView({
 
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
   const openLink = (url: string) => void api()?.openLink(url);
+  const { highlightedMessageId, hasActiveFocus } = useMessageFocus(
+    scroller,
+    historical ? null : focusTarget,
+    dialog.items.length,
+    lenis,
+  );
 
   const openReadersPopover = (seq: number) => {
     if (readersState?.seq === seq) {
@@ -208,12 +245,19 @@ export function SpaceThreadView({
       });
   };
 
-  const clearCtrlHoldTimer = () => {
+  const clearCtrlHoldTimer = useCallback(() => {
     if (ctrlHoldTimerRef.current !== undefined) {
       clearTimeout(ctrlHoldTimerRef.current);
       ctrlHoldTimerRef.current = undefined;
     }
-  };
+  }, []);
+
+  const resetCtrlState = useCallback(() => {
+    clearCtrlHoldTimer();
+    ctrlDownRef.current = false;
+    ctrlComboUsedRef.current = false;
+    ctrlHoldTriggeredRef.current = false;
+  }, [clearCtrlHoldTimer]);
 
   useEffect(() => {
     clearCtrlHoldTimer();
@@ -237,13 +281,60 @@ export function SpaceThreadView({
     ctrlDownRef.current = false;
     ctrlComboUsedRef.current = false;
     ctrlHoldTriggeredRef.current = false;
-    setTargetAgent(null);
     setCtrlPickerOpen(false);
     setCtrlPickerIndex(0);
     setPreviewTarget(null);
     setFileMsg(null);
+    setHistorical(null);
+    fetchedFocusNonceRef.current = null;
     resetDragging();
   }, [resetDragging, spaceId, threadId]);
+
+  // Fallback to `search.context` when a targeted thread message is outside the last 1,000 messages.
+  useEffect(() => {
+    if (!focusTarget) return;
+    const inLive = dialog.items.some((it) => (it.kind === "user" || it.kind === "assistant") && it.id === focusTarget.messageId);
+    if (inLive) {
+      fetchedFocusNonceRef.current = focusTarget.nonce;
+      setHistorical(null);
+      return;
+    }
+    if (fetchedFocusNonceRef.current === focusTarget.nonce) return;
+
+    const loadContext = () => {
+      if (fetchedFocusNonceRef.current === focusTarget.nonce) return;
+      fetchedFocusNonceRef.current = focusTarget.nonce;
+      void api()
+        ?.getSearchContext?.({
+          scope: "space",
+          spaceId,
+          threadId,
+          messageId: focusTarget.messageId,
+          ...(focusTarget.seq !== undefined ? { seq: focusTarget.seq } : {}),
+          radius: 25,
+        })
+        .then((res) => {
+          if (res?.ok && fetchedFocusNonceRef.current === focusTarget.nonce) {
+            setHistorical({
+              state: {
+                context: res.value,
+                reason: "old",
+                ...(typeof threadTitle === "string" ? { title: threadTitle } : {}),
+              },
+              nonce: ++historyNonceRef.current,
+            });
+          }
+        });
+    };
+
+    if (dialog.items.length > 0) {
+      loadContext();
+      return;
+    }
+    if (!threadLoaded) return;
+    const timer = setTimeout(loadContext, 250);
+    return () => clearTimeout(timer);
+  }, [dialog.items, focusTarget, spaceId, threadId, threadLoaded, threadTitle]);
 
   useEffect(() => {
     if (initialReadFloor !== null || dialog.items.length === 0 || targetReadSeq === 0) return;
@@ -277,6 +368,7 @@ export function SpaceThreadView({
     prevLenRef.current = len;
     if (!didInitialScrollRef.current) {
       didInitialScrollRef.current = true;
+      if (hasActiveFocus || historical) return;
       if (dividerRef.current) {
         void dividerRef.current.scrollIntoView?.({ block: "center" });
         return;
@@ -285,15 +377,16 @@ export function SpaceThreadView({
       else void end.current?.scrollIntoView?.({ block: "end" });
       return;
     }
-    if (added > 0) {
+    if (added > 0 && !hasActiveFocus && !historical) {
       if (isNearBottomRef.current) {
         if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.5 });
         else void end.current?.scrollIntoView?.({ block: "end" });
       } else {
-        setBelowUnread((n) => n + added);
+        const messages = dialog.items.slice(-added).filter((item) => item.kind === "user" || item.kind === "assistant");
+        if (messages.length) setBelowUnread((n) => n + messages.length);
       }
     }
-  }, [dialog.items.length, lenis, initialReadFloor]);
+  }, [dialog.items, dialog.items.length, hasActiveFocus, historical, lenis, initialReadFloor]);
 
   useEffect(() => {
     const isWindowActive = () =>
@@ -343,18 +436,12 @@ export function SpaceThreadView({
   }, [effectiveLastRead, flushMarkRead, isNearBottom, online, scroller, targetReadSeq]);
 
   useEffect(() => {
-    const resetCtrl = () => {
-      clearCtrlHoldTimer();
-      ctrlDownRef.current = false;
-      ctrlComboUsedRef.current = false;
-      ctrlHoldTriggeredRef.current = false;
-    };
-    window.addEventListener("blur", resetCtrl);
+    window.addEventListener("blur", resetCtrlState);
     return () => {
-      window.removeEventListener("blur", resetCtrl);
-      resetCtrl();
+      window.removeEventListener("blur", resetCtrlState);
+      resetCtrlState();
     };
-  }, []);
+  }, [resetCtrlState]);
 
   const activeAgents = agents.filter((a) => a.status === "active");
   const activeIds = new Set(activeAgents.map((a) => a.agentId));
@@ -386,8 +473,29 @@ export function SpaceThreadView({
       : activeAgents.filter((a) => a.agentId.toLowerCase().includes(mentionQuery) || a.title.toLowerCase().includes(mentionQuery));
 
   const insertMention = (agentId: string) => {
-    setText((prev) => prev.replace(/(^|\s)@[a-zA-Z0-9_.-]*$/, `$1@${agentId} `));
+    setText(text.replace(/(^|\s)@[a-zA-Z0-9_.-]*$/, `$1@${agentId} `));
   };
+
+  const handleReviseWithAgent = useCallback(
+    (docPath: string) => {
+      if (isViewer) return;
+      const prompt = t("Доработай документ {path}: ", { path: docPath });
+      setDrafts((prev) => {
+        const curr = prev[streamKey] ?? { text: "", targetAgent: null };
+        const nextText = curr.text.includes(docPath) ? curr.text : `${curr.text ? `${curr.text}\n` : ""}${prompt}`;
+        return { ...prev, [streamKey]: { ...curr, text: nextText } };
+      });
+      inputRef.current?.focus();
+    },
+    [isViewer, streamKey, t],
+  );
+
+  useEffect(() => {
+    if (!reviseDoc || isViewer || lastReviseNonceRef.current === reviseDoc.nonce) return;
+    lastReviseNonceRef.current = reviseDoc.nonce;
+    setPreviewTarget({ path: reviseDoc.path });
+    handleReviseWithAgent(reviseDoc.path);
+  }, [handleReviseWithAgent, isViewer, reviseDoc]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -415,15 +523,15 @@ export function SpaceThreadView({
   };
 
   return (
-    <div className="flex h-full min-h-0" data-testid="space-thread">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="space-thread-main" {...dropHandlers}>
+    <div className="flex h-full min-h-0 rtl:flex-row-reverse" data-testid="space-thread">
+      <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="space-thread-main" {...dropHandlers}>
       {dragging && canAttach ? (
         <div
           data-testid="thread-drop-overlay"
           className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-sky-400/70 bg-background/80 backdrop-blur-[1px]"
         >
           <div className="flex items-center gap-2 rounded-full border border-sky-400/50 bg-card px-4 py-2 text-sm font-medium text-foreground shadow-lg">
-            <Paperclip className="h-4 w-4 text-sky-400" />
+            <Paperclip className="h-4 w-4 text-info" />
             <span>{t("Перетащите файлы сюда, чтобы приложить")}</span>
           </div>
         </div>
@@ -433,13 +541,23 @@ export function SpaceThreadView({
           {threadTitle}
         </h2>
       </div>
+      {historical ? (
+        <HistoricalContextView
+          state={historical.state}
+          members={members}
+          openLink={openLink}
+          onReturn={() => setHistorical(null)}
+          focusNonce={historical.nonce}
+        />
+      ) : (
+      <>
       <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto" data-testid="space-thread-feed">
-        {dialog.items.length === 0 ? (
+        {feedItems.length === 0 ? (
           <div className="grid h-full place-items-center px-6 py-12 text-center text-sm text-muted-foreground" data-testid="space-thread-empty">
             {t("В этом треде пока нет сообщений. Напишите коллегам или упомяните агента через @.")}
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-3xl space-y-4 px-6 py-6" data-testid="thread-column">
+          <div className="chat-column mx-auto w-full max-w-chat space-y-4 px-6 py-6" data-testid="thread-column">
             {(() => {
               const firstUnreadTarget =
                 initialReadFloor !== null
@@ -447,7 +565,7 @@ export function SpaceThreadView({
                       (x) => (x.kind === "user" || x.kind === "assistant") && x.seq !== undefined && x.seq > initialReadFloor,
                     )
                   : undefined;
-              return groupDialogItems(dialog.items).map((entry) => {
+              return groupDialogItems(feedItems).map((entry) => {
                 if (entry.kind === "tool-group") {
                   return <ToolActivityLine key={`tg-${entry.id}`} tools={entry.tools} testId="thread-tool" className="ms-11" />;
                 }
@@ -458,7 +576,7 @@ export function SpaceThreadView({
                       key={`unread-div-${initialReadFloor}`}
                       ref={dividerRef}
                       data-testid="unread-divider"
-                      className="my-2 flex items-center gap-3 text-xs font-medium text-sky-300"
+                      className="my-2 flex items-center gap-3 text-xs font-medium text-info"
                     >
                       <span className="h-px flex-1 bg-sky-500/35" />
                       <span>{t("Непрочитанные сообщения")}</span>
@@ -475,8 +593,18 @@ export function SpaceThreadView({
                   const isOwn = Boolean(selfUserId && it.author?.id === selfUserId);
                   const isRead = Boolean(it.seq && it.seq <= effectiveOtherWatermark);
                   const msgTime = formatMsgTime(it.ts, locale);
+                  const highlighted = highlightedMessageId === it.id;
                   node = (
-                    <div className="anim-rise flex items-start justify-start gap-3" data-testid="thread-msg-user" data-status={it.status}>
+                    <div
+                      data-message-id={it.id}
+                      data-search-highlighted={highlighted ? "true" : undefined}
+                      className={cn(
+                        "anim-rise flex items-start justify-start gap-3 rounded-2xl transition-all duration-300",
+                        highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
+                      )}
+                      data-testid="thread-msg-user"
+                      data-status={it.status}
+                    >
                       <UserAvatar
                         name={authorName}
                         email={member?.email}
@@ -485,8 +613,8 @@ export function SpaceThreadView({
                         size="lg"
                         className="mt-0.5"
                       />
-                      <div className="relative max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-sm">
-                        <div className="mb-1 flex items-center gap-2 text-xs">
+                      <div className={cn("relative min-w-0 max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-[17px] [overflow-wrap:anywhere]", isOwn && "light:bg-secondary")}>
+                        <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
                           <span className="font-medium text-foreground" data-testid="msg-author">
                             {authorName}
                           </span>
@@ -507,7 +635,7 @@ export function SpaceThreadView({
                               title={t("Просмотрено")}
                               aria-label={t("Просмотрено")}
                               onClick={() => openReadersPopover(it.seq!)}
-                              className="inline-flex items-center text-sky-400 transition-colors hover:text-sky-300"
+                              className="inline-flex items-center text-info transition-colors hover:text-info"
                             >
                               <CheckCheck className="h-3.5 w-3.5" />
                             </button>
@@ -518,7 +646,7 @@ export function SpaceThreadView({
                           ) : null}
                         </div>
                         <p className="leading-relaxed whitespace-pre-wrap">{it.text}</p>
-                        {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachmentOrArtifact} /> : null}
+                        {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachment} /> : null}
                         {it.seq && readersState?.seq === it.seq ? (
                           <div
                             data-testid="readers-popover"
@@ -551,7 +679,7 @@ export function SpaceThreadView({
                         ) : null}
                         {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
                         {it.status === "failed" && !isViewer ? (
-                          <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
+                          <p className="mt-1 flex items-center gap-1 text-xs text-danger">
                             {t("Не отправлено.")}
                             <button
                               type="button"
@@ -570,8 +698,18 @@ export function SpaceThreadView({
                 }
                 case "assistant": {
                   const isOrchestrator = !it.author?.id || it.author.id === ORCHESTRATOR_AGENT_ID;
+                  const highlighted = highlightedMessageId === it.id;
                   node = (
-                    <div className="anim-rise flex items-start gap-3" data-testid="thread-msg-agent" data-final={String(it.final)}>
+                    <div
+                      data-message-id={it.id}
+                      data-search-highlighted={highlighted ? "true" : undefined}
+                      className={cn(
+                        "anim-rise flex items-start gap-3 rounded-2xl transition-all duration-300",
+                        highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
+                      )}
+                      data-testid="thread-msg-agent"
+                      data-final={String(it.final)}
+                    >
                       {isOrchestrator ? (
                         <OrchestratorAvatar size="lg" spin={!it.final} className="mt-0.5" />
                       ) : (
@@ -579,9 +717,9 @@ export function SpaceThreadView({
                           {it.final ? <Bot className="h-4 w-4" /> : <SpiralMark spin className="h-4 w-4" />}
                         </span>
                       )}
-                      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card/50 px-4 py-3 text-sm leading-relaxed">
-                        <div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground" data-testid="agent-author">
+                      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card/50 px-4 py-3 text-[17px] leading-relaxed">
+                        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground light:font-semibold light:text-brand" data-testid="agent-author">
                             {it.author?.id === ORCHESTRATOR_AGENT_ID && (!it.author.name || it.author.name === ORCHESTRATOR_AGENT_ID)
                               ? t("Оркестратор")
                               : (it.author?.name ?? t("Агент"))}
@@ -603,26 +741,51 @@ export function SpaceThreadView({
                   if (it.artifact && it.outcome === "ok") {
                     const path = it.artifact.path;
                     const page = it.artifact.page;
+                    const doc = it.artifact.doc;
                     node = (
                       <ArtifactCard
                         title={it.artifact.title}
+                        mediaType={it.artifact.mediaType}
                         path={path}
                         page={page}
-                        onOpen={() => openAttachmentOrArtifact(path, page)}
+                        doc={doc}
+                        onOpen={() => setPreviewTarget({ path, page, doc })}
                         onSave={() => files.save(path)}
                       />
                     );
                   }
                   break;
                 case "page_progress":
-                  node = <PageProgressCard item={it} spaceId={spaceId} className="ms-11" />;
+                  node = <PageProgressCard item={it} onInspect={() => inspectBuild(it.runId)} spaceId={spaceId} className="ms-11" />;
                   break;
                 case "task": {
                   const k = dialog.tasks[it.id];
                   if (!k) break;
                   const done = FINAL.has(k.status);
+                  if (k.kind === "agent_run" && !done) {
+                    const title = displayThreadTaskTitle(k.title, members, t);
+                    node = (
+                      <div className="ms-11 flex items-center gap-2 text-sm text-muted-foreground" data-testid="thread-task" data-status={k.status}>
+                        <SpiralMark spin={k.status === "running"} className="size-4 shrink-0 text-brand" />
+                        <span role="status">{taskStatusLabel(k.status, t)}</span>
+                        {!isViewer && (
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs hover:bg-accent hover:text-foreground"
+                            data-testid="thread-task-cancel"
+                            title={title}
+                            aria-label={`${t("Остановить")} — ${title}`}
+                            onClick={() => void api()?.cancelTask(k.taskId)}
+                          >
+                            <Square className="size-3" /> {t("Остановить")}
+                          </button>
+                        )}
+                      </div>
+                    );
+                    break;
+                  }
                   node = (
-                    <div className="anim-rise ms-11 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="thread-task" data-status={k.status}>
+                    <div className="chat-card anim-rise ms-11 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="thread-task" data-status={k.status}>
                       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
                         {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
                       </span>
@@ -645,8 +808,8 @@ export function SpaceThreadView({
                   node = (
                     <div
                       className={cn(
-                        "anim-rise ms-11 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
-                        a.outcome === undefined ? "border-white/40 bg-white/[0.06]" : "border-border bg-card",
+                        "chat-card anim-rise ms-11 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
+                        a.outcome === undefined ? "border-foreground/40 bg-foreground/[0.06]" : "border-border bg-card",
                       )}
                       data-testid="thread-approval"
                       data-outcome={a.outcome ?? "pending"}
@@ -694,7 +857,7 @@ export function SpaceThreadView({
                   if (dividerRef.current) void dividerRef.current.scrollIntoView?.({ block: "center" });
                   else void end.current?.scrollIntoView?.({ block: "end" });
                 }}
-                className="inline-flex h-8 items-center gap-1 rounded-full border border-sky-400/50 bg-card px-3 text-xs font-medium text-sky-300 shadow-lg hover:bg-accent"
+                className="inline-flex h-8 items-center gap-1 rounded-full border border-sky-400/50 bg-card px-3 text-xs font-medium text-info shadow-lg hover:bg-accent"
               >
                 <AtSign className="h-3.5 w-3.5" />
                 <span>{unreadMentions}</span>
@@ -726,7 +889,7 @@ export function SpaceThreadView({
       ) : (
         <form
           onSubmit={submit}
-          className="relative mx-auto w-full max-w-3xl px-6 pb-5 pt-2"
+          className="chat-composer relative mx-auto w-full max-w-chat px-6 pb-5 pt-2"
           data-testid="thread-composer"
         >
           {ctrlPickerOpen ? (
@@ -757,7 +920,7 @@ export function SpaceThreadView({
                     {opt.isOrchestrator ? (
                       <OrchestratorAvatar size="xs" />
                     ) : (
-                      <Bot className={cn("h-3.5 w-3.5 shrink-0", opt.id === null ? "text-muted-foreground" : "text-sky-400")} />
+                      <Bot className={cn("h-3.5 w-3.5 shrink-0", opt.id === null ? "text-muted-foreground" : "text-info")} />
                     )}
                     <span className="truncate font-medium">{opt.title}</span>
                   </span>
@@ -788,12 +951,12 @@ export function SpaceThreadView({
           ) : null}
           {targetAgent !== null ? (
             <div className="mb-2 flex items-center gap-2" data-testid="agent-target-badge">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-0.5 text-xs text-sky-200">
-                {targetAgent.isOrchestrator ? <OrchestratorAvatar size="xs" /> : <Bot className="h-3.5 w-3.5 text-sky-400" />}
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-0.5 text-xs text-info">
+                {targetAgent.isOrchestrator ? <OrchestratorAvatar size="xs" /> : <Bot className="h-3.5 w-3.5 text-info" />}
                 <span>
                   {t("Для агента:")} <strong>{targetAgent.title}</strong>
                 </span>
-                <kbd className="rounded bg-sky-500/20 px-1 py-0.2 font-mono text-[10px] text-sky-200">Ctrl</kbd>
+                <kbd className="rounded bg-sky-500/20 px-1 py-0.2 font-mono text-[10px] text-info">Ctrl</kbd>
                 <button
                   type="button"
                   data-testid="agent-target-clear"
@@ -802,7 +965,7 @@ export function SpaceThreadView({
                     setTargetAgent(null);
                     inputRef.current?.focus();
                   }}
-                  className="ms-0.5 rounded-full p-0.5 text-sky-200/80 transition-colors hover:bg-sky-400/20 hover:text-white"
+                  className="ms-0.5 rounded-full p-0.5 text-info/80 transition-colors hover:bg-sky-400/20 hover:text-foreground"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -810,7 +973,7 @@ export function SpaceThreadView({
             </div>
           ) : null}
           {fileMsg ? (
-            <p className="mb-2 text-xs text-red-300" data-testid="thread-file-msg">
+            <p className="mb-2 text-xs text-danger" data-testid="thread-file-msg">
               {fileMsg}
             </p>
           ) : null}
@@ -826,9 +989,9 @@ export function SpaceThreadView({
             data-agent-mode={isAgentMode ? "true" : "false"}
             data-target-agent={targetAgent?.id ?? ""}
             className={cn(
-              "flex items-end gap-2 rounded-3xl border bg-secondary px-3 py-2 transition-all duration-300",
+              "chat-input-box flex items-end gap-2 rounded-3xl border bg-secondary px-3 py-2 transition-all duration-300",
               isAgentMode ? "agent-composer-glow border-sky-400/75" : "border-input",
-              dragging && "ring-2 ring-white/50",
+              dragging && "ring-2 ring-foreground/50",
             )}
           >
             <button
@@ -859,7 +1022,13 @@ export function SpaceThreadView({
                 e.preventDefault();
                 void attachDroppedFiles(list);
               }}
+              onBlur={() => resetCtrlState()}
               onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "k" || e.code === "KeyK")) {
+                  resetCtrlState();
+                  setCtrlPickerOpen(false);
+                  return;
+                }
                 if (e.key === "Control") {
                   if (e.repeat || ctrlDownRef.current) return;
                   ctrlDownRef.current = true;
@@ -931,7 +1100,7 @@ export function SpaceThreadView({
                   : t("Напишите в тред, нажмите Ctrl для агента или @agent…")
               }
               data-testid="thread-input"
-              className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
+              className="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[17px] leading-6 outline-none placeholder:text-muted-foreground"
             />
             <Button
               type="submit"
@@ -945,6 +1114,8 @@ export function SpaceThreadView({
           </div>
         </form>
       )}
+      </>
+      )}
       </div>
       {previewTarget ? (
         <FilePreviewPane
@@ -952,10 +1123,14 @@ export function SpaceThreadView({
           spaceId={spaceId}
           canEdit={!isViewer}
           page={previewTarget.page}
-          onClose={() => setPreviewTarget(null)}
+          onClose={() => { setPreviewTarget(null); build.close(); }}
           onOpenExternal={() => files.open(previewTarget.path)}
           onSave={() => files.save(previewTarget.path)}
+          onPathChange={(nextPath) => setPreviewTarget({ path: nextPath })}
+          onReviseWithAgent={!isViewer ? handleReviseWithAgent : undefined}
         />
+      ) : build.item ? (
+        <FilePreviewPane key={build.item.runId} progress={build.item} spaceId={spaceId} onClose={build.close} />
       ) : null}
     </div>
   );

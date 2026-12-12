@@ -73,6 +73,8 @@ export interface ClientCoreOptions {
   readonly conversations?: RequestChannel;
   /** Spaces and threads (`threads.*`, `artifacts.pin`, access events). */
   readonly spaces?: RequestChannel;
+  /** Server-side workspace search (`search.query`, `search.context`). */
+  readonly search?: RequestChannel;
   /** Current session author profile for optimistic local rendering of a thread message. */
   readonly currentAuthor?: (spaceId: string) => MessageAuthor | undefined;
   /** Permission check for making an approval decision (e.g., forbidden for viewer). */
@@ -295,7 +297,7 @@ export class ClientCore {
   }
 
   private channels(): RequestChannel[] {
-    return [this.o.files, this.o.conversations, this.o.spaces].filter((c): c is RequestChannel => c !== undefined);
+    return [this.o.files, this.o.conversations, this.o.spaces, this.o.search].filter((c): c is RequestChannel => c !== undefined);
   }
 
   /** Manual retry of an unsent message with the same ID (retrying does not create a duplicate message on the server). */
@@ -371,11 +373,13 @@ export class ClientCore {
   /** App close: connection closes, tasks are not cancelled (spec "Task is client-independent"). */
   shutdown(): void {
     this.o.device.abortAll("app closing");
+    for (const c of this.channels()) c.abortAll("app closing");
     this.conn?.stop();
   }
 
   private async endSession(reason: "expired" | "revoked" | "unauthorized"): Promise<void> {
     this.o.device.abortAll(`session ${reason}`);
+    for (const c of this.channels()) c.abortAll(`session ${reason}`);
     this.conn?.stop();
     this.conn = undefined;
     this.cursorStore = undefined;

@@ -7,6 +7,8 @@ const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   devIndicators: false,
+  // Keep type checking in process when nested tsc --showConfig output is unavailable.
+  experimental: { useTypeScriptCli: false },
 };
 
 export default config;

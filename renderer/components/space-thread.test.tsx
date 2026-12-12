@@ -107,7 +107,8 @@ describe("SpaceThreadView", () => {
     expect(screen.getByTestId("agent-version").textContent).toBe("v3");
     expect(screen.getByTestId("thread-tool").getAttribute("data-outcome")).toBe("ok");
 
-    fireEvent.click(screen.getByTestId("artifact-open"));
+    expect(screen.queryByTestId("artifact-open")).toBeNull();
+    fireEvent.click(screen.getByText("Итоговый отчёт"));
     await waitFor(() => expect(readSpaceMarkdown).toHaveBeenCalledWith("artifacts/r/report.md", "spc_1"));
     expect(await screen.findByTestId("file-preview-pane")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -458,6 +459,46 @@ describe("SpaceThreadView", () => {
     expect(screen.getByTestId("msg-author-role").textContent).toBe("Владелец");
   });
 
+  it("показывает приветствие один раз, после ответа убирает статус запуска и сохраняет другие задачи", () => {
+    const cancelTask = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { cancelTask };
+    const task = { taskId: "r1", kind: "agent_run" as const, title: "привет", status: "running" as const };
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [{ kind: "user", id: "m1", text: "привет", status: "sent" }, { kind: "task", id: task.taskId }],
+      tasks: { r1: task },
+    };
+    const props = {
+      spaceId: "spc_1", threadId: "th_1", threadTitle: "Тест", spaceRole: "editor" as const,
+      agents, attachments: [], online: true, onRemoveAttachment: vi.fn(), onSent: vi.fn(),
+    };
+    const { rerender } = render(<SpaceThreadView {...props} dialog={dialog} />);
+    expect(screen.getAllByText("привет")).toHaveLength(1);
+    expect(screen.getByTestId("thread-task").textContent).not.toContain("привет");
+    fireEvent.click(screen.getByTestId("thread-task-cancel"));
+    expect(cancelTask).toHaveBeenCalledWith("r1");
+
+    const completed: DialogState = {
+      ...dialog,
+      items: [...dialog.items, { kind: "assistant", id: "m2", text: "Привет! Чем помочь?", final: true, runId: "r1" }],
+      tasks: { r1: { ...task, status: "completed" } },
+    };
+    rerender(<SpaceThreadView {...props} dialog={completed} />);
+    expect(screen.getByText("привет")).toBeTruthy();
+    expect(screen.getByText("Привет! Чем помочь?")).toBeTruthy();
+    expect(screen.queryByTestId("thread-task")).toBeNull();
+    expect(screen.queryByText("Завершена")).toBeNull();
+
+    const restored: DialogState = {
+      ...completed,
+      items: [...completed.items.filter((x) => x.kind !== "task"), { kind: "task", id: "r1" }, { kind: "task", id: "w1" }],
+      tasks: { ...completed.tasks, w1: { taskId: "w1", kind: "watch", title: "Контроль остатков", status: "completed" } },
+    };
+    rerender(<SpaceThreadView {...props} dialog={restored} />);
+    expect(screen.getByTestId("thread-task").textContent).toContain("Контроль остатков");
+    expect(screen.getAllByText("привет")).toHaveLength(1);
+  });
+
   it("заменяет user:ID и убирает префикс контекста в устаревшем заголовке карточки задачи треда", () => {
     const dialog: DialogState = {
       ...emptyDialog(),
@@ -467,7 +508,7 @@ describe("SpaceThreadView", () => {
           taskId: "t-legacy",
           kind: "agent_run",
           title: "Контекст переписки в треде:\n[user:2]: привет\n[harness]: Привет! Чем помочь?",
-          status: "completed",
+          status: "failed",
         },
       },
     };
@@ -750,5 +791,51 @@ describe("SpaceThreadView", () => {
     );
     await waitFor(() => expect(screen.queryByTestId("file-preview-pane")).toBeNull());
     expect(closePagePreview).toHaveBeenCalledWith("p-0123456789abcdef");
+  });
+
+  it("workspace-search-ui: Сочетание Ctrl и K в треде пространства не открывает меню выбора агента", async () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <SpaceThreadView
+          spaceId="spc_1"
+          threadId="th_1"
+          threadTitle="Обсуждение"
+          spaceRole="editor"
+          agents={agents}
+          dialog={emptyDialog()}
+          attachments={[]}
+          online
+          onRemoveAttachment={vi.fn()}
+          onSent={vi.fn()}
+        />,
+      );
+
+      const input = screen.getByTestId("thread-input") as HTMLTextAreaElement;
+      input.focus();
+
+      // Press Control, then Ctrl+K (simulating shortcut opening workspace search), then blur & release Control
+      fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
+      fireEvent.keyDown(input, { key: "k", code: "KeyK", ctrlKey: true });
+      fireEvent.blur(input);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      fireEvent.keyUp(input, { key: "Control", ctrlKey: false });
+
+      expect(screen.queryByTestId("ctrl-agent-picker")).toBeNull();
+      expect(screen.queryByTestId("agent-target-badge")).toBeNull();
+      expect(screen.getByTestId("thread-composer-box").dataset.agentMode).toBe("false");
+
+      // Also verify non-Latin layout (Russian "л" with physical KeyK)
+      input.focus();
+      fireEvent.keyDown(input, { key: "Control", ctrlKey: true });
+      fireEvent.keyDown(input, { key: "л", code: "KeyK", ctrlKey: true });
+      fireEvent.keyUp(input, { key: "Control", ctrlKey: false });
+      expect(screen.queryByTestId("ctrl-agent-picker")).toBeNull();
+      expect(screen.queryByTestId("agent-target-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

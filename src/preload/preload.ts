@@ -72,6 +72,7 @@ const api = {
   openSpaceFile: (path: string, spaceId?: string) => invoke("space.open", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceMarkdown: (path: string, spaceId?: string) => invoke("space.readMarkdown", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceText: (path: string, spaceId?: string) => invoke("space.readText", { path, ...(spaceId ? { spaceId } : {}) }),
+  readSpacePreview: (path: string, spaceId?: string) => invoke("space.readPreview", { path, ...(spaceId ? { spaceId } : {}) }),
   writeSpaceText: (path: string, content: string, spaceId?: string) =>
     invoke("space.writeText", { path, content, ...(spaceId ? { spaceId } : {}) }),
   listConversations: () => invoke("conversations.list"),
@@ -134,6 +135,13 @@ const api = {
   openPageInBrowser: (req: { path: string; spaceId?: string; confirmed: true }) => invoke("pagePreview.openInBrowser", req),
   readPageThumbnail: (path: string, spaceId?: string) =>
     invoke("pagePreview.readThumbnail", { path, ...(spaceId ? { spaceId } : {}) }),
+  searchWorkspace: (req: { query: string; types?: readonly string[]; spaceId?: string; limit?: number; offset?: number }) =>
+    invoke("search.query", req),
+  getSearchContext: (req: { scope: "personal" | "space"; spaceId?: string; conversationId?: string; threadId?: string; messageId: string; seq?: number; radius?: number }) =>
+    invoke("search.context", req),
+  readDocx: (path: string, spaceId?: string) => invoke("files.readDocx", { path, ...(spaceId ? { spaceId } : {}) }),
+  writeDocx: (req: { path: string; blueprint: unknown; expectedSha256?: string; spaceId?: string }) => invoke("files.writeDocx", req),
+  createDocx: (req: { name: string; title?: string; template?: string; spaceId?: string }) => invoke("files.createDocx", req),
   onEvent: (listener: (event: unknown) => void): (() => void) => {
     const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
     ipcRenderer.on("ui.event", handler);

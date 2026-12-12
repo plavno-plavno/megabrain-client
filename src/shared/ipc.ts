@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { DocxCreateInput, DocxReadInput, DocxWriteInput } from "./docx.js";
 import { PagePreviewBounds, PagePreviewId, SpacePath } from "./page-agent.js";
+import { SearchContextInput, SearchQueryInput } from "./search.js";
 import { Mention, SpaceId, SpaceRole, ThreadId, ThreadNotifyMode } from "./spaces.js";
 
 /**
@@ -91,6 +93,7 @@ export const MAIN_INVOKE = {
   "space.open": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readMarkdown": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readText": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "space.readPreview": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.writeText": z.tuple([z.object({ path: spacePath, content: z.string().max(2_000_000), spaceId: SpaceId.optional() }).strict()]),
   "conversations.list": z.tuple([]),
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
@@ -173,6 +176,13 @@ export const MAIN_INVOKE = {
     z.object({ path: spacePath, spaceId: SpaceId.optional(), confirmed: z.literal(true) }).strict(),
   ]),
   "pagePreview.readThumbnail": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  /** Server-side workspace search and historical message context (`workspace-search-ui`). */
+  "search.query": z.tuple([SearchQueryInput]),
+  "search.context": z.tuple([SearchContextInput]),
+  /** Structured Word (`.docx`) document reading, writing, and creation (parsed/compiled only in main). */
+  "files.readDocx": z.tuple([DocxReadInput]),
+  "files.writeDocx": z.tuple([DocxWriteInput]),
+  "files.createDocx": z.tuple([DocxCreateInput]),
 } as const;
 
 /** The approval window receives a separate, even narrower set. */

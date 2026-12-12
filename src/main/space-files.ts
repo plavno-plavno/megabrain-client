@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
-import { FilesReply, type SpaceFile } from "../shared/space-files.js";
+import { FilesReply, isExtractableDocument, type SpaceFile } from "../shared/space-files.js";
 
 /** File operation error for the UI: code and message. */
 export class SpaceFilesError extends Error {
@@ -15,6 +15,11 @@ export class SpaceFilesError extends Error {
   }
 }
 
+export interface SpaceWriteOptions {
+  readonly encoding?: "utf8" | "base64";
+  readonly expectedSha256?: string;
+}
+
 export interface SpaceFilesOptions {
   /** Sends a message to the gateway; returns false if disconnected. */
   readonly send: (m: Record<string, unknown>) => boolean;
@@ -25,8 +30,6 @@ export interface SpaceFilesOptions {
   readonly timeoutMs?: number;
 }
 
-/** Formats from which text is extracted for the agent. */
-const EXTRACT = /\.(pdf|docx|xlsx)$/i;
 /** Extracted text limit in characters (matches what the gateway accepts). */
 const MAX_TEXT = 2_000_000;
 const ROOT_ID = "attach";
@@ -100,11 +103,19 @@ export class SpaceFiles {
     return (await this.request({ type: "files.list", ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }, "files.listing")).files;
   }
 
-  /** Writes a space text file (creates a new version). */
-  async write(path: string, content: string, mediaType?: string, spaceId?: string): Promise<SpaceFile> {
+  /** Writes a space text or binary (`encoding: "base64"`) file (creates a new version). */
+  async write(path: string, content: string, mediaType?: string, spaceId?: string, opts?: SpaceWriteOptions): Promise<SpaceFile> {
     return (
       await this.request(
-        { type: "files.write", path, content, ...(mediaType ? { mediaType } : {}), ...(spaceId ? { spaceId } : {}) },
+        {
+          type: "files.write",
+          path,
+          content,
+          ...(mediaType ? { mediaType } : {}),
+          ...(spaceId ? { spaceId } : {}),
+          ...(opts?.encoding ? { encoding: opts.encoding } : {}),
+          ...(opts?.expectedSha256 ? { expectedSha256: opts.expectedSha256 } : {}),
+        },
         "files.written",
       )
     ).file;
@@ -141,7 +152,7 @@ export class SpaceFiles {
     if (up.kind !== "result") throw new SpaceFilesError("failed", "executor did not answer");
     if (!up.ok) throw new SpaceFilesError(up.error.code, up.error.message);
     const { size: sent, sha256 } = up.result as { size: number; sha256: string };
-    const text = EXTRACT.test(name) ? await this.extract(roots, execPath) : undefined;
+    const text = isExtractableDocument(name) ? await this.extract(roots, execPath) : undefined;
     const done = await this.request(
       { type: "files.upload.confirm", uploadId: ready.uploadId, size: sent, sha256, ...(text ? { text } : {}), ...(spaceId ? { spaceId } : {}) },
       "files.uploaded",
@@ -149,14 +160,29 @@ export class SpaceFiles {
     return done.file;
   }
 
+  /** Use the same isolated parser for a downloaded document as for uploaded attachments. */
+  async previewDocument(absPath: string): Promise<string> {
+    if (!isExtractableDocument(absPath)) throw new SpaceFilesError("unsupported", "unsupported document");
+    const path = await realpath(absPath);
+    const text = await this.extract([{ id: ROOT_ID, path: dirname(path) }], basename(path), true);
+    if (!text?.trim()) throw new SpaceFilesError("unsupported", "no text available");
+    return text;
+  }
+
   /** Extracts PDF, DOCX, and XLSX text in the worker in `fs.read` chunks; extraction failure does not block the upload. */
-  private async extract(roots: RunRequest["roots"], name: string): Promise<string | undefined> {
+  private async extract(roots: RunRequest["roots"], name: string, preview = false): Promise<string | undefined> {
     let text = "";
     for (let offset = 0; text.length < MAX_TEXT;) {
       const r = await this.o.executor.request({ kind: "run", tool: "fs.read", args: { root: ROOT_ID, path: name, offset }, roots, timeoutMs: 60_000 });
-      if (r.kind !== "result" || !r.ok) return text || undefined;
+      if (r.kind !== "result" || !r.ok) {
+        if (preview) throw new SpaceFilesError(r.kind === "result" ? r.error.code : "failed", "document preview failed");
+        return text || undefined;
+      }
       const part = r.result as { text: string; truncated: boolean };
       text += part.text;
+      if (preview && (text.length > MAX_TEXT || (text.length === MAX_TEXT && part.truncated))) {
+        throw new SpaceFilesError("too_large", "document text is too large");
+      }
       if (!part.truncated || part.text.length === 0) break;
       offset += part.text.length;
     }

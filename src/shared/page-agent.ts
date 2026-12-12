@@ -110,6 +110,8 @@ export const PageProgressEvent = z.object({
   maxIterations: z.number().int().positive(),
   message: z.string().max(4000).optional(),
   checks: PageProgressChecks.optional(),
+  plan: z.object({ title: z.string().max(300), sections: z.array(z.string().max(300)).max(50) }).optional(),
+  behavior: z.object({ passed: z.number().int().nonnegative(), total: z.number().int().positive() }).optional(),
   review: PageProgressReview.optional(),
   thumbnail: PageProgressThumbnail.optional(),
   streamKey: z.string().min(1).max(300).optional(),

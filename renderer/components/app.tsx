@@ -1,18 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
+import "@/lib/zod-csp";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
+import type { SearchFileSection } from "../../src/shared/search";
 import { PERSONAL_STREAM_KEY } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
 import { ConversationsNav } from "@/components/conversations";
+import {
+  HistoricalContextView,
+  useMessageFocus,
+  type FileNavigationTarget,
+  type HistoricalContextState,
+  type MessageFocusTarget,
+} from "@/components/historical-context";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
 import { PagePreviewOcclusionProvider } from "@/components/page-preview-occlusion";
+import { usePageBuildPreview } from "@/components/page-build-pane";
 import { PageProgressCard } from "@/components/page-progress-card";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { SpacesNav } from "@/components/spaces-nav";
 import { SpaceWorkspace } from "@/components/space-workspace";
+import { WorkspaceSearchPalette } from "@/components/workspace-search";
 import { Button } from "@/components/ui/button";
-import { api, type ArtifactPageMeta, type OpEntry, type UiEvent, type UiSnapshot } from "@/lib/api";
+import { api, type ArtifactDocMeta, type ArtifactPageMeta, type OpEntry, type SearchHit, type UiEvent, type UiSnapshot } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 import { useI18n, useT } from "@/lib/i18n";
 import { MaskedHeading } from "@/components/ui/rolling-text";
@@ -22,7 +33,8 @@ import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
-import { cn } from "@/lib/utils";
+import { cn, inferSearchFileSection, isDocxPath } from "@/lib/utils";
+import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
   ArrowUp,
   Bell,
@@ -33,9 +45,15 @@ import {
   LogOut,
   Paperclip,
   MessageSquare,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+  Users,
   Plus,
   RotateCw,
   ScrollText,
+  Search,
   ShieldCheck,
   ArrowUpRight,
   Square,
@@ -113,6 +131,7 @@ function reduce(s: State, a: Action): State {
     case "navigate":
     case "pagePreview.state":
     case "pagePreview.escape":
+    case "shortcut.search":
       return s;
     case "space.revoked":
       return {
@@ -174,6 +193,13 @@ const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 type PersonalScreen = "dialog" | "files" | "folders" | "log" | "settings";
 type Screen = PersonalScreen | { kind: "space"; spaceId: string };
 
+type NavTarget =
+  | { readonly nonce: number; readonly kind: "personal-chat"; readonly conversationId?: string; readonly focusMessageId?: string; readonly seq?: number }
+  | { readonly nonce: number; readonly kind: "space"; readonly spaceId: string }
+  | { readonly nonce: number; readonly kind: "space-thread"; readonly spaceId: string; readonly threadId: string; readonly focusMessageId?: string; readonly seq?: number }
+  | { readonly nonce: number; readonly kind: "personal-file"; readonly path: string; readonly section: SearchFileSection; readonly reportPath?: string; readonly searchQuery?: string }
+  | { readonly nonce: number; readonly kind: "space-file"; readonly spaceId: string; readonly path: string; readonly section: SearchFileSection; readonly reportPath?: string; readonly searchQuery?: string };
+
 const NAV: readonly { key: PersonalScreen; label: string; icon: typeof MessageSquare }[] = [
   { key: "dialog", label: "Диалог", icon: MessageSquare },
   { key: "files", label: "Файлы", icon: HardDrive },
@@ -182,7 +208,32 @@ const NAV: readonly { key: PersonalScreen; label: string; icon: typeof MessageSq
   { key: "settings", label: "Уведомления", icon: Bell },
 ];
 
+function ThemeButton({ light, toggle, compact }: { light: boolean; toggle: () => void; compact: boolean }) {
+  const t = useT();
+  const label = light ? t("Тёмная тема") : t("Светлая тема");
+  const Icon = light ? Moon : Sun;
+  return (
+    <button
+      type="button"
+      data-testid="theme-toggle"
+      title={label}
+      aria-label={label}
+      onClick={toggle}
+      className={cn(
+        "flex h-10 shrink-0 items-center gap-3 rounded-lg text-sm text-muted-foreground light:font-medium light:text-foreground light:hover:bg-[var(--sidebar-hover)] transition-colors hover:bg-accent hover:text-foreground",
+        compact ? "w-10 justify-center" : "w-full px-3",
+      )}
+    >
+      <Icon className="size-5" />
+      {!compact && label}
+    </button>
+  );
+}
+
 export function App() {
+  const [light, setLight] = useLightTheme();
+  const [compact, setCompact] = useAppearanceFlag("megabrain.compactSidebar");
+  const spacesSection = useRef<HTMLDivElement>(null);
   const [s, dispatch] = useReducer(reduce, {
     status: null,
     dialog: emptyDialog(),
@@ -197,8 +248,18 @@ export function App() {
   });
   const t = useT();
   const [screen, setScreen] = useState<Screen>("dialog");
-  const [navTarget, setNavTarget] = useState<{ spaceId: string; threadId?: string } | null>(null);
+  const [navTarget, setNavTarget] = useState<NavTarget | null>(null);
   const [activeThread, setActiveThread] = useState<{ spaceId: string; threadId: string | null } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchSessionKey, setSearchSessionKey] = useState(0);
+  const [personalFocus, setPersonalFocus] = useState<MessageFocusTarget | null>(null);
+  const [personalHistory, setPersonalHistory] = useState<{ state: HistoricalContextState; nonce: number } | null>(null);
+  const [personalNavNotice, setPersonalNavNotice] = useState<string | null>(null);
+  const [personalReviseDoc, setPersonalReviseDoc] = useState<{ readonly path: string; readonly nonce: number } | null>(null);
+  const navNonceRef = useRef(0);
+  const personalNavSeqRef = useRef(0);
+  const dialogRef = useRef(s.dialog);
+  dialogRef.current = s.dialog;
   const screenRef = useRef(screen);
   screenRef.current = screen;
   const handleThreadLoaded = useCallback((streamKey: string, dialog: DialogState) => {
@@ -215,11 +276,18 @@ export function App() {
   const wasSignedOut = useRef<boolean | null>(null);
   const ready = s.status !== null;
   const signedIn = s.status?.session.state === "signed_in";
+  const signedInRef = useRef(signedIn);
+  signedInRef.current = signedIn;
   useEffect(() => {
     if (!ready) return;
     if (!signedIn) {
       wasSignedOut.current = true;
       setEntered(false);
+      setSearchOpen(false);
+      setSearchSessionKey((k) => k + 1);
+      setPersonalFocus(null);
+      setPersonalHistory(null);
+      setPersonalNavNotice(null);
       return;
     }
     if (!wasSignedOut.current) {
@@ -249,14 +317,169 @@ export function App() {
       }
       if (e.kind === "navigate") {
         dispatch({ kind: "spaceNotice.clear" });
+        const nonce = ++navNonceRef.current;
         setScreen({ kind: "space", spaceId: e.spaceId });
-        setNavTarget({ spaceId: e.spaceId, ...(e.threadId ? { threadId: e.threadId } : {}) });
+        setNavTarget(
+          e.threadId
+            ? {
+                nonce,
+                kind: "space-thread",
+                spaceId: e.spaceId,
+                threadId: e.threadId,
+                ...(e.focusMessageId ? { focusMessageId: e.focusMessageId } : {}),
+              }
+            : { nonce, kind: "space", spaceId: e.spaceId },
+        );
+      }
+      if (e.kind === "shortcut.search" && signedInRef.current) {
+        setSearchOpen(true);
       }
       dispatch(e);
     });
     void a.getState().then((snap) => dispatch({ kind: "snapshot", s: snap }));
     return off;
   }, []);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== "k" && e.code !== "KeyK") return;
+      e.preventDefault();
+      setSearchOpen((prev) => !prev);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [signedIn]);
+
+  const handleSearchSelect = useCallback(
+    (hit: SearchHit, query: string) => {
+      setSearchOpen(false);
+      dispatch({ kind: "spaceNotice.clear" });
+      const nonce = ++navNonceRef.current;
+
+      if (hit.kind === "space" && hit.spaceId) {
+        setNavTarget({ nonce, kind: "space", spaceId: hit.spaceId });
+        setScreen({ kind: "space", spaceId: hit.spaceId });
+        return;
+      }
+
+      if ((hit.kind === "thread" || hit.kind === "thread_message") && hit.spaceId && hit.threadId) {
+        setNavTarget({
+          nonce,
+          kind: "space-thread",
+          spaceId: hit.spaceId,
+          threadId: hit.threadId,
+          ...(hit.messageId ? { focusMessageId: hit.messageId } : {}),
+          ...(hit.seq !== undefined ? { seq: hit.seq } : {}),
+        });
+        setScreen({ kind: "space", spaceId: hit.spaceId });
+        return;
+      }
+
+      if (hit.kind === "file" && hit.filePath) {
+        const section = hit.section ?? inferSearchFileSection(hit.filePath) ?? "docs/";
+        const fileTarget: Omit<FileNavigationTarget, "nonce"> = {
+          path: hit.filePath,
+          section,
+          ...(hit.reportPath ? { reportPath: hit.reportPath } : {}),
+          ...(query ? { searchQuery: query } : {}),
+        };
+        if (hit.scope === "space" && hit.spaceId) {
+          setNavTarget({ nonce, kind: "space-file", spaceId: hit.spaceId, ...fileTarget });
+          setScreen({ kind: "space", spaceId: hit.spaceId });
+        } else {
+          setNavTarget({ nonce, kind: "personal-file", ...fileTarget });
+          setScreen("files");
+        }
+        return;
+      }
+
+      if (hit.kind === "conversation" || hit.kind === "personal_message") {
+        const navSeq = ++personalNavSeqRef.current;
+        setPersonalNavNotice(null);
+        setNavTarget({
+          nonce,
+          kind: "personal-chat",
+          ...(hit.conversationId ? { conversationId: hit.conversationId } : {}),
+          ...(hit.messageId ? { focusMessageId: hit.messageId } : {}),
+          ...(hit.seq !== undefined ? { seq: hit.seq } : {}),
+        });
+        setScreen("dialog");
+
+        if (!hit.conversationId) {
+          setPersonalHistory(null);
+          setPersonalFocus(hit.messageId ? { nonce, messageId: hit.messageId, ...(hit.seq !== undefined ? { seq: hit.seq } : {}) } : null);
+          return;
+        }
+
+        const convId = hit.conversationId;
+        const focusId = hit.messageId;
+        const focusSeq = hit.seq;
+        const title = hit.conversationTitle ?? hit.title;
+
+        // Pre-arm focus target so autoscroll-to-bottom is suppressed when the switched transcript arrives.
+        if (focusId) {
+          setPersonalFocus({ nonce, messageId: focusId, ...(focusSeq !== undefined ? { seq: focusSeq } : {}) });
+        } else {
+          setPersonalFocus(null);
+        }
+
+        const loadPersonalHistory = async (reason: "old" | "conflict") => {
+          if (!focusId) {
+            setPersonalNavNotice(t("Агент сейчас выполняет задачу — переключение диалога временно недоступно."));
+            return;
+          }
+          const ctxRes = await api()?.getSearchContext?.({
+            scope: "personal",
+            conversationId: convId,
+            messageId: focusId,
+            ...(focusSeq !== undefined ? { seq: focusSeq } : {}),
+            radius: 25,
+          });
+          if (navSeq !== personalNavSeqRef.current) return;
+          if (ctxRes?.ok) {
+            setPersonalHistory({ state: { context: ctxRes.value, reason, title }, nonce: ++navNonceRef.current });
+          } else {
+            setPersonalNavNotice(ctxRes?.error.message || t("Не удалось загрузить исторический контекст сообщения."));
+          }
+        };
+
+        void (async () => {
+          const res = await api()?.switchConversation?.(convId);
+          if (navSeq !== personalNavSeqRef.current) return;
+          if (!res) {
+            setPersonalNavNotice(t("Не удалось открыть выбранный диалог."));
+            return;
+          }
+          if (res.ok) {
+            if (!focusId) {
+              setPersonalHistory(null);
+              return;
+            }
+            const inReturned = Array.isArray(res.value.messages)
+              ? res.value.messages.some((m) => m.id === focusId)
+              : dialogRef.current.items.some((it) => (it.kind === "user" || it.kind === "assistant") && it.id === focusId);
+            if (inReturned) {
+              setPersonalHistory(null);
+              setPersonalFocus({ nonce, messageId: focusId, ...(focusSeq !== undefined ? { seq: focusSeq } : {}) });
+            } else {
+              await loadPersonalHistory("old");
+            }
+            return;
+          }
+          if (res.error.code === "conflict") {
+            setPersonalFocus(null);
+            await loadPersonalHistory("conflict");
+            return;
+          }
+          setPersonalFocus(null);
+          setPersonalNavNotice(res.error.message || t("Не удалось открыть выбранный диалог."));
+        })();
+      }
+    },
+    [t],
+  );
 
   const isOnline = s.status?.connection === "online";
   useEffect(() => {
@@ -291,8 +514,62 @@ export function App() {
     };
   }, [screen, activeThread]);
 
+  const personalTargetFile = useMemo<FileNavigationTarget | null>(
+    () =>
+      navTarget?.kind === "personal-file"
+        ? {
+            nonce: navTarget.nonce,
+            path: navTarget.path,
+            section: navTarget.section,
+            ...(navTarget.reportPath ? { reportPath: navTarget.reportPath } : {}),
+            ...(navTarget.searchQuery ? { searchQuery: navTarget.searchQuery } : {}),
+          }
+        : null,
+    [navTarget],
+  );
+  const activeSpaceId = typeof screen === "object" ? screen.spaceId : null;
+  const spaceTargetThread = useMemo(
+    () =>
+      navTarget?.kind === "space-thread" && activeSpaceId && navTarget.spaceId === activeSpaceId
+        ? {
+            nonce: navTarget.nonce,
+            threadId: navTarget.threadId,
+            ...(navTarget.focusMessageId ? { focusMessageId: navTarget.focusMessageId } : {}),
+            ...(navTarget.seq !== undefined ? { seq: navTarget.seq } : {}),
+          }
+        : null,
+    [activeSpaceId, navTarget],
+  );
+  const spaceTargetFile = useMemo<FileNavigationTarget | null>(
+    () =>
+      navTarget?.kind === "space-file" && activeSpaceId && navTarget.spaceId === activeSpaceId
+        ? {
+            nonce: navTarget.nonce,
+            path: navTarget.path,
+            section: navTarget.section,
+            ...(navTarget.reportPath ? { reportPath: navTarget.reportPath } : {}),
+            ...(navTarget.searchQuery ? { searchQuery: navTarget.searchQuery } : {}),
+          }
+        : null,
+    [activeSpaceId, navTarget],
+  );
+
   if (!s.status) return null;
-  if (!signedIn || leaving) return <Login status={s.status} leaving={leaving} />;
+  if (!signedIn || leaving) {
+    return (
+      <>
+        <Login status={s.status} leaving={leaving} />
+        <div className="absolute end-4 top-4">
+          <ThemeButton light={light} toggle={() => setLight(!light)} compact />
+        </div>
+      </>
+    );
+  }
+
+  const sidebarLabel = compact ? t("Развернуть меню") : t("Свернуть меню");
+  const SidebarIcon = compact ? PanelLeftOpen : PanelLeftClose;
+  const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+  const searchShortcut = isMac ? "⌘K" : "Ctrl+K";
 
   const active = Object.values(s.dialog.tasks).filter((k) => !FINAL.has(k.status));
   const email = s.status.session.email ?? "";
@@ -301,12 +578,55 @@ export function App() {
   return (
     <PagePreviewOcclusionProvider>
     <div className={cn("flex h-full bg-background text-foreground", entered && "anim-enter")}>
-      <aside className="flex w-64 shrink-0 flex-col border-e border-border bg-sidebar">
-        <div className="flex items-center gap-2 px-4 pt-4 pb-3">
+      <aside
+        data-testid="sidebar"
+        data-compact={compact}
+        className={cn("flex shrink-0 flex-col overflow-y-auto border-e border-border bg-sidebar", compact ? "w-16" : "w-64")}
+      >
+        <div className={cn("flex shrink-0 items-center gap-2 px-3 pb-3 pt-4", compact && "flex-col")}>
           <SpringLogo compact className="h-7 w-7" />
-          <VideoWordmark compact />
+          {!compact && <VideoWordmark compact />}
+          <button
+            type="button"
+            data-testid="sidebar-toggle"
+            aria-controls="sidebar-details"
+            aria-expanded={!compact}
+            title={sidebarLabel}
+            aria-label={sidebarLabel}
+            onClick={() => setCompact(!compact)}
+            className={cn(
+              "grid shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+              compact ? "size-10" : "ms-auto size-8",
+            )}
+          >
+            <SidebarIcon className="size-5 rtl:-scale-x-100" />
+          </button>
         </div>
-        <nav className="relative px-2">
+        <nav className="flex shrink-0 flex-col items-center gap-1 px-2">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            data-testid="nav-search"
+            aria-label={t("Поиск")}
+            title={compact ? t("Поиск") : undefined}
+            className={cn(
+              "nav-item flex items-center gap-3 rounded-lg text-start text-sm text-foreground/70 transition-colors hover:bg-accent/50 hover:text-foreground",
+              compact ? "size-10 justify-center" : "h-9 w-full px-3",
+            )}
+          >
+            <Search className={cn("shrink-0", compact ? "size-5" : "size-4")} />
+            {!compact ? (
+              <>
+                <span>{t("Поиск")}</span>
+                <kbd
+                  data-testid="nav-search-shortcut"
+                  className="ms-auto rounded border border-border bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                >
+                  {searchShortcut}
+                </kbd>
+              </>
+            ) : null}
+          </button>
           {NAV.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
@@ -317,38 +637,75 @@ export function App() {
               }}
               data-testid={`nav-${key}`}
               aria-current={screen === key ? "page" : undefined}
+              aria-label={t(label)}
+              title={compact ? t(label) : undefined}
               className={cn(
-                "relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-start text-sm transition-colors",
-                screen === key ? "bg-accent text-white" : "text-foreground/60 hover:bg-accent/50 hover:text-foreground",
+                "nav-item flex items-center gap-3 rounded-lg text-start text-sm transition-colors",
+                compact ? "size-10 justify-center" : "h-9 w-full px-3",
+                screen === key ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent/50 hover:text-foreground",
               )}
             >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{t(label)}</span>
+              <Icon className={cn("shrink-0", compact ? "size-5" : "size-4")} />
+              {!compact && <span>{t(label)}</span>}
             </button>
           ))}
+          {compact && (
+            <button
+              type="button"
+              data-testid="nav-spaces"
+              aria-label={t("Пространства")}
+              title={t("Пространства")}
+              aria-current={typeof screen === "object" ? "page" : undefined}
+              onClick={() => {
+                setCompact(false);
+                requestAnimationFrame(() => spacesSection.current?.focus());
+              }}
+              className={cn(
+                "nav-item relative grid size-10 place-items-center rounded-lg transition-colors",
+                typeof screen === "object" ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <Users className="size-5" />
+              {Object.values(s.unreadBySpace).some((sp) => sp.unreadCount > 0) && (
+                <span className="absolute end-1 top-1 size-2 rounded-full bg-sky-500" />
+              )}
+            </button>
+          )}
         </nav>
-        <div className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-3">
-          <ConversationsNav online={s.status.connection === "online"} onOpen={() => setScreen("dialog")} />
-          <SpacesNav
+        <div id="sidebar-details" hidden={compact} className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-3">
+          <ConversationsNav
+            visible={screen === "dialog"}
             online={s.status.connection === "online"}
-            activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
-            canCreate={s.status.policy?.canCreateSpace !== false}
-            version={s.spacesVersion}
-            unreadBySpace={s.unreadBySpace}
-            onSelect={(spaceId) => {
-              dispatch({ kind: "spaceNotice.clear" });
-              setScreen({ kind: "space", spaceId });
+            onOpen={() => {
+              personalNavSeqRef.current += 1;
+              setPersonalHistory(null);
+              setPersonalFocus(null);
+              setPersonalNavNotice(null);
+              setScreen("dialog");
             }}
           />
+          <div ref={spacesSection} tabIndex={-1} aria-label={t("Пространства")}>
+            <SpacesNav
+              online={s.status.connection === "online"}
+              activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
+              canCreate={s.status.policy?.canCreateSpace !== false}
+              version={s.spacesVersion}
+              unreadBySpace={s.unreadBySpace}
+              onSelect={(spaceId) => {
+                dispatch({ kind: "spaceNotice.clear" });
+                setScreen({ kind: "space", spaceId });
+              }}
+            />
+          </div>
           <div>
-            <p className="px-3 pb-1 text-xs text-muted-foreground">{t("Активные задачи")}</p>
-            {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground/70">{t("Нет задач в работе")}</p> : null}
+            <p className="px-3 pb-1 text-xs text-muted-foreground light:font-semibold light:text-foreground">{t("Активные задачи")}</p>
+            {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground">{t("Нет задач в работе")}</p> : null}
             {active.map((k) => (
               <button
                 key={k.taskId}
                 type="button"
                 onClick={() => setScreen("dialog")}
-                className="flex h-8 w-full items-center gap-2 truncate rounded-lg px-3 text-start text-sm text-foreground/75 transition-colors hover:bg-accent/50 hover:text-foreground"
+                className="nav-item flex h-8 w-full items-center gap-2 truncate rounded-lg px-3 text-start text-sm text-foreground/75 transition-colors hover:bg-accent/50 hover:text-foreground"
                 title={k.title}
               >
                 {k.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <SpiralMark spin className="h-3.5 w-3.5" />}
@@ -357,9 +714,15 @@ export function App() {
             ))}
           </div>
         </div>
-        <div className="flex items-center gap-3 border-t border-border px-3 py-3">
-          <UserAvatar name={email} email={email} avatarUrl={s.status.session.avatarUrl} seed={email} size="lg" />
-          <div className="min-w-0 flex-1">
+        <div className="mt-auto flex shrink-0 justify-center px-2 py-2">
+          <ThemeButton light={light} toggle={() => setLight(!light)} compact={compact} />
+        </div>
+        <div className={cn("flex shrink-0 items-center gap-3 border-t border-border px-3 py-3", compact && "flex-col")}>
+          <div className="relative" title={email}>
+            <UserAvatar name={email} email={email} avatarUrl={s.status.session.avatarUrl} seed={email} size="lg" />
+            {compact && <span className={cn("absolute bottom-1 end-0 size-2.5 rounded-full ring-2 ring-sidebar", conn.tone)} title={t(conn.text)} />}
+          </div>
+          <div className={compact ? "sr-only" : "min-w-0 flex-1"}>
             <p className="truncate text-sm">{email}</p>
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="connection" data-state={s.status.connection}>
               <span className={cn("h-1.5 w-1.5 rounded-full", conn.tone, s.status.connection === "online" && "anim-pulse")} />
@@ -372,7 +735,7 @@ export function App() {
             data-testid="logout"
             title={t("Выйти")}
             aria-label={t("Выйти")}
-            className="group rounded-full p-2 text-muted-foreground transition-colors duration-500 hover:bg-white hover:text-black"
+            className="group rounded-full p-2 text-muted-foreground transition-colors duration-500 hover:bg-primary hover:text-primary-foreground"
           >
             <LogOut className="h-4 w-4 transition-transform duration-500 group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" />
           </button>
@@ -398,24 +761,44 @@ export function App() {
               dialog={s.dialog}
               attachments={s.attachments.filter((x) => !x.spaceId && (!x.streamKey || x.streamKey === PERSONAL_STREAM_KEY))}
               online={s.status.connection === "online"}
+              focusTarget={personalFocus}
+              historical={personalHistory}
+              navNotice={personalNavNotice}
+              reviseDoc={personalReviseDoc}
+              onExitHistorical={() => {
+                setPersonalHistory(null);
+                setPersonalFocus(null);
+              }}
+              onDismissNotice={() => setPersonalNavNotice(null)}
               onRemoveAttachment={(id) => dispatch({ kind: "attachments.remove", id })}
               onSent={() => dispatch({ kind: "attachments.clear", streamKey: PERSONAL_STREAM_KEY })}
               onSetupNotifications={() => setScreen("settings")}
             />
           ) : null}
-          {screen === "files" ? <SpaceFilesPage online={s.status.connection === "online"} /> : null}
+          {screen === "files" ? (
+            <SpaceFilesPage
+              online={s.status.connection === "online"}
+              targetFile={personalTargetFile}
+              onReviseWithAgent={(docPath) => {
+                setPersonalReviseDoc({ path: docPath, nonce: ++navNonceRef.current });
+                setScreen("dialog");
+              }}
+            />
+          ) : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
           {typeof screen === "object" ? (
             <SpaceWorkspace
+              compact={compact}
               spaceId={screen.spaceId}
               online={s.status.connection === "online"}
               dialogs={s.dialogs}
               attachments={s.attachments}
               version={s.spacesVersion}
               selfUserId={s.status.session.userId}
-              targetThreadId={navTarget?.spaceId === screen.spaceId ? navTarget.threadId : undefined}
+              targetThread={spaceTargetThread}
+              targetFile={spaceTargetFile}
               onActiveThreadChange={handleActiveThreadChange}
               onThreadLoaded={handleThreadLoaded}
               onRemoveAttachment={handleRemoveAttachment}
@@ -424,6 +807,14 @@ export function App() {
           ) : null}
         </div>
       </section>
+      <WorkspaceSearchPalette
+        key={searchSessionKey}
+        open={searchOpen}
+        online={s.status.connection === "online"}
+        activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
+        onClose={() => setSearchOpen(false)}
+        onSelect={handleSearchSelect}
+      />
     </div>
     </PagePreviewOcclusionProvider>
   );
@@ -435,9 +826,9 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
       data-testid={testId}
       className={cn(
         "flex items-center gap-2 border-b px-4 py-2 text-xs",
-        tone === "warn" && "border-amber-500/20 bg-amber-500/10 text-amber-200",
+        tone === "warn" && "border-amber-500/20 bg-amber-500/10 text-warning",
         tone === "muted" && "border-border bg-muted/50 text-muted-foreground",
-        tone === "error" && "border-red-500/20 bg-red-500/10 text-red-200",
+        tone === "error" && "border-red-500/20 bg-red-500/10 text-danger",
       )}
     >
       <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
@@ -480,7 +871,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
   };
   return (
     <Tag
-      className={cn("relative isolate shrink-0 overflow-hidden select-none", compact ? "inline-block" : "w-fit cursor-pointer")}
+      className={cn("wordmark relative isolate overflow-hidden select-none", compact ? "inline-block min-w-0" : "w-fit shrink-0 cursor-pointer")}
       aria-label="megabrain"
       onClick={compact ? undefined : (e) => void reassemble(e)}
       data-testid={compact ? undefined : "wordmark"}
@@ -507,7 +898,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
         className={cn(
           "relative block font-black text-white mix-blend-multiply",
           compact
-            ? "bg-black px-0.5 pb-[0.12em] text-[1.6rem] leading-[1.05] tracking-[-0.04em]"
+            ? "bg-black px-0.5 pb-[0.12em] text-[1.4rem] leading-[1.05] tracking-[-0.04em]"
             : "bg-black px-[0.06em] pt-[0.05em] pb-[0.22em] text-center whitespace-nowrap text-[clamp(3.5rem,12.5vw,9.5rem)] leading-[1] tracking-[-0.045em]",
         )}
       >
@@ -546,7 +937,7 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
         <div className="login-rest flex w-full flex-col items-center">
           <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:1350ms]">{t("Ваш рабочий помощник. Вход — через учётную запись организации.")}</p>
           {reason ? (
-            <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200" data-testid="login-reason">
+            <p className="mt-6 w-full rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-danger" data-testid="login-reason">
               {t(reason.message)}
             </p>
           ) : null}
@@ -569,7 +960,7 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
               t("Войти")
             )}
           </Button>
-          <p className="anim-fade mt-4 text-xs text-muted-foreground/80 [--delay:1600ms]">{t("Откроется браузер со страницей входа вашей организации.")}</p>
+          <p className="anim-fade mt-4 text-xs text-muted-foreground [--delay:1600ms]">{t("Откроется браузер со страницей входа вашей организации.")}</p>
         </div>
       </div>
     </main>
@@ -582,6 +973,12 @@ function Dialog({
   dialog,
   attachments,
   online,
+  focusTarget,
+  historical,
+  navNotice,
+  reviseDoc,
+  onExitHistorical,
+  onDismissNotice,
   onRemoveAttachment,
   onSent,
   onSetupNotifications,
@@ -589,6 +986,12 @@ function Dialog({
   dialog: DialogState;
   attachments: readonly AttachmentEvent[];
   online: boolean;
+  focusTarget?: MessageFocusTarget | null;
+  historical?: { state: HistoricalContextState; nonce: number } | null;
+  navNotice?: string | null;
+  reviseDoc?: { readonly path: string; readonly nonce: number } | null;
+  onExitHistorical?: () => void;
+  onDismissNotice?: () => void;
   onRemoveAttachment: (id: string) => void;
   onSent: () => void;
   onSetupNotifications: () => void;
@@ -596,25 +999,52 @@ function Dialog({
   const t = useT();
   const [text, setText] = useState("");
   const [fileMsg, setFileMsg] = useState<string | null>(null);
-  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta; doc?: ArtifactDocMeta } | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const lastReviseNonceRef = useRef<number | null>(null);
+  const build = usePageBuildPreview(dialog.items);
+  const inspectBuild = (runId: string) => {
+    setPreviewTarget(null);
+    build.open(runId);
+  };
   const files = useSpaceFileActions(setFileMsg);
   const { dragging, dropHandlers, attachDroppedFiles } = useFileDrop({
     enabled: online,
     onError: setFileMsg,
     t,
   });
-  const openAttachmentOrArtifact = (path: string, page?: ArtifactPageMeta) =>
-    isTextPreviewablePath(path) ? setPreviewTarget({ path, ...(page ? { page } : {}) }) : files.open(path);
+  const openAttachment = (path: string) => (isTextPreviewablePath(path) || isDocxPath(path) ? setPreviewTarget({ path }) : files.open(path));
+  const handleReviseWithAgent = useCallback(
+    (docPath: string) => {
+      const prompt = t("Доработай документ {path}: ", { path: docPath });
+      setText((prev) => (prev.includes(docPath) ? prev : `${prev ? `${prev}\n` : ""}${prompt}`));
+      inputRef.current?.focus();
+    },
+    [t],
+  );
+  useEffect(() => {
+    if (!reviseDoc || lastReviseNonceRef.current === reviseDoc.nonce) return;
+    lastReviseNonceRef.current = reviseDoc.nonce;
+    setPreviewTarget({ path: reviseDoc.path });
+    handleReviseWithAgent(reviseDoc.path);
+  }, [handleReviseWithAgent, reviseDoc]);
   const uploading = attachments.some((a) => a.state === "uploading");
   const ready = attachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
   const end = useRef<HTMLDivElement>(null);
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
   const openLink = (url: string) => void api()?.openLink(url);
+  const { highlightedMessageId, hasActiveFocus } = useMessageFocus(
+    scroller,
+    historical ? null : focusTarget,
+    dialog.items.length,
+    lenis,
+  );
   useEffect(() => {
+    if (historical || hasActiveFocus) return;
     // In recent Chromium, scrollIntoView returns a Promise; the effect must not return it to React.
     if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
     else void end.current?.scrollIntoView?.({ block: "end" });
-  }, [dialog.items.length]);
+  }, [dialog.items.length, hasActiveFocus, historical, lenis]);
 
   const send = (q: string) => {
     const v = q.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
@@ -630,12 +1060,12 @@ function Dialog({
   const empty = dialog.items.length === 0;
 
   return (
-    <div className="flex h-full min-h-0">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
-        {dragging && online ? (
+    <div className="flex h-full min-h-0 rtl:flex-row-reverse">
+      <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
+        {dragging && online && !historical ? (
           <div
             data-testid="dialog-drop-overlay"
-            className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-white/60 bg-background/80 backdrop-blur-[1px]"
+            className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-foreground/60 bg-background/80 backdrop-blur-[1px]"
           >
             <div className="flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium text-foreground shadow-lg">
               <Paperclip className="h-4 w-4" />
@@ -643,17 +1073,45 @@ function Dialog({
             </div>
           </div>
         ) : null}
+        {navNotice ? (
+          <div
+            data-testid="search-nav-notice"
+            className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs text-warning"
+          >
+            <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 text-start">{navNotice}</span>
+            {onDismissNotice ? (
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                aria-label={t("Закрыть")}
+                className="rounded-full p-1 text-warning hover:bg-amber-500/20"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {historical ? (
+          <HistoricalContextView
+            state={historical.state}
+            openLink={openLink}
+            onReturn={() => onExitHistorical?.()}
+            focusNonce={historical.nonce}
+          />
+        ) : (
+        <>
         <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
         <div className="flex min-h-full flex-col">
           {empty ? (
             // my-auto centers the block vertically, while py-8 keeps spacing from top banners when height is tight.
-            <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center px-6 py-8 text-center">
+            <div className="mx-auto my-auto flex w-full max-w-[50rem] flex-col items-center px-6 py-8 text-center">
               {/* Spiral unfolds on mount and keeps rotating slowly; video masking matches the wordmark. */}
               <span className="spin-slow mb-4 inline-block">
                 <SpringLogo className="h-16 w-16" />
               </span>
               <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
-              <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:200ms]">
+              <p className="anim-rise mt-3 text-[17px] text-muted-foreground [--delay:200ms]">
                 {t("Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.")}
               </p>
               <NotificationPrompt onSetup={onSetupNotifications} />
@@ -663,7 +1121,7 @@ function Dialog({
                     key={q}
                     type="button"
                     onClick={() => send(q)}
-                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-[15px] text-foreground/80 transition-colors duration-500 hover:text-white"
+                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-lg text-foreground/80 transition-colors duration-500 hover:text-foreground"
                   >
                     <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
                       <MessageSquare className="h-3.5 w-3.5" />
@@ -675,22 +1133,31 @@ function Dialog({
               </div>
             </div>
           ) : (
-            <div className="mx-auto w-full max-w-3xl space-y-5 px-6 py-6" data-testid="dialog-column">
+            <div className="chat-column mx-auto w-full max-w-chat space-y-5 px-6 py-6" data-testid="dialog-column">
               {groupDialogItems(dialog.items).map((entry) => {
                 if (entry.kind === "tool-group") {
                   return <ToolActivityLine key={`tg-${entry.id}`} tools={entry.tools} testId="tool" className="ms-10" />;
                 }
                 const it = entry.item;
                 switch (it.kind) {
-                  case "user":
+                  case "user": {
+                    const highlighted = highlightedMessageId === it.id;
                     return (
-                      <div key={`u-${it.id}`} className="anim-rise flex justify-end">
-                        <div className="max-w-[80%] rounded-3xl bg-secondary px-5 py-2.5 text-[15px] leading-relaxed" data-testid="msg-user" data-status={it.status}>
+                      <div
+                        key={`u-${it.id}`}
+                        data-message-id={it.id}
+                        data-search-highlighted={highlighted ? "true" : undefined}
+                        className={cn(
+                          "anim-rise flex justify-end rounded-3xl transition-all duration-300",
+                          highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
+                        )}
+                      >
+                        <div className="max-w-[80%] rounded-3xl [overflow-wrap:anywhere] bg-secondary px-5 py-2.5 text-lg leading-relaxed" data-testid="msg-user" data-status={it.status}>
                           <p className="whitespace-pre-wrap">{it.text}</p>
-                          {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachmentOrArtifact} /> : null}
+                          {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachment} /> : null}
                           {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
                           {it.status === "failed" ? (
-                            <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
+                            <p className="mt-1 flex items-center gap-1 text-xs text-danger">
                               {t("Не отправлено.")}
                               <button type="button" className="inline-flex items-center gap-1 underline" data-testid="retry" onClick={() => void api()?.retryMessage(it.id)}>
                                 <RotateCw className="h-3 w-3" /> {t("Повторить")}
@@ -700,33 +1167,49 @@ function Dialog({
                         </div>
                       </div>
                     );
-                  case "assistant":
+                  }
+                  case "assistant": {
+                    const highlighted = highlightedMessageId === it.id;
                     return (
-                      <div key={`a-${it.id}`} className="anim-rise flex gap-3" data-testid="msg-assistant" data-final={String(it.final)}>
+                      <div
+                        key={`a-${it.id}`}
+                        data-message-id={it.id}
+                        data-search-highlighted={highlighted ? "true" : undefined}
+                        className={cn(
+                          "anim-rise flex gap-3 rounded-2xl transition-all duration-300",
+                          highlighted && "bg-amber-400/15 p-1.5 ring-2 ring-amber-400/70",
+                        )}
+                        data-testid="msg-assistant"
+                        data-final={String(it.final)}
+                      >
                         <OrchestratorAvatar size="lg" spin={!it.final} className="mt-0.5" />
-                        <div className="min-w-0 flex-1 text-[15px] leading-relaxed">
+                        <div className="min-w-0 flex-1 text-lg leading-relaxed">
                           <Markdown text={it.text} openLink={openLink} />
                         </div>
                       </div>
                     );
+                  }
                   case "tool":
                     if (it.artifact && it.outcome === "ok") {
                       const path = it.artifact.path;
                       const page = it.artifact.page;
+                      const doc = it.artifact.doc;
                       return (
                         <ArtifactCard
                           key={`t-${it.id}`}
                           title={it.artifact.title}
+                          mediaType={it.artifact.mediaType}
                           path={path}
                           page={page}
-                          onOpen={() => openAttachmentOrArtifact(path, page)}
+                          doc={doc}
+                          onOpen={() => setPreviewTarget({ path, page, doc })}
                           onSave={() => files.save(path)}
                         />
                       );
                     }
                     return null;
                   case "page_progress":
-                    return <PageProgressCard key={`pp-${it.id}`} item={it} className="ms-10" />;
+                    return <PageProgressCard key={`pp-${it.id}`} item={it} onInspect={() => inspectBuild(it.runId)} className="ms-10" />;
                   case "task": {
                     const k = dialog.tasks[it.id];
                     if (!k) return null;
@@ -734,7 +1217,7 @@ function Dialog({
                     return (
                       <div
                         key={`k-${it.id}`}
-                        className="anim-rise row-hover ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm"
+                        className="chat-card anim-rise row-hover ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm"
                         data-testid="task"
                         data-status={k.status}
                       >
@@ -770,8 +1253,8 @@ function Dialog({
                       <div
                         key={`p-${it.id}`}
                         className={cn(
-                          "anim-rise ms-10 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
-                          a.outcome === undefined ? "border-white/40 bg-white/[0.06]" : "border-border bg-card",
+                          "chat-card anim-rise ms-10 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
+                          a.outcome === undefined ? "border-foreground/40 bg-foreground/[0.06]" : "border-border bg-card",
                         )}
                         data-testid="approval-item"
                         data-outcome={a.outcome ?? "pending"}
@@ -801,11 +1284,11 @@ function Dialog({
       </div>
       <form
         onSubmit={submit}
-        className="mx-auto w-full max-w-3xl px-6 pb-5"
+        className="chat-composer mx-auto w-full max-w-chat px-6 pb-5"
         data-testid="composer"
       >
         {fileMsg ? (
-          <p className="mb-2 text-xs text-red-300" data-testid="file-msg">
+          <p className="mb-2 text-xs text-danger" data-testid="file-msg">
             {fileMsg}
           </p>
         ) : null}
@@ -818,8 +1301,8 @@ function Dialog({
         ) : null}
         <div
           className={cn(
-            "flex items-end gap-3 rounded-3xl border border-input bg-card px-5 pt-4 pb-3 transition-[border-color,box-shadow] duration-500 focus-within:border-white/60 focus-within:shadow-[0_0_0_4px_rgb(255_255_255/0.04)]",
-            dragging && "border-white/70 shadow-[0_0_0_4px_rgb(255_255_255/0.08)]",
+            "chat-input-box flex items-end gap-3 rounded-3xl border border-input bg-card px-5 pt-4 pb-3 transition-[border-color,box-shadow] duration-500 focus-within:border-foreground/60 focus-within:ring-4 focus-within:ring-foreground/5",
+            dragging && "border-foreground/70 ring-4 ring-foreground/10 light:outline-2 light:outline-ring",
           )}
         >
           <button
@@ -834,11 +1317,12 @@ function Dialog({
             data-testid="attach"
             title={t("Приложить файлы")}
             aria-label={t("Приложить файлы")}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-500 hover:bg-white hover:text-black disabled:opacity-30"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-500 hover:bg-primary hover:text-primary-foreground disabled:opacity-30"
           >
             <Paperclip className="h-4 w-4" />
           </button>
           <textarea
+            ref={inputRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
@@ -853,7 +1337,7 @@ function Dialog({
             }}
             rows={4}
             placeholder={dragging ? t("Отпустите, чтобы приложить файлы") : t("Напишите помощнику…")}
-            className="max-h-72 min-h-28 flex-1 resize-none self-stretch bg-transparent align-top text-[15px] leading-7 outline-none placeholder:text-muted-foreground"
+            className="max-h-72 min-h-28 min-w-0 flex-1 resize-none self-stretch bg-transparent align-top text-lg leading-7 outline-none placeholder:text-muted-foreground"
             data-testid="input"
           />
           <button
@@ -861,23 +1345,29 @@ function Dialog({
             data-testid="send"
             aria-label={t("Отправить")}
             disabled={uploading || (text.trim() === "" && ready.length === 0)}
-            className="group grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-black transition-[transform,opacity] duration-500 [transition-timing-function:var(--ease-out)] hover:scale-110 active:scale-95 disabled:scale-90 disabled:opacity-25"
+            className="group grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-[transform,opacity] duration-500 [transition-timing-function:var(--ease-out)] hover:scale-110 active:scale-95 disabled:scale-90 disabled:opacity-25"
           >
             <ArrowUp className="h-4 w-4 transition-transform duration-500 group-hover:-translate-y-0.5" />
           </button>
         </div>
-        <p className="mt-2 text-center text-xs text-muted-foreground/70">{t("Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.")}</p>
+        <p className="mt-2 text-center text-xs text-muted-foreground">{t("Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.")}</p>
       </form>
+        </>
+        )}
       </div>
       {previewTarget ? (
         <FilePreviewPane
           path={previewTarget.path}
           canEdit={online}
           page={previewTarget.page}
-          onClose={() => setPreviewTarget(null)}
+          onClose={() => { setPreviewTarget(null); build.close(); }}
           onOpenExternal={() => files.open(previewTarget.path)}
           onSave={() => files.save(previewTarget.path)}
+          onPathChange={(nextPath) => setPreviewTarget({ path: nextPath })}
+          onReviseWithAgent={handleReviseWithAgent}
         />
+      ) : build.item ? (
+        <FilePreviewPane key={build.item.runId} progress={build.item} onClose={build.close} />
       ) : null}
     </div>
   );
@@ -895,8 +1385,8 @@ function Toggle({ checked, onChange, testId }: { checked: boolean; onChange: (v:
   return (
     <label className="relative inline-flex cursor-pointer items-center">
       <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
-      <span className="h-5 w-9 rounded-full bg-secondary transition-colors duration-500 peer-checked:bg-white" />
-      <span className="absolute start-0.5 h-4 w-4 rounded-full bg-foreground transition-[transform,background-color] duration-500 [transition-timing-function:var(--ease-snap)] peer-checked:translate-x-4 peer-checked:bg-black rtl:peer-checked:-translate-x-4" />
+      <span className="h-5 w-9 rounded-full bg-secondary transition-colors duration-500 peer-checked:bg-primary" />
+      <span className="absolute start-0.5 h-4 w-4 rounded-full bg-foreground transition-[transform,background-color] duration-500 [transition-timing-function:var(--ease-snap)] peer-checked:translate-x-4 peer-checked:bg-primary-foreground rtl:peer-checked:-translate-x-4" />
     </label>
   );
 }
@@ -943,7 +1433,7 @@ function Folders({ roots, filesEnabled, allowRoots }: { roots: readonly RootView
             <div className="row-title min-w-0 flex-1">
               <p className="text-sm font-medium">
                 {r.name}
-                {!r.available ? <span className="ms-2 text-xs font-normal text-red-300">{t("недоступна")}</span> : null}
+                {!r.available ? <span className="ms-2 text-xs font-normal text-danger">{t("недоступна")}</span> : null}
               </p>
               <p dir="ltr" className="truncate font-mono text-xs text-muted-foreground" title={r.path}>
                 {r.path}
@@ -955,7 +1445,7 @@ function Folders({ roots, filesEnabled, allowRoots }: { roots: readonly RootView
               data-testid="root-close"
               title={t("Закрыть папку")}
               aria-label={t("Закрыть папку")}
-              className="rounded-full p-2 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-white hover:text-black"
+              className="rounded-full p-2 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-primary hover:text-primary-foreground"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1007,7 +1497,7 @@ function OpsLog() {
                   <td dir="ltr" className="px-4 py-2 font-mono break-all">
                     {e.path ?? ""}
                   </td>
-                  <td className={cn("px-4 py-2", e.outcome === "ok" ? "text-emerald-300" : "text-red-300")}>
+                  <td className={cn("px-4 py-2", e.outcome === "ok" ? "text-success" : "text-danger")}>
                     {e.outcome === "ok" ? t("выполнено") : t("отказ: {code}", { code: e.code ?? "" })}
                   </td>
                   <td className="px-4 py-2 text-end text-muted-foreground">{t("{ms} мс", { ms: e.durationMs })}</td>

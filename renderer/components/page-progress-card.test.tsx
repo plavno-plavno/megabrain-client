@@ -31,7 +31,7 @@ describe("PageProgressCard", () => {
     const steps = screen.getAllByTestId("page-progress-step");
     expect(steps).toHaveLength(6);
     expect(steps.map((s) => s.dataset.step)).toEqual(["analyze", "plan", "generate", "behavior", "check", "visual"]);
-    expect(steps.map((s) => s.dataset.state)).toEqual(["done", "done", "done", "done", "active", "pending"]);
+    expect(steps.map((s) => s.dataset.state)).toEqual(["done", "done", "done", "done", "failed", "pending"]);
 
     expect(screen.getByTestId("page-progress-iteration").textContent).toContain("2 / 3");
     expect(screen.getByTestId("page-progress-checks").textContent).toContain("1");

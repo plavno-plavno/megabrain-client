@@ -14,3 +14,15 @@ export const isTextPreviewablePath = (path: string): boolean => TEXT_PREVIEW_EXT
 const HTML_EXT = /\.html?$/i;
 
 export const isHtmlPath = (path: string): boolean => HTML_EXT.test(path);
+
+const DOCX_EXT = /\.docx$/i;
+
+export const isDocxPath = (path: string): boolean => DOCX_EXT.test(path);
+
+export function inferSearchFileSection(path: string | undefined): "inbox/" | "docs/" | "artifacts/" | undefined {
+  if (!path) return undefined;
+  if (path.startsWith("inbox/")) return "inbox/";
+  if (path.startsWith("docs/")) return "docs/";
+  if (path.startsWith("artifacts/")) return "artifacts/";
+  return undefined;
+}

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MegabrainApi, UiEvent } from "@/lib/api";
@@ -61,5 +63,82 @@ describe("Переводы интерфейса", () => {
     expect(document.documentElement.dir).toBe("ltr");
     act(() => listener?.({ kind: "language", language: "ar", rtl: true }));
     await waitFor(() => expect(document.documentElement.dir).toBe("rtl"));
+  });
+
+  it("workspace-search-ui: Полнота переводов строк поиска во всех словарях локализации", () => {
+    const dir = join(process.cwd(), "renderer/lib/i18n");
+    const keysObj = JSON.parse(readFileSync(join(dir, "keys.json"), "utf8")) as Record<string, string>;
+    const allKeys = Object.keys(keysObj);
+    const searchKeys = [
+      "Поиск",
+      "Поиск по рабочему пространству",
+      "Все",
+      "Чаты",
+      "Пространства и треды",
+      "Только это пространство",
+      "Показать ещё",
+      "Ничего не найдено",
+      "Вернуться к последним",
+      "Просмотр исторического фрагмента переписки",
+      "Режим чтения истории (текущий диалог активен)",
+      "Показано: {n}",
+    ];
+    for (const sk of searchKeys) {
+      expect(allKeys).toContain(sk);
+    }
+
+    const vars = (s: string) =>
+      [...s.matchAll(/\{(\w+)\}/g)]
+        .map((m) => m[1])
+        .sort()
+        .join(",");
+
+    for (const lang of ["en", "de", "es", "sv", "fi", "pl", "ar", "ur"] as const) {
+      const dict = JSON.parse(readFileSync(join(dir, `${lang}.json`), "utf8")) as Record<string, string>;
+      for (const k of allKeys) {
+        expect(dict[k], `missing key "${k}" in ${lang}.json`).toBeTruthy();
+        expect(vars(dict[k]!), `mismatched placeholders for "${k}" in ${lang}.json`).toBe(vars(k));
+      }
+    }
+  });
+
+  it("docx-editor-ui: Перевод элементов редактора на все поддерживаемые языки без пропусков", () => {
+    const dir = join(process.cwd(), "renderer/lib/i18n");
+    const keysObj = JSON.parse(readFileSync(join(dir, "keys.json"), "utf8")) as Record<string, string>;
+    const allKeys = Object.keys(keysObj);
+    const docxKeys = [
+      "Новый документ Word",
+      "Доработать с агентом",
+      "Сохранить в docs/",
+      "Сохранить на месте",
+      "Сохранить как копию",
+      "Загрузить последнюю",
+      "Перезаписать",
+      "Параметры страницы",
+      "Структура документа",
+      "Скачать .docx",
+      "Печать / PDF",
+      "Word · {pages} стр. · {words} слов",
+      "Слов: {n}",
+      "Символов: {n}",
+      "Стр. (оценка): {n}",
+    ];
+    for (const dk of docxKeys) {
+      expect(allKeys).toContain(dk);
+    }
+
+    const vars = (s: string) =>
+      [...s.matchAll(/\{(\w+)\}/g)]
+        .map((m) => m[1])
+        .sort()
+        .join(",");
+
+    for (const lang of ["en", "de", "es", "sv", "fi", "pl", "ar", "ur"] as const) {
+      const dict = JSON.parse(readFileSync(join(dir, `${lang}.json`), "utf8")) as Record<string, string>;
+      for (const dk of docxKeys) {
+        expect(dict[dk], `missing docx key "${dk}" in ${lang}.json`).toBeTruthy();
+        expect(vars(dict[dk]!), `mismatched placeholders for "${dk}" in ${lang}.json`).toBe(vars(dk));
+      }
+    }
   });
 });

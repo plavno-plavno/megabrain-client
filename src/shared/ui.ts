@@ -44,6 +44,7 @@ export type UiEvent =
   | { readonly kind: "navigate"; readonly spaceId: string; readonly threadId?: string; readonly focusMessageId?: string }
   | { readonly kind: "pagePreview.state"; readonly previewId: string; readonly state: PagePreviewState; readonly reason?: string }
   | { readonly kind: "pagePreview.escape"; readonly previewId: string }
+  | { readonly kind: "shortcut.search" }
   | AttachmentEvent;
 
 /** Attachment upload progress: space path is populated once the file is accepted. */

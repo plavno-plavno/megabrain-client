@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -23,17 +23,22 @@ import {
   type PagePreviewState,
   type PageVerificationReport,
 } from "../../src/shared/page-agent";
+import type { SpaceFilePreview } from "../../src/shared/space-files";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { PageBuildPane, type PageBuildPaneProps } from "@/components/page-build-pane";
 import { Markdown } from "@/lib/markdown";
-import { cn, fileName, isHtmlPath, isTextPreviewablePath } from "@/lib/utils";
+import { findQueryRanges, HighlightedText } from "@/lib/search-highlight";
+import { cn, fileName, isDocxPath, isHtmlPath, isTextPreviewablePath } from "@/lib/utils";
 import { CodeEditor, languageForPath } from "@/components/code-editor";
 import { usePagePreviewOccluded } from "@/components/page-preview-occlusion";
 import { PageReportView } from "@/components/page-report-view";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 
-export { isHtmlPath, isTextPreviewablePath };
+const LazyDocxEditorPane = lazy(() => import("@/components/docx-editor").then((m) => ({ default: m.DocxEditorPane })));
+
+export { isDocxPath, isHtmlPath, isTextPreviewablePath };
 
 /** Whether the file can be displayed in rendered Markdown mode. */
 export function isMarkdownPath(path: string): boolean {
@@ -56,15 +61,19 @@ function htmlPreviewErrorMessage(code: string, t: ReturnType<typeof useT>): stri
 function htmlStatusTone(status: ArtifactPageStatus): string {
   switch (status) {
     case "passed":
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+      return "border-emerald-500/30 bg-emerald-500/10 text-success";
     case "passed_with_warnings":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+      return "border-amber-500/30 bg-amber-500/10 text-warning";
     case "best_effort":
-      return "border-orange-500/30 bg-orange-500/10 text-orange-200";
+      return "border-orange-500/30 bg-orange-500/10 text-caution";
   }
 }
 
-type PreviewState = { status: "loading" } | { status: "ready"; text: string } | { status: "error"; code: string };
+type PreviewState =
+  | { status: "loading" }
+  | { status: "ready"; text: string }
+  | { status: "readonly"; preview: SpaceFilePreview }
+  | { status: "error"; code: string };
 type HtmlLoadState =
   | { status: "loading" }
   | { status: "ready"; previewId: string; electronVersion: string; bytes: number }
@@ -78,29 +87,39 @@ type HtmlSourceState =
 /**
  * Inline 60% right-hand pane for viewing/editing text files and live isolated HTML pages (split view, no modals).
  */
-export function FilePreviewPane({
+export function FilePreviewPane(props: PageBuildPaneProps | Parameters<typeof StoredFilePreviewPane>[0]) {
+  if ("progress" in props) return <PageBuildPane {...props} />;
+  return <StoredFilePreviewPane {...props} />;
+}
+
+function StoredFilePreviewPane({
   path,
   spaceId,
   canEdit = true,
   page,
   reportPath,
+  highlightQuery,
   onClose,
   onOpenExternal,
   onSave,
   onSaved,
+  onPathChange,
+  onReviseWithAgent,
 }: {
   path: string;
   spaceId?: string;
   canEdit?: boolean;
   page?: ArtifactPageMeta;
   reportPath?: string;
+  highlightQuery?: string;
   onClose: () => void;
   onOpenExternal?: () => void;
   onSave?: () => void;
   onSaved?: (file: SpaceFileView) => void;
+  onPathChange?: (nextPath: string) => void;
+  onReviseWithAgent?: (docPath: string) => void;
 }) {
-  const isHtml = isHtmlPath(path);
-  if (isHtml) {
+  if (isHtmlPath(path)) {
     return (
       <HtmlFilePreviewPane
         path={path}
@@ -114,11 +133,41 @@ export function FilePreviewPane({
       />
     );
   }
+  if (isDocxPath(path)) {
+    return (
+      <Suspense
+        fallback={
+          <aside
+            aria-label={fileName(path)}
+            data-testid="file-preview-pane"
+            data-docx-editor="true"
+            className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 flex-col items-center justify-center border-s border-border bg-card"
+          >
+            <SpiralMark spin className="h-5 w-5" />
+          </aside>
+        }
+      >
+        <LazyDocxEditorPane
+          path={path}
+          spaceId={spaceId}
+          canEdit={canEdit}
+          highlightQuery={highlightQuery}
+          onClose={onClose}
+          onSave={onSave}
+          onSaved={onSaved}
+          onPathChange={onPathChange}
+          onReviseWithAgent={onReviseWithAgent}
+        />
+      </Suspense>
+    );
+  }
   return (
-    <TextFilePreviewPane
+    <FileContentPane
+      key={path}
       path={path}
       spaceId={spaceId}
-      canEdit={canEdit}
+      canEdit={canEdit && isTextPreviewablePath(path)}
+      highlightQuery={highlightQuery}
       onClose={onClose}
       onOpenExternal={onOpenExternal}
       onSave={onSave}
@@ -504,11 +553,11 @@ function HtmlFilePreviewPane({
       aria-label={fileName(path)}
       data-testid="file-preview-pane"
       data-preview-kind="html"
-      className="flex h-full min-h-0 w-[60%] min-w-[320px] shrink-0 flex-col border-s border-border bg-card"
+      className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 flex-col border-l border-border bg-card"
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex max-h-[45%] shrink-0 flex-wrap items-center justify-between gap-2 overflow-y-auto border-b border-border px-4 py-3">
+        <div className="min-w-0 flex-1 basis-44">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-sm font-semibold tracking-tight" data-testid="md-preview-title">
               {fileName(path)}
@@ -537,8 +586,8 @@ function HtmlFilePreviewPane({
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <div className="flex items-center rounded-full border border-border bg-background p-0.5" data-testid="html-mode-switcher">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center rounded-2xl border border-border bg-background p-0.5" data-testid="html-mode-switcher">
             <button
               type="button"
               onClick={() => switchMode("preview")}
@@ -546,7 +595,7 @@ function HtmlFilePreviewPane({
               aria-pressed={htmlMode === "preview"}
               className={cn(
                 "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
-                htmlMode === "preview" ? "bg-white text-black" : "text-muted-foreground hover:text-foreground",
+                htmlMode === "preview" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Eye className="h-3 w-3" /> {t("Просмотр")}
@@ -558,7 +607,7 @@ function HtmlFilePreviewPane({
               aria-pressed={htmlMode === "source"}
               className={cn(
                 "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
-                htmlMode === "source" ? "bg-white text-black" : "text-muted-foreground hover:text-foreground",
+                htmlMode === "source" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Code2 className="h-3 w-3" /> {t("Код")}
@@ -571,7 +620,7 @@ function HtmlFilePreviewPane({
                 aria-pressed={htmlMode === "report"}
                 className={cn(
                   "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
-                  htmlMode === "report" ? "bg-white text-black" : "text-muted-foreground hover:text-foreground",
+                  htmlMode === "report" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <FileCheck2 className="h-3 w-3" /> {t("Отчёт проверки")}
@@ -621,7 +670,7 @@ function HtmlFilePreviewPane({
       {hasElectronMismatch ? (
         <div
           data-testid="html-electron-mismatch-banner"
-          className="flex items-center gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-200"
+          className="flex items-center gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-warning"
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span>
@@ -637,7 +686,7 @@ function HtmlFilePreviewPane({
       {browserConfirmOpen ? (
         <div
           data-testid="html-browser-confirm"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-100"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-warning"
         >
           <span className="min-w-0 flex-1">
             {t("Страница откроется в системном браузере вне изолированной песочницы без блокировки сети. Продолжить?")}
@@ -665,7 +714,7 @@ function HtmlFilePreviewPane({
       ) : null}
 
       {browserError ? (
-        <div className="border-b border-red-500/25 bg-red-500/10 px-4 py-1.5 text-xs text-red-200" data-testid="html-browser-error">
+        <div className="border-b border-red-500/25 bg-red-500/10 px-4 py-1.5 text-xs text-danger" data-testid="html-browser-error">
           {browserError}
         </div>
       ) : null}
@@ -673,11 +722,11 @@ function HtmlFilePreviewPane({
       {htmlMode === "source" && saveStatus !== "idle" ? (
         <div className="flex items-center justify-end gap-2 border-b border-border bg-secondary/40 px-4 py-1.5 text-xs">
           {saveStatus === "saved" ? (
-            <span className="inline-flex items-center gap-1 text-emerald-400" data-testid="editor-save-status">
+            <span className="inline-flex items-center gap-1 text-success" data-testid="editor-save-status">
               <Check className="h-3.5 w-3.5" /> {t("Сохранено")}
             </span>
           ) : saveStatus === "error" && saveError ? (
-            <span className="text-red-300" data-testid="editor-save-error">
+            <span className="text-danger" data-testid="editor-save-error">
               {saveError}
             </span>
           ) : null}
@@ -689,8 +738,8 @@ function HtmlFilePreviewPane({
         {htmlMode === "preview" ? (
           loadState.status === "error" ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="html-preview-error" data-code={loadState.code}>
-              <AlertTriangle className="h-6 w-6 text-red-400" />
-              <p className="max-w-md text-sm text-red-200">{htmlPreviewErrorMessage(loadState.code, t)}</p>
+              <AlertTriangle className="h-6 w-6 text-danger" />
+              <p className="max-w-md text-sm text-danger">{htmlPreviewErrorMessage(loadState.code, t)}</p>
               {loadState.code !== "too_large" && loadState.code !== "integrity_mismatch" ? (
                 <Button variant="outline" onClick={() => setReloadNonce((n) => n + 1)} className="h-8 px-3 text-xs">
                   <RefreshCw className="h-3.5 w-3.5" /> {t("Перезагрузить")}
@@ -703,7 +752,7 @@ function HtmlFilePreviewPane({
               data-testid="html-preview-recovery"
               data-state={runtimeState}
             >
-              <AlertTriangle className="h-7 w-7 text-amber-300" />
+              <AlertTriangle className="h-7 w-7 text-warning" />
               <div className="max-w-md space-y-1">
                 <p className="text-sm font-medium">
                   {runtimeState === "hung"
@@ -751,7 +800,7 @@ function HtmlFilePreviewPane({
               <SpiralMark spin className="h-5 w-5" />
             </div>
           ) : sourceState.status === "error" ? (
-            <p className="px-5 py-4 text-sm text-red-300" data-testid="md-preview-error">
+            <p className="px-5 py-4 text-sm text-danger" data-testid="md-preview-error">
               {previewErrorMessage(sourceState.code, t)}
             </p>
           ) : (
@@ -783,10 +832,11 @@ function HtmlFilePreviewPane({
   );
 }
 
-function TextFilePreviewPane({
+function FileContentPane({
   path,
   spaceId,
   canEdit = true,
+  highlightQuery,
   onClose,
   onOpenExternal,
   onSave,
@@ -795,12 +845,15 @@ function TextFilePreviewPane({
   path: string;
   spaceId?: string;
   canEdit?: boolean;
+  highlightQuery?: string;
   onClose: () => void;
   onOpenExternal?: () => void;
   onSave?: () => void;
   onSaved?: (file: SpaceFileView) => void;
 }) {
   const t = useT();
+  const occluded = usePagePreviewOccluded();
+  const contentRef = useRef<HTMLDivElement>(null);
   const isMd = isMarkdownPath(path);
   const isJson = /\.json$/i.test(path);
   const lang = languageForPath(path);
@@ -821,17 +874,20 @@ function TextFilePreviewPane({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape" || e.defaultPrevented || occluded) return;
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [occluded, onClose]);
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
     setDraft("");
-    const req = api()?.readSpaceText?.(path, spaceId) ?? api()?.readSpaceMarkdown?.(path, spaceId);
+    const req = isTextPreviewablePath(path)
+      ? api()?.readSpaceText?.(path, spaceId) ?? api()?.readSpaceMarkdown?.(path, spaceId)
+      : api()?.readSpacePreview?.(path, spaceId);
     if (!req) {
       setState({ status: "error", code: "failed" });
       return () => {
@@ -841,11 +897,13 @@ function TextFilePreviewPane({
     void req.then(
       (r) => {
         if (cancelled) return;
-        if (r.ok) {
+        if (!r.ok) {
+          setState({ status: "error", code: r.error.code });
+        } else if (typeof r.value === "string") {
           setState({ status: "ready", text: r.value });
           setDraft(r.value);
         } else {
-          setState({ status: "error", code: r.error.code });
+          setState({ status: "readonly", preview: r.value });
         }
       },
       () => {
@@ -856,6 +914,13 @@ function TextFilePreviewPane({
       cancelled = true;
     };
   }, [path, spaceId]);
+
+  useEffect(() => {
+    if (!highlightQuery?.trim()) return;
+    if (state.status !== "ready" && state.status !== "readonly") return;
+    const firstMark = contentRef.current?.querySelector<HTMLElement>('mark[data-search-match="true"]');
+    firstMark?.scrollIntoView?.({ block: "center" });
+  }, [highlightQuery, mode, state]);
 
   const dirty = state.status === "ready" && draft !== state.text;
 
@@ -909,16 +974,16 @@ function TextFilePreviewPane({
     <aside
       aria-label={fileName(path)}
       data-testid="file-preview-pane"
-      className="flex h-full min-h-0 w-[60%] min-w-[320px] shrink-0 flex-col border-s border-border bg-card"
+      className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 flex-col border-l border-border bg-card"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex max-h-[45%] shrink-0 flex-wrap items-center justify-between gap-2 overflow-y-auto border-b border-border px-4 py-3">
+        <div className="min-w-0 flex-1 basis-44">
           <div className="flex items-center gap-2">
             <h2 className="truncate text-sm font-semibold tracking-tight" data-testid="md-preview-title">
               {fileName(path)}
             </h2>
             <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 font-mono text-[11px] text-muted-foreground" data-testid="editor-language">
-              {lang.label}
+              {isTextPreviewablePath(path) ? lang.label : fileName(path).split(".").pop()?.toUpperCase()}
             </span>
             {!canEdit ? (
               <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="editor-readonly-badge">
@@ -930,16 +995,16 @@ function TextFilePreviewPane({
             {path}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
           {isMd && state.status === "ready" ? (
-            <div className="flex items-center rounded-full border border-border bg-background p-0.5">
+            <div className="flex max-w-full flex-wrap items-center rounded-2xl border border-border bg-background p-0.5">
               <button
                 type="button"
                 onClick={() => setMode("preview")}
                 data-testid="editor-mode-preview"
                 className={cn(
                   "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
-                  mode === "preview" ? "bg-white text-black" : "text-muted-foreground hover:text-foreground",
+                  mode === "preview" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <Eye className="h-3 w-3" /> {t("Предпросмотр")}
@@ -950,7 +1015,7 @@ function TextFilePreviewPane({
                 data-testid="editor-mode-edit"
                 className={cn(
                   "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
-                  mode === "edit" ? "bg-white text-black" : "text-muted-foreground hover:text-foreground",
+                  mode === "edit" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <Code2 className="h-3 w-3" /> {t("Код")}
@@ -1004,42 +1069,60 @@ function TextFilePreviewPane({
       {jsonError || saveStatus !== "idle" ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/40 px-4 py-1.5 text-xs">
           {jsonError ? (
-            <span className="truncate text-amber-300" data-testid="editor-json-error">
+            <span className="truncate text-warning" data-testid="editor-json-error">
               JSON: {jsonError}
             </span>
           ) : (
             <span />
           )}
           {saveStatus === "saved" ? (
-            <span className="inline-flex items-center gap-1 text-emerald-400" data-testid="editor-save-status">
+            <span className="inline-flex items-center gap-1 text-success" data-testid="editor-save-status">
               <Check className="h-3.5 w-3.5" /> {t("Сохранено")}
             </span>
           ) : saveStatus === "error" && saveError ? (
-            <span className="text-red-300" data-testid="editor-save-error">
+            <span className="text-danger" data-testid="editor-save-error">
               {saveError}
             </span>
           ) : null}
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div ref={contentRef} className="min-h-0 flex-1 overflow-hidden">
         {state.status === "loading" ? (
           <div className="flex justify-center py-8" data-testid="md-preview-loading">
             <SpiralMark spin className="h-5 w-5" />
           </div>
         ) : state.status === "error" ? (
-          <p className="px-5 py-4 text-sm text-red-300" data-testid="md-preview-error">
+          <p className="px-5 py-4 text-sm text-danger" data-testid="md-preview-error">
             {previewErrorMessage(state.code, t)}
           </p>
+        ) : state.status === "readonly" ? (
+          state.preview.kind === "image" ? (
+            <img
+              className="h-full w-full object-contain p-4"
+              alt={fileName(path)}
+              src={state.preview.dataUrl}
+              onError={() => setState({ status: "error", code: "unsupported" })}
+            />
+          ) : (
+            <pre dir="auto" className="h-full overflow-auto p-5 font-sans text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="document-preview">
+              {highlightQuery?.trim() ? (
+                <HighlightedText text={state.preview.text} ranges={findQueryRanges(state.preview.text, highlightQuery)} />
+              ) : (
+                state.preview.text
+              )}
+            </pre>
+          )
         ) : isMd && mode === "preview" ? (
           <div className="h-full overflow-y-auto px-5 py-4 text-sm leading-relaxed" data-testid="md-preview-content">
-            <Markdown text={draft} openLink={(url) => void api()?.openLink(url)} />
+            <Markdown text={draft} openLink={(url) => void api()?.openLink(url)} highlightQuery={highlightQuery} />
           </div>
         ) : (
           <CodeEditor
             value={draft}
             path={path}
             readOnly={!canEdit}
+            highlightQuery={highlightQuery}
             onChange={(next) => {
               setDraft(next);
               setSaveStatus("idle");

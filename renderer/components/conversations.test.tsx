@@ -100,7 +100,11 @@ describe("Стабильность списка диалогов и левого
     expect(navDialog.className).toContain("bg-accent");
     expect(navFiles.className).not.toContain("bg-accent text-white");
 
+    const conversation = await screen.findByTestId("conversation");
+    expect(conversation.getAttribute("aria-current")).toBe("true");
     fireEvent.click(navFiles);
+    expect(conversation.getAttribute("aria-current")).toBeNull();
+    expect(conversation.getAttribute("data-current")).toBe("true");
     expect(navFiles.getAttribute("aria-current")).toBe("page");
     expect(navFiles.className).toContain("bg-accent");
     expect(container.querySelector(".nav-indicator")).toBeNull();

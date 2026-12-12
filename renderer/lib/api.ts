@@ -1,6 +1,17 @@
 /** Access to the preload API. Types come from shared modules; no Node.js calls here. */
 import type { ApprovalView, AttachmentEvent, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
 import type {
+  ArtifactDocMeta,
+  ArtifactDocVisualStatus,
+  DocBlueprint,
+  DocFidelity,
+  DocImportWarning,
+  DocTemplateId,
+  DocxCreateResult,
+  DocxReadResult,
+  DocxWriteResult,
+} from "../../src/shared/docx";
+import type {
   ArtifactPageMeta,
   ArtifactPageStatus,
   PagePreviewBounds,
@@ -9,8 +20,22 @@ import type {
   PagePreviewState,
   PageVerificationReport,
 } from "../../src/shared/page-agent";
-import type { SpaceFile } from "../../src/shared/space-files";
-import type { ConversationList, ConversationSummary } from "../../src/shared/conversations";
+import type { SpaceFile, SpaceFilePreview } from "../../src/shared/space-files";
+import type { ConversationList, ConversationSummary, ShownMessage } from "../../src/shared/conversations";
+import type {
+  SearchAuthor,
+  SearchContextInput,
+  SearchContextMessage,
+  SearchContextResult,
+  SearchFileSection,
+  SearchHighlightRange,
+  SearchHit,
+  SearchHitKind,
+  SearchQueryInput,
+  SearchResults,
+  SearchScope,
+  SearchTotalByCategory,
+} from "../../src/shared/search";
 import type { DialogState } from "../../src/shared/dialog";
 import type {
   DirectoryDepartment,
@@ -35,12 +60,21 @@ import type { OpEntry } from "../../src/main/device/oplog";
 
 export type {
   ApprovalView,
+  ArtifactDocMeta,
+  ArtifactDocVisualStatus,
   ArtifactPageMeta,
   ArtifactPageStatus,
   AttachmentEvent,
   DialogState,
   DirectoryDepartment,
   DirectoryUser,
+  DocBlueprint,
+  DocFidelity,
+  DocImportWarning,
+  DocTemplateId,
+  DocxCreateResult,
+  DocxReadResult,
+  DocxWriteResult,
   LanguageView,
   MessageAuthor,
   OpEntry,
@@ -67,7 +101,23 @@ export type {
   UiSnapshot,
 };
 export type SpaceFileView = SpaceFile;
-export type { ConversationList, ConversationSummary };
+export type {
+  ConversationList,
+  ConversationSummary,
+  SearchAuthor,
+  SearchContextInput,
+  SearchContextMessage,
+  SearchContextResult,
+  SearchFileSection,
+  SearchHighlightRange,
+  SearchHit,
+  SearchHitKind,
+  SearchQueryInput,
+  SearchResults,
+  SearchScope,
+  SearchTotalByCategory,
+  ShownMessage,
+};
 
 export type MailProvider = "google" | "microsoft";
 export interface NotificationSettings {
@@ -94,12 +144,13 @@ export interface MegabrainApi {
   attachDropped(files: File[], space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
   openSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
   readSpaceMarkdown(path: string, spaceId?: string): Promise<Result<string>>;
+  readSpacePreview(path: string, spaceId?: string): Promise<Result<SpaceFilePreview>>;
   readSpaceText(path: string, spaceId?: string): Promise<Result<string>>;
   writeSpaceText(path: string, content: string, spaceId?: string): Promise<Result<SpaceFile>>;
   /** User dialogs: active and archived, newest first. */
   listConversations(): Promise<Result<ConversationList>>;
   /** Set the active dialog; omit the ID to start a new one. The feed updates via a `dialog` event. */
-  switchConversation(conversationId?: string): Promise<Result<{ conversationId: string }>>;
+  switchConversation(conversationId?: string): Promise<Result<{ conversationId: string; messages?: ShownMessage[] }>>;
   saveSpaceFile(path: string, spaceId?: string): Promise<Result<boolean>>;
   /** Delete a space file (after UI confirmation). */
   deleteSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
@@ -150,6 +201,11 @@ export interface MegabrainApi {
   readPageReport(path: string, spaceId?: string): Promise<Result<PageVerificationReport>>;
   openPageInBrowser(req: { path: string; spaceId?: string; confirmed: true }): Promise<Result<void>>;
   readPageThumbnail(path: string, spaceId?: string): Promise<Result<string>>;
+  searchWorkspace(req: SearchQueryInput): Promise<Result<SearchResults>>;
+  getSearchContext(req: SearchContextInput): Promise<Result<SearchContextResult>>;
+  readDocx(path: string, spaceId?: string): Promise<Result<DocxReadResult>>;
+  writeDocx(req: { path: string; blueprint: DocBlueprint; expectedSha256?: string; spaceId?: string }): Promise<Result<DocxWriteResult>>;
+  createDocx(req: { name: string; title?: string; template?: DocTemplateId; spaceId?: string }): Promise<Result<DocxCreateResult>>;
   onEvent(listener: (e: UiEvent) => void): () => void;
 }
 

@@ -68,6 +68,7 @@ describe("IPC: фиксированный набор и проверка выз�
     for (const bad of [".derived/inbox/a.pdf.txt", "/etc/passwd", "inbox/../secret", "docs/./a.txt", "other/file.txt"]) {
       expect(() => validateInvoke(MAIN_INVOKE, "space.open", [{ path: bad, spaceId: "spc_01" }])).toThrow(IpcValidationError);
       expect(() => validateInvoke(MAIN_INVOKE, "space.readMarkdown", [{ path: bad, spaceId: "spc_01" }])).toThrow(IpcValidationError);
+      expect(() => validateInvoke(MAIN_INVOKE, "space.readPreview", [{ path: bad, spaceId: "spc_01" }])).toThrow(IpcValidationError);
       expect(() => validateInvoke(MAIN_INVOKE, "space.save", [{ path: bad, spaceId: "spc_01" }])).toThrow(IpcValidationError);
       expect(() => validateInvoke(MAIN_INVOKE, "space.delete", [{ path: bad, spaceId: "spc_01" }])).toThrow(IpcValidationError);
       expect(() => validateInvoke(MAIN_INVOKE, "dialog.send", [{ text: "hi", spaceId: "spc_01", attachments: [bad] }])).toThrow(IpcValidationError);
@@ -143,5 +144,129 @@ describe("IPC: фиксированный набор и проверка выз�
     expect(() =>
       validateInvoke(MAIN_INVOKE, "pagePreview.openInBrowser", [{ path: "artifacts/r/deck.html", confirmed: true, extra: 1 }]),
     ).toThrow(IpcValidationError);
+  });
+
+  it("workspace-search-ui: Отклонение невалидных параметров IPC-каналов поиска", () => {
+    // Valid search.query & search.context calls
+    expect(
+      validateInvoke(MAIN_INVOKE, "search.query", [{ query: "договор", types: ["file", "personal_message"], spaceId: "spc_01", limit: 20, offset: 0 }]),
+    ).toEqual([{ query: "договор", types: ["file", "personal_message"], spaceId: "spc_01", limit: 20, offset: 0 }]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "personal", conversationId: "conv-1", messageId: "m-1", radius: 25 }]),
+    ).toEqual([{ scope: "personal", conversationId: "conv-1", messageId: "m-1", radius: 25 }]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "space", spaceId: "spc_01", threadId: "thr_1", messageId: "m-9", seq: 42, radius: 10 }]),
+    ).toEqual([{ scope: "space", spaceId: "spc_01", threadId: "thr_1", messageId: "m-9", seq: 42, radius: 10 }]);
+
+    // Invalid search.query calls
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "   " }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "x".repeat(201) }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "ok", types: ["invalid_kind"] }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "ok", limit: 0 }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "ok", limit: 51 }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "ok", offset: -1 }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "ok", offset: 10_001 }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.query", [{ query: "ok", extra: true }])).toThrow(IpcValidationError);
+
+    // Invalid search.context calls
+    expect(() => validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "global", messageId: "m-1" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "personal", conversationId: "conv-1" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "personal", messageId: "m-1" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "space", spaceId: "spc_01", messageId: "m-1" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "personal", conversationId: "conv-1", messageId: "m-1", radius: 0 }])).toThrow(
+      IpcValidationError,
+    );
+    expect(() => validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "personal", conversationId: "conv-1", messageId: "m-1", radius: 101 }])).toThrow(
+      IpcValidationError,
+    );
+    expect(() => validateInvoke(MAIN_INVOKE, "search.context", [{ scope: "personal", conversationId: "conv-1", messageId: "m-1", extra: 1 }])).toThrow(
+      IpcValidationError,
+    );
+  });
+
+  it("docx-editor-ui: Отклонение невалидных параметров IPC-каналов документов Word", () => {
+    const validSha = "a".repeat(64);
+    const validBlueprint = {
+      version: 1,
+      meta: { title: "Отчёт" },
+      page: { size: "A4", orientation: "portrait", margins: "normal" },
+      headerFooter: {},
+      theme: "corporate",
+      blocks: [{ id: "b_1", type: "paragraph", runs: [{ text: "Привет" }] }],
+    };
+
+    // Valid calls
+    expect(validateInvoke(MAIN_INVOKE, "files.readDocx", [{ path: "docs/report.docx", spaceId: "spc_01" }])).toEqual([
+      { path: "docs/report.docx", spaceId: "spc_01" },
+    ]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "files.writeDocx", [
+        { path: "docs/report.docx", blueprint: validBlueprint, expectedSha256: validSha, spaceId: "spc_01" },
+      ]),
+    ).toEqual([{ path: "docs/report.docx", blueprint: validBlueprint, expectedSha256: validSha, spaceId: "spc_01" }]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "files.createDocx", [{ name: "Квартальный отчёт", title: "Q4", template: "report", spaceId: "spc_01" }]),
+    ).toEqual([{ name: "Квартальный отчёт", title: "Q4", template: "report", spaceId: "spc_01" }]);
+
+    // Invalid paths: outside sections, traversal `..`, `.derived/`, wrong extension
+    for (const badPath of [
+      ".derived/docs/a.docx",
+      "docs/../secret.docx",
+      "inbox/./a.docx",
+      "/etc/passwd.docx",
+      "other/report.docx",
+      "docs/report.md",
+      "docs/report.pdf",
+    ]) {
+      expect(() => validateInvoke(MAIN_INVOKE, "files.readDocx", [{ path: badPath }])).toThrow(IpcValidationError);
+      expect(() => validateInvoke(MAIN_INVOKE, "files.writeDocx", [{ path: badPath, blueprint: validBlueprint }])).toThrow(IpcValidationError);
+    }
+
+    // Extra properties rejected by .strict()
+    expect(() => validateInvoke(MAIN_INVOKE, "files.readDocx", [{ path: "docs/a.docx", extra: true }])).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "files.writeDocx", [{ path: "docs/a.docx", blueprint: validBlueprint, extra: 1 }]),
+    ).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "files.createDocx", [{ name: "a", extra: 1 }])).toThrow(IpcValidationError);
+
+    // Invalid expectedSha256
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "files.writeDocx", [{ path: "docs/a.docx", blueprint: validBlueprint, expectedSha256: "not-a-sha" }]),
+    ).toThrow(IpcValidationError);
+
+    // Invalid DocBlueprint (empty blocks, unsafe javascript: link, duplicate block ids)
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "files.writeDocx", [{ path: "docs/a.docx", blueprint: { version: 1, blocks: [] } }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "files.writeDocx", [
+        {
+          path: "docs/a.docx",
+          blueprint: {
+            version: 1,
+            blocks: [{ id: "b_1", type: "paragraph", runs: [{ text: "x", link: "javascript:alert(1)" }] }],
+          },
+        },
+      ]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "files.writeDocx", [
+        {
+          path: "docs/a.docx",
+          blueprint: {
+            version: 1,
+            blocks: [
+              { id: "dup", type: "paragraph", runs: [{ text: "a" }] },
+              { id: "dup", type: "paragraph", runs: [{ text: "b" }] },
+            ],
+          },
+        },
+      ]),
+    ).toThrow(IpcValidationError);
+
+    // Invalid createDocx params
+    expect(() => validateInvoke(MAIN_INVOKE, "files.createDocx", [{ name: "   " }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "files.createDocx", [{ name: "ok", template: "unknown_tpl" }])).toThrow(IpcValidationError);
   });
 });

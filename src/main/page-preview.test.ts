@@ -78,6 +78,7 @@ function createHarness(opts: { html?: Uint8Array; hangTimeoutMs?: number; heartb
   let zoomFactor = opts.zoom ?? 1;
   let contentSize = { x: 0, y: 0, width: 1200, height: 800 };
   let nextWcId = 100;
+  let mainFocusCount = 0;
 
   const win: PreviewWindowLike = {
     isDestroyed: () => false,
@@ -91,6 +92,9 @@ function createHarness(opts: { html?: Uint8Array; hangTimeoutMs?: number; heartb
     },
     webContents: {
       getZoomFactor: () => zoomFactor,
+      focus: () => {
+        mainFocusCount += 1;
+      },
       on: (ev, fn) => winWcEmitter.on(ev, fn),
       removeListener: (ev, fn) => winWcEmitter.removeListener(ev, fn),
     },
@@ -232,6 +236,7 @@ function createHarness(opts: { html?: Uint8Array; hangTimeoutMs?: number; heartb
     events,
     childViews,
     downloadHtml,
+    getMainFocusCount: () => mainFocusCount,
     setZoom: (z: number) => {
       zoomFactor = z;
       winWcEmitter.emit("zoom-changed");
@@ -500,6 +505,59 @@ describe("PagePreviewManager (isolated WebContentsView)", () => {
     // Trusted active preview webContents ID emits pagePreview.escape.
     expect(h.manager.handleUnconsumedEscape(previewWcId)).toBe(true);
     expect(h.events).toContainEqual({ kind: "pagePreview.escape", previewId: opened.previewId });
+
+    await h.manager.closeAll();
+  });
+
+  it("workspace-search-ui: Перехват Cmd или Ctrl и K при фокусе внутри HTML-предпросмотра", async () => {
+    const h = createHarness();
+    const opened = await h.manager.open({ path: "artifacts/r/deck.html" });
+    await vi.waitFor(() => expect(h.events).toContainEqual({ kind: "pagePreview.state", previewId: opened.previewId, state: "ready" }));
+
+    const wcEmitter = h.views[0]!.emitter;
+
+    // Ctrl+K (Windows/Linux)
+    const evCtrl = { preventDefault: vi.fn() };
+    wcEmitter.emit("before-input-event", evCtrl, { type: "keyDown", key: "k", code: "KeyK", control: true, meta: false, alt: false, shift: false });
+    expect(evCtrl.preventDefault).toHaveBeenCalledTimes(1);
+    expect(h.getMainFocusCount()).toBe(1);
+    expect(h.events.filter((e) => e.kind === "shortcut.search")).toHaveLength(1);
+
+    // Cmd+K (macOS)
+    const evMeta = { preventDefault: vi.fn() };
+    wcEmitter.emit("before-input-event", evMeta, { type: "keyDown", key: "K", code: "KeyK", control: false, meta: true, alt: false, shift: false });
+    expect(evMeta.preventDefault).toHaveBeenCalledTimes(1);
+    expect(h.getMainFocusCount()).toBe(2);
+    expect(h.events.filter((e) => e.kind === "shortcut.search")).toHaveLength(2);
+
+    // Non-Latin keyboard layout (e.g. Russian "л" on physical KeyK)
+    const evCyr = { preventDefault: vi.fn() };
+    wcEmitter.emit("before-input-event", evCyr, { type: "keyDown", key: "л", code: "KeyK", control: true, meta: false, alt: false, shift: false });
+    expect(evCyr.preventDefault).toHaveBeenCalledTimes(1);
+    expect(h.getMainFocusCount()).toBe(3);
+    expect(h.events.filter((e) => e.kind === "shortcut.search")).toHaveLength(3);
+
+    // Non-matching events must pass through untouched
+    for (const ignored of [
+      { type: "keyUp", key: "k", code: "KeyK", control: true, meta: false, alt: false, shift: false },
+      { type: "keyDown", key: "k", code: "KeyK", control: true, meta: false, alt: true, shift: false },
+      { type: "keyDown", key: "k", code: "KeyK", control: true, meta: false, alt: false, shift: true },
+      { type: "keyDown", key: "k", code: "KeyK", control: false, meta: false, alt: false, shift: false },
+      { type: "keyDown", key: "p", code: "KeyP", control: true, meta: false, alt: false, shift: false },
+    ]) {
+      const ev = { preventDefault: vi.fn() };
+      wcEmitter.emit("before-input-event", ev, ignored);
+      expect(ev.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(h.events.filter((e) => e.kind === "shortcut.search")).toHaveLength(3);
+
+    // page-preview-preload.ts remains zero-capability (no contextBridge, no search IPC)
+    const preloadSrc = readFileSync(new URL("../preload/page-preview-preload.ts", import.meta.url), "utf8");
+    const preloadCode = preloadSrc.replace(/\/\/.*$/gm, "");
+    expect(preloadCode).not.toContain("contextBridge");
+    expect(preloadCode).not.toContain("ipcRenderer.invoke");
+    expect(preloadCode).not.toContain("shortcut.search");
+    expect(preloadCode).not.toContain("search.query");
 
     await h.manager.closeAll();
   });

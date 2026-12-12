@@ -188,7 +188,7 @@ export function SpaceMembersPage({
                 }}
                 placeholder={t("Введите имя, email или user:ID…")}
                 data-testid="member-add-id"
-                className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-white/40"
+                className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-foreground/40"
               />
               {suggestions.length > 0 ? (
                 <div
@@ -277,7 +277,7 @@ export function SpaceMembersPage({
       ) : null}
 
       {error ? (
-        <p className="text-sm text-red-300" data-testid="member-error">
+        <p className="text-sm text-danger" data-testid="member-error">
           {error}
         </p>
       ) : null}
@@ -311,7 +311,7 @@ export function SpaceMembersPage({
                   data-testid="member-remove"
                   title={t("Удалить участника")}
                   aria-label={t("Удалить участника")}
-                  className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-red-500 hover:text-white disabled:opacity-40"
+                  className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-red-600 hover:text-white disabled:opacity-40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -348,7 +348,7 @@ export function SpaceMembersPage({
                   onChange={(e) => setCatalogQuery(e.target.value)}
                   placeholder={t("Поиск по имени, email или отделу…")}
                   data-testid="catalog-search"
-                  className="h-9 w-full rounded-xl border border-input bg-background ps-9 pe-3 text-sm outline-none focus:border-white/40"
+                  className="h-9 w-full rounded-xl border border-input bg-background ps-9 pe-3 text-sm outline-none focus:border-foreground/40"
                 />
               </div>
               <select

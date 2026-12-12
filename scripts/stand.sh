@@ -50,15 +50,22 @@ EOF
   update-desktop-database "$(dirname "$desktop")" 2>/dev/null || true
 fi
 
-# Rebuild if sources are newer than the build.
-if [[ $build -eq 1 || ! -d "$ROOT/dist" ]] || [[ -n "$(find "$ROOT/src" "$ROOT/renderer" -newer "$ROOT/dist" -type f -not -path '*/.next/*' -print -quit 2>/dev/null)" ]]; then
+# Check build inputs only. A change in the package scripts can switch the renderer bundler.
+needs_build() {
+  [[ -f "$ROOT/dist/main/main.cjs" && -f "$ROOT/renderer/out/index.html" && -f "$ROOT/renderer/out/csp.json" ]] || return 0
+  [[ -n "$(find "$ROOT/src" "$ROOT/renderer" "$ROOT/package.json" "$ROOT/pnpm-lock.yaml" "$ROOT/tsconfig.json" \
+    "$ROOT/scripts/build-app.mjs" "$ROOT/scripts/csp-hashes.mjs" \
+    \( -name .next -o -name out \) -prune -o -type f -newer "$ROOT/dist" -print -quit)" ]]
+}
+if [[ $build -eq 1 ]] || needs_build; then
   echo "сборка клиента…"
-  (cd "$ROOT" && pnpm build >/dev/null)
+  (cd "$ROOT" && pnpm build)
   touch "$ROOT/dist"
 fi
 
 curl -sf -o /dev/null "$MB_CORTEX_URL/docs" || echo "внимание: cortex не отвечает на $MB_CORTEX_URL" >&2
 
+echo "запуск Electron…"
 if [[ $bg -eq 1 ]]; then
   nohup "$ELECTRON" "$ROOT" "${args[@]}" >"$MB_USER_DATA/client.log" 2>&1 &
   echo "клиент запущен в фоне (pid $!), лог: $MB_USER_DATA/client.log"

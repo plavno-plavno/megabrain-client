@@ -135,6 +135,7 @@ export interface PreviewWindowLike {
   };
   readonly webContents: {
     getZoomFactor(): number;
+    focus?(): void;
     on(event: "zoom-changed", listener: (...args: unknown[]) => void): unknown;
     removeListener(event: "zoom-changed", listener: (...args: unknown[]) => void): unknown;
   };
@@ -547,6 +548,23 @@ export class PagePreviewManager {
 
   private bindWebContentsEvents(slot: ActiveSlot, wc: PreviewWebContentsLike): void {
     const gen = slot.generation;
+    wc.on("before-input-event", (event, input) => {
+      if (slot.disposed || this.active !== slot || slot.generation !== gen) return;
+      const inp = input as
+        | { type?: unknown; key?: unknown; code?: unknown; control?: unknown; meta?: unknown; alt?: unknown; shift?: unknown }
+        | undefined;
+      if (!inp || inp.type !== "keyDown") return;
+      if (inp.alt || inp.shift) return;
+      if (!inp.meta && !inp.control) return;
+      const key = typeof inp.key === "string" ? inp.key.toLowerCase() : "";
+      const code = typeof inp.code === "string" ? inp.code : "";
+      if (key !== "k" && code !== "KeyK") return;
+      (event as { preventDefault?: () => void } | undefined)?.preventDefault?.();
+      if (!slot.window.isDestroyed()) {
+        slot.window.webContents.focus?.();
+      }
+      this.d.emit({ kind: "shortcut.search" });
+    });
     wc.on("render-process-gone", (_e, details) => {
       if (slot.disposed || this.active !== slot || slot.generation !== gen) return;
       this.stopHeartbeat(slot);

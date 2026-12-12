@@ -13,10 +13,13 @@ import { DevicePipeline } from "./device/pipeline.js";
 import { ExecutorHost } from "./executor-host.js";
 import { pickFilesWithFallback } from "./file-picker.js";
 import { PAGE_PREVIEW_SCHEME_PRIVILEGE, PagePreviewManager } from "./page-preview.js";
+import { WorkspaceSearch, WorkspaceSearchError } from "./search.js";
 import { SpaceActions } from "./space-actions.js";
 import { SpaceFiles, SpaceFilesError } from "./space-files.js";
 import { SpacesError, SpacesService } from "./spaces.js";
 import type { SpaceRole } from "../shared/spaces.js";
+import type { DocBlueprint, DocTemplateId } from "../shared/docx.js";
+import type { SearchContextInput, SearchQueryInput } from "../shared/search.js";
 import { Conversations, ConversationsError } from "./conversations.js";
 import { tr } from "./i18n.js";
 import { LanguageService } from "./language.js";
@@ -35,6 +38,17 @@ app.enableSandbox();
 if (process.platform === "linux") app.commandLine.appendSwitch("xdg-portal-required-version", "999");
 
 const E2E = process.env.MB_E2E === "1";
+if (!app.isPackaged && !E2E && process.platform === "linux") {
+  // A driver warning alone does not tell us whether Chromium fell back to software.
+  let lastCompositing: string | undefined;
+  app.on("gpu-info-update", () => {
+    const { gpu_compositing } = app.getGPUFeatureStatus();
+    if (gpu_compositing && gpu_compositing !== lastCompositing) {
+      lastCompositing = gpu_compositing;
+      console.info(`[Electron] gpu_compositing=${gpu_compositing}`);
+    }
+  });
+}
 // Single instance: the SSO callback link (`megabrain://auth/callback`) arrives at the already running application.
 if (!E2E && !app.requestSingleInstanceLock()) app.exit(0);
 
@@ -264,6 +278,7 @@ const spaceActions = new SpaceActions({
     return r.canceled ? undefined : r.filePath;
   },
   openPath: (p) => shell.openPath(p),
+  tr,
 });
 
 const e2eHangTimeout = E2E && process.env.MB_PAGE_HANG_TIMEOUT_MS ? Number(process.env.MB_PAGE_HANG_TIMEOUT_MS) : undefined;
@@ -299,6 +314,7 @@ function refreshConversation(): void {
     });
 }
 const conversations = new Conversations({ send: (m) => core.sendRequest(m), onSwitched: refreshConversation });
+const workspaceSearch = new WorkspaceSearch({ send: (m) => core.sendRequest(m) });
 
 const spacesService: SpacesService = new SpacesService({
   cortex,
@@ -314,6 +330,7 @@ const core: ClientCore = new ClientCore({
   files: spaceFiles,
   conversations,
   spaces: spacesService,
+  search: workspaceSearch,
   currentAuthor: (spaceId) => {
     const acc = session.snapshot().account;
     if (!acc) return undefined;
@@ -417,7 +434,14 @@ const fileResult = async <T>(fn: () => Promise<T>) => {
   try {
     return { ok: true as const, value: await fn() };
   } catch (e) {
-    const code = e instanceof SpaceFilesError || e instanceof ConversationsError || e instanceof SpacesError || e instanceof CortexError ? e.code : "failed";
+    const code =
+      e instanceof SpaceFilesError ||
+      e instanceof ConversationsError ||
+      e instanceof SpacesError ||
+      e instanceof WorkspaceSearchError ||
+      e instanceof CortexError
+        ? e.code
+        : "failed";
     return { ok: false as const, error: { code, message: e instanceof Error ? e.message : "failed" } };
   }
 };
@@ -454,6 +478,10 @@ handle("space.readMarkdown", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
   return fileResult(() => spaceActions.readMarkdown(m.path, m.spaceId));
 });
+handle("space.readPreview", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.readPreview(m.path, m.spaceId));
+});
 handle("space.readText", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
   return fileResult(() => spaceActions.readText(m.path, m.spaceId));
@@ -476,7 +504,7 @@ handle("conversations.switch", (a) =>
     const id = first<{ conversationId?: string }>(a).conversationId;
     const r = await conversations.switchTo(id);
     core.showConversation(r.messages);
-    return { conversationId: r.conversationId };
+    return { conversationId: r.conversationId, messages: r.messages };
   }),
 );
 handle("dialog.retry", (a) => {
@@ -684,6 +712,26 @@ handle("pagePreview.openInBrowser", (a) => {
 handle("pagePreview.readThumbnail", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
   return fileResult(() => spaceActions.readThumbnail(m.path, m.spaceId));
+});
+handle("search.query", (a) => {
+  const m = first<SearchQueryInput>(a);
+  return fileResult(() => workspaceSearch.query(m));
+});
+handle("search.context", (a) => {
+  const m = first<SearchContextInput>(a);
+  return fileResult(() => workspaceSearch.context(m));
+});
+handle("files.readDocx", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.readDocx(m.path, m.spaceId));
+});
+handle("files.writeDocx", (a) => {
+  const m = first<{ path: string; blueprint: DocBlueprint; expectedSha256?: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.writeDocx(m.path, m.blueprint, m.expectedSha256, m.spaceId));
+});
+handle("files.createDocx", (a) => {
+  const m = first<{ name: string; title?: string; template?: DocTemplateId; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.createDocx(m));
 });
 
 const approvalHandlers: Record<ApprovalChannel, (args: unknown) => unknown> = {

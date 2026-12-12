@@ -164,7 +164,7 @@ describe("модель диалога", () => {
       kind: "page_progress",
       id: "run_page_1",
       phase: "check",
-      completedSteps: ["analyze", "plan", "generate", "behavior"],
+      completedSteps: ["analyze", "plan", "generate"],
       iteration: 1,
       maxIterations: 3,
       checks: { errors: 2, warnings: 1 },

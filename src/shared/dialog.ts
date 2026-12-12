@@ -60,10 +60,15 @@ export type DialogItem =
       readonly parentRunId: string;
       readonly phase: PageProgressPhase;
       readonly completedSteps: readonly PageProgressStep[];
+      readonly thumbnailIteration?: number;
+      readonly hoverThumbnail?: string;
+      readonly history?: readonly { phase: PageProgressPhase; iteration: number; message: string }[];
       readonly iteration: number;
       readonly maxIterations: number;
       readonly message?: string;
       readonly checks?: PageProgressChecks;
+      readonly plan?: PageProgressEvent["plan"];
+      readonly behavior?: PageProgressEvent["behavior"];
       readonly review?: PageProgressReview;
       readonly thumbnail?: string;
       readonly collapsed?: boolean;
@@ -124,13 +129,17 @@ function computeCompletedSteps(
   iteration: number,
 ): readonly PageProgressStep[] {
   if (phase === "done") return [...PAGE_PROGRESS_STEPS];
-  const newIteration = prev !== undefined && iteration > prev.iteration;
-  const stepIdx = (PAGE_PROGRESS_STEPS as readonly string[]).indexOf(phase);
-  if (stepIdx >= 0) {
-    return PAGE_PROGRESS_STEPS.slice(0, stepIdx);
-  }
-  if (newIteration) return ["analyze", "plan"];
-  return prev?.completedSteps ?? [];
+  if (phase === "analyze") return [];
+  if (phase === "plan") return ["analyze"];
+  if (phase === "generate") return ["analyze", "plan"];
+  if (phase === "failed") return prev?.completedSteps ?? [];
+  // Checks and scenarios can run in either order, and can repeat on the same build.
+  const same = prev?.iteration === iteration ? prev : undefined;
+  const completed: PageProgressStep[] = ["analyze", "plan", "generate"];
+  if (phase !== "check" && same?.checks?.errors === 0) completed.push("check");
+  if (phase !== "behavior" && same?.behavior && same.behavior.total === same.behavior.passed) completed.push("behavior");
+  if (phase === "snapshot" && same?.review?.pass) completed.push("visual");
+  return completed;
 }
 
 export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
@@ -303,9 +312,17 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           const newIter = prev !== undefined && e.iteration > prev.iteration;
           const completedSteps = computeCompletedSteps(prev, e.phase, e.iteration);
           const nextMessage = e.message !== undefined ? e.message : newIter ? undefined : prev?.message;
-          const nextChecks = e.checks ?? (newIter ? undefined : prev?.checks);
-          const nextReview = e.review ?? (newIter ? undefined : prev?.review);
-          const nextThumb = thumb ?? prev?.thumbnail;
+          const changed = newIter || e.phase === "generate";
+          const nextChecks = e.checks ?? (changed || e.phase === "check" ? undefined : prev?.checks);
+          const nextPlan = e.plan ?? prev?.plan;
+          const nextBehavior = e.behavior ?? (changed || e.phase === "behavior" ? undefined : prev?.behavior);
+          const nextReview = e.review ?? (changed || e.phase === "behavior" || e.phase === "check" ? undefined : prev?.review);
+          const pageThumb = e.phase === "behavior" ? undefined : thumb;
+          const nextThumb = pageThumb ?? prev?.thumbnail;
+          const hoverThumb = e.phase === "behavior" ? thumb : changed ? undefined : prev?.hoverThumbnail;
+          const history = prev?.history ?? [];
+          const last = history[history.length - 1];
+          const append = e.message && (last?.phase !== e.phase || last.iteration !== e.iteration || last.message !== e.message);
           const nextAuthor = e.author ?? prev?.author;
           const nextCollapsed = e.phase === "failed" ? false : hasMatchingArtifact ? true : prev?.collapsed;
           return {
@@ -318,9 +335,13 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
             iteration: e.iteration,
             maxIterations: e.maxIterations,
             ...(nextMessage !== undefined ? { message: nextMessage } : {}),
+            ...(nextPlan ? { plan: nextPlan } : {}),
+            ...(nextBehavior ? { behavior: nextBehavior } : {}),
             ...(nextChecks !== undefined ? { checks: nextChecks } : {}),
             ...(nextReview !== undefined ? { review: nextReview } : {}),
-            ...(nextThumb !== undefined ? { thumbnail: nextThumb } : {}),
+            history: append ? [...history.slice(-79), { phase: e.phase, iteration: e.iteration, message: e.message! }] : history,
+            ...(nextThumb !== undefined ? { thumbnail: nextThumb, thumbnailIteration: pageThumb ? e.iteration : prev?.thumbnailIteration } : {}),
+            ...(hoverThumb ? { hoverThumbnail: hoverThumb } : {}),
             ...(nextCollapsed !== undefined ? { collapsed: nextCollapsed } : {}),
             ...(nextAuthor !== undefined ? { author: nextAuthor } : {}),
           };

@@ -5,10 +5,8 @@ import {
   Clock,
   Columns2,
   Download,
-  ExternalLink,
   FileBarChart2,
-  FileImage,
-  FileSpreadsheet,
+  FilePlus2,
   FileText,
   GitBranch,
   Globe,
@@ -23,15 +21,18 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { api, type ArtifactPageMeta, type ArtifactPageStatus, type SpaceFileView } from "@/lib/api";
+import { api, type ArtifactDocMeta, type ArtifactDocVisualStatus, type ArtifactPageMeta, type ArtifactPageStatus, type DocTemplateId, type SpaceFileView } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
-import { cn, fileName, isHtmlPath } from "@/lib/utils";
+import { cn, fileName, isDocxPath, isHtmlPath } from "@/lib/utils";
+import { DOC_VISUAL_STATUS_LABELS } from "../../src/shared/docx";
 import { PAGE_STATUS_LABELS, pageKindLabel } from "../../src/shared/page-agent";
 import { displaySpaceMemberName, resolveSpaceMember, type SpaceMemberView, type SpaceRole } from "../../src/shared/spaces";
 import type { AttachmentEvent } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
+import type { FileNavigationTarget } from "@/components/historical-context";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
+import { FileIcon } from "@/components/file-icon";
 import { Page } from "@/components/page";
 import { UserAvatar } from "@/components/user-avatar";
 
@@ -194,7 +195,7 @@ export function AttachmentChip({ a, onRemove }: { a: AttachmentEvent; onRemove: 
     <span
       className={cn(
         "anim-rise inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs",
-        a.state === "failed" ? "max-w-full border-red-500/30 bg-red-500/10 text-red-200" : "max-w-64 border-input bg-secondary text-foreground/85",
+        a.state === "failed" ? "max-w-full border-red-500/30 bg-red-500/10 text-danger" : "max-w-64 border-input bg-secondary text-foreground/85",
       )}
       data-testid="attachment"
       data-state={a.state}
@@ -203,7 +204,7 @@ export function AttachmentChip({ a, onRemove }: { a: AttachmentEvent; onRemove: 
       {a.state === "uploading" ? <SpiralMark spin className="h-3 w-3" /> : <Paperclip className="h-3 w-3 shrink-0" />}
       <span className="truncate">{a.name}</span>
       <span className="shrink-0 text-muted-foreground">{a.state === "failed" ? t(UPLOAD_ERRORS[a.error ?? ""] ?? "ошибка") : formatSize(a.size, t)}</span>
-      <button type="button" onClick={onRemove} aria-label={t("Убрать вложение")} className="rounded-full p-0.5 hover:bg-white hover:text-black" data-testid="attachment-remove">
+      <button type="button" onClick={onRemove} aria-label={t("Убрать вложение")} className="rounded-full p-0.5 hover:bg-primary hover:text-primary-foreground" data-testid="attachment-remove">
         <X className="h-3 w-3" />
       </button>
     </span>
@@ -219,7 +220,7 @@ export function SentAttachments({ paths, onOpen }: { paths: readonly string[]; o
           key={p}
           type="button"
           onClick={() => onOpen(p)}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-1 text-xs text-foreground/85 hover:bg-white hover:text-black"
+          className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-xs text-foreground/85 hover:bg-primary hover:text-primary-foreground"
           data-testid="sent-attachment"
           title={p}
         >
@@ -254,101 +255,110 @@ function pageKindIcon(kind: string | undefined): typeof Sparkles {
 function pageStatusClass(status: ArtifactPageStatus): string {
   switch (status) {
     case "passed":
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+      return "border-emerald-500/30 bg-emerald-500/10 text-success";
     case "passed_with_warnings":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+      return "border-amber-500/30 bg-amber-500/10 text-warning";
     case "best_effort":
-      return "border-orange-500/30 bg-orange-500/10 text-orange-200";
+      return "border-orange-500/30 bg-orange-500/10 text-caution";
   }
 }
 
-/** Card for an artifact saved by the agent (supports extended HTML page metadata). */
+function docStatusClass(status: ArtifactDocVisualStatus): string {
+  switch (status) {
+    case "passed":
+      return "border-emerald-500/30 bg-emerald-500/10 text-success";
+    case "warnings":
+      return "border-amber-500/30 bg-amber-500/10 text-warning";
+    case "skipped":
+      return "border-border bg-muted/50 text-muted-foreground";
+  }
+}
+
+/** Card for an artifact saved by the agent (supports extended HTML page and Word document metadata). */
 export function ArtifactCard({
   title,
   path,
+  mediaType,
   page,
+  doc,
   onOpen,
   onSave,
 }: {
   title: string;
   path: string;
+  mediaType?: string;
   page?: ArtifactPageMeta;
+  doc?: ArtifactDocMeta;
   onOpen: () => void;
   onSave: () => void;
 }) {
   const t = useT();
-  const Icon = page ? pageKindIcon(page.kind) : Sparkles;
+  const PageIcon = pageKindIcon(page?.kind);
   return (
-    <div
-      className={cn(
-        "anim-rise row-hover ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm",
-        page && "cursor-pointer",
-      )}
-      data-testid="artifact"
-      data-page-kind={page?.kind ?? ""}
-      data-page-status={page?.status ?? ""}
-      onClick={page ? onOpen : undefined}
-    >
-      <span className="row-thumb grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand/20">
-        <Icon className="h-4 w-4 text-brand" />
-      </span>
-      <div className="row-title min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <p className="truncate font-medium">{title}</p>
-          {page ? (
-            <span
-              data-testid="artifact-page-kind"
-              className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground"
-            >
-              {t(pageKindLabel(page.kind))}
-            </span>
-          ) : null}
-          {page ? (
-            <span
-              data-testid="artifact-page-status"
-              data-status={page.status}
-              className={cn("inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", pageStatusClass(page.status))}
-            >
-              <ShieldCheck className="h-3 w-3" />
-              {t(PAGE_STATUS_LABELS[page.status])}
-            </span>
-          ) : null}
-        </div>
-        <p className="truncate text-xs text-muted-foreground" title={path}>
-          {fileName(path)}
-        </p>
-      </div>
-      <Button
-        variant="outline"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpen();
-        }}
-        data-testid="artifact-open"
+    <div className="artifact-card chat-card anim-rise row-hover relative ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm">
+      <button
+        type="button"
+        className="artifact-preview static flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-start outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+        data-testid="artifact"
+        data-page-kind={page?.kind ?? ""}
+        data-page-status={page?.status ?? ""}
+        data-doc-fidelity={doc?.fidelity ?? ""}
+        data-doc-visual-status={doc?.visualStatus ?? ""}
+        onClick={onOpen}
+        title={path}
       >
-        <ExternalLink className="h-3.5 w-3.5" /> {t("Открыть")}
-      </Button>
-      <Button
-        variant="outline"
-        onClick={(e) => {
-          e.stopPropagation();
-          onSave();
-        }}
-        data-testid="artifact-save"
-      >
+        <FileIcon path={path} mediaType={mediaType} />
+        <span className="row-title min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate font-medium">{title}</span>
+            {page ? (
+              <>
+                <span data-testid="artifact-page-kind" className="inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] text-accent-foreground">
+                  <PageIcon className="size-3 shrink-0" />
+                  {t(pageKindLabel(page.kind))}
+                </span>
+                <span
+                  data-testid="artifact-page-status"
+                  data-status={page.status}
+                  className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", pageStatusClass(page.status))}
+                >
+                  <ShieldCheck className="size-3 shrink-0" />
+                  {t(PAGE_STATUS_LABELS[page.status])}
+                </span>
+              </>
+            ) : null}
+            {doc ? (
+              <>
+                <span
+                  data-testid="artifact-doc-meta"
+                  className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300"
+                >
+                  <FileText className="size-3 shrink-0" />
+                  {doc.pageCount !== undefined
+                    ? t("Word · {pages} стр. · {words} слов", { pages: doc.pageCount, words: doc.wordCount })
+                    : t("Word · {words} слов", { words: doc.wordCount })}
+                </span>
+                {doc.visualStatus ? (
+                  <span
+                    data-testid="artifact-doc-status"
+                    data-status={doc.visualStatus}
+                    className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", docStatusClass(doc.visualStatus))}
+                  >
+                    <ShieldCheck className="size-3 shrink-0" />
+                    {t(DOC_VISUAL_STATUS_LABELS[doc.visualStatus])}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">{fileName(path)}</span>
+        </span>
+      </button>
+      <Button variant="outline" className="artifact-save relative z-10" onClick={onSave} data-testid="artifact-save">
         <Download className="h-3.5 w-3.5" /> {t("Сохранить")}
       </Button>
     </div>
   );
-}
-
-/** Icon based on file type. */
-function fileIcon(f: SpaceFileView): typeof FileText {
-  if (f.author.agent) return Sparkles;
-  if (/spreadsheet|excel|csv/.test(f.mediaType) || /\.(xlsx?|csv)$/i.test(f.path)) return FileSpreadsheet;
-  if (f.mediaType.startsWith("image/")) return FileImage;
-  if (/presentation|powerpoint/.test(f.mediaType) || /\.pptx?$/i.test(f.path)) return Presentation;
-  return FileText;
 }
 
 const SECTIONS: readonly { prefix: "inbox/" | "docs/" | "artifacts/"; label: string; icon: typeof Inbox }[] = [
@@ -363,14 +373,18 @@ export function SpaceFilesPage({
   spaceId,
   spaceRole,
   members,
+  targetFile,
+  onReviseWithAgent,
 }: {
   online: boolean;
   spaceId?: string;
   spaceRole?: SpaceRole;
   members?: readonly SpaceMemberView[];
+  targetFile?: FileNavigationTarget | null;
+  onReviseWithAgent?: (docPath: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const [section, setSection] = useState<(typeof SECTIONS)[number]["prefix"]>("inbox/");
+  const [section, setSection] = useState<(typeof SECTIONS)[number]["prefix"]>(() => targetFile?.section ?? "inbox/");
   const [files, setFiles] = useState<SpaceFileView[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const actions = useSpaceFileActions(setMsg, spaceId);
@@ -384,7 +398,15 @@ export function SpaceFilesPage({
   /** File awaiting inline deletion confirmation, and file currently being deleted. */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [previewTarget, setPreviewTarget] = useState<{ path: string; reportPath?: string } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ path: string; reportPath?: string; searchQuery?: string } | null>(null);
+  const [newDocxOpen, setNewDocxOpen] = useState(false);
+  const [newDocxName, setNewDocxName] = useState("");
+  const [newDocxTemplate, setNewDocxTemplate] = useState<DocTemplateId>("blank");
+  const [creatingDocx, setCreatingDocx] = useState(false);
+  const lastHandledFileNonceRef = useRef<number | null>(null);
+  const suppressNextSectionResetRef = useRef(false);
+  const prevSpaceIdRef = useRef(spaceId);
+  const prevSectionRef = useRef(section);
   const findPairedReportPath = useCallback(
     (htmlPath: string): string | undefined => {
       if (!isHtmlPath(htmlPath) || !files) return undefined;
@@ -433,12 +455,77 @@ export function SpaceFilesPage({
     [load, section, spaceId],
   );
   useEffect(() => {
+    const spaceChanged = prevSpaceIdRef.current !== spaceId;
+    const sectionChanged = prevSectionRef.current !== section;
+    prevSpaceIdRef.current = spaceId;
+    prevSectionRef.current = section;
+    if (!spaceChanged && !sectionChanged) return;
     setConfirming(null);
+    if (suppressNextSectionResetRef.current && !spaceChanged) {
+      suppressNextSectionResetRef.current = false;
+      return;
+    }
     setPreviewTarget(null);
   }, [section, spaceId]);
 
+  useEffect(() => {
+    if (!targetFile || lastHandledFileNonceRef.current === targetFile.nonce) return;
+    lastHandledFileNonceRef.current = targetFile.nonce;
+    setConfirming(null);
+    if (targetFile.section !== section) {
+      suppressNextSectionResetRef.current = true;
+      setSection(targetFile.section);
+    }
+    setPreviewTarget({
+      path: targetFile.path,
+      ...(targetFile.reportPath ? { reportPath: targetFile.reportPath } : {}),
+      ...(targetFile.searchQuery ? { searchQuery: targetFile.searchQuery } : {}),
+    });
+  }, [section, targetFile]);
+
+  // Enrich HTML preview with paired `.report.json` once the section file listing finishes loading.
+  useEffect(() => {
+    if (!previewTarget || previewTarget.reportPath || !isHtmlPath(previewTarget.path)) return;
+    const paired = findPairedReportPath(previewTarget.path);
+    if (paired) {
+      setPreviewTarget((curr) => (curr && curr.path === previewTarget.path && !curr.reportPath ? { ...curr, reportPath: paired } : curr));
+    }
+  }, [findPairedReportPath, previewTarget]);
+
+  const handleCreateDocx = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canWrite || !online || creatingDocx) return;
+    const trimmed = newDocxName.trim();
+    if (!trimmed) return;
+    const createFn = api()?.createDocx;
+    if (!createFn) return;
+    setCreatingDocx(true);
+    setMsg(null);
+    try {
+      const res = await createFn({
+        name: trimmed,
+        title: trimmed.replace(/\.docx$/i, "").trim(),
+        template: newDocxTemplate,
+        ...(spaceId ? { spaceId } : {}),
+      });
+      if (res.ok) {
+        setNewDocxOpen(false);
+        setNewDocxName("");
+        setNewDocxTemplate("blank");
+        load();
+        setPreviewTarget({ path: res.value.file.path });
+      } else {
+        setMsg(res.error.code === "forbidden" ? t("Только просмотр: нет прав на изменение файла.") : t("Не удалось создать документ Word."));
+      }
+    } catch {
+      setMsg(t("Не удалось создать документ Word."));
+    } finally {
+      setCreatingDocx(false);
+    }
+  };
+
   return (
-    <div className="flex h-full min-h-0" data-testid="space-files-split">
+    <div className="flex h-full min-h-0 rtl:flex-row-reverse" data-testid="space-files-split">
       <div className="min-h-0 min-w-0 flex-1">
         <Page
           testId="space-files"
@@ -463,7 +550,7 @@ export function SpaceFilesPage({
               aria-selected={section === prefix}
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors duration-500",
-                section === prefix ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+                section === prefix ? "bg-primary text-primary-foreground" : "text-foreground dark:text-foreground/70 hover:bg-accent hover:text-foreground",
               )}
             >
               <Icon className="h-3.5 w-3.5" /> {t(label)}
@@ -477,7 +564,7 @@ export function SpaceFilesPage({
           data-testid="space-refresh"
           title={t("Обновить")}
           aria-label={t("Обновить")}
-          className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-180 hover:bg-white hover:text-black disabled:pointer-events-none disabled:opacity-40"
+          className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-180 hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
         >
           <RotateCw className="h-4 w-4" />
         </button>
@@ -495,13 +582,12 @@ export function SpaceFilesPage({
           </li>
         ) : null}
         {files?.map((f) => {
-          const Icon = fileIcon(f);
           return (
             <li key={f.path} className="row-hover flex items-center gap-2 border-b border-border pe-3 last:border-b-0" data-testid="space-file">
               <button
                 type="button"
                 onClick={() => {
-                  if (isTextPreviewablePath(f.path)) {
+                  if (isTextPreviewablePath(f.path) || isDocxPath(f.path) || f.path.startsWith("artifacts/")) {
                     const paired = findPairedReportPath(f.path);
                     setPreviewTarget({ path: f.path, ...(paired ? { reportPath: paired } : {}) });
                   } else {
@@ -512,9 +598,7 @@ export function SpaceFilesPage({
                 title={t("Открыть")}
                 className="flex min-w-0 flex-1 items-center gap-4 py-3 ps-5 text-start"
               >
-                <span className={cn("row-thumb grid h-9 w-9 shrink-0 place-items-center rounded-full", f.author.agent ? "bg-brand/20" : "bg-accent")}>
-                  <Icon className={cn("h-4 w-4", f.author.agent ? "text-brand" : "text-muted-foreground")} />
-                </span>
+                <FileIcon path={f.path} mediaType={f.mediaType} />
                 <span className="row-title min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium" title={f.path}>
                     {fileName(f.path)}
@@ -562,7 +646,7 @@ export function SpaceFilesPage({
                     data-testid="space-save"
                     title={t("Сохранить")}
                     aria-label={t("Сохранить")}
-                    className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-white hover:text-black"
+                    className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-primary hover:text-primary-foreground"
                   >
                     <Download className="h-4 w-4" />
                   </button>
@@ -574,7 +658,7 @@ export function SpaceFilesPage({
                       data-testid="space-delete"
                       title={t("Удалить")}
                       aria-label={t("Удалить")}
-                      className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-red-500 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+                      className="shrink-0 rounded-full p-2 text-muted-foreground transition-[background-color,color] duration-500 hover:bg-red-600 hover:text-white disabled:pointer-events-none disabled:opacity-40"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -586,14 +670,73 @@ export function SpaceFilesPage({
         })}
       </ul>
       {msg ? (
-        <p className="text-sm text-red-300" data-testid="space-msg">
+        <p className="text-sm text-danger" data-testid="space-msg">
           {msg}
         </p>
       ) : null}
       {canWrite ? (
-        <Button onClick={() => void api()?.attachFiles(spaceId ? { spaceId } : undefined)} disabled={!online} data-testid="space-upload">
-          <Upload className="h-4 w-4" /> {t("Загрузить")}
-        </Button>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => void api()?.attachFiles(spaceId ? { spaceId } : undefined)} disabled={!online} data-testid="space-upload">
+              <Upload className="h-4 w-4" /> {t("Загрузить")}
+            </Button>
+            {section === "docs/" ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setMsg(null);
+                  setNewDocxOpen((v) => !v);
+                }}
+                disabled={!online}
+                data-testid="space-new-docx"
+              >
+                <FilePlus2 className="h-4 w-4" /> {t("Новый документ Word")}
+              </Button>
+            ) : null}
+          </div>
+          {section === "docs/" && newDocxOpen ? (
+            <form
+              onSubmit={(e) => void handleCreateDocx(e)}
+              data-testid="space-new-docx-form"
+              className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-3 text-xs"
+            >
+              <input
+                type="text"
+                value={newDocxName}
+                onChange={(e) => setNewDocxName(e.target.value)}
+                placeholder={t("Название документа…")}
+                aria-label={t("Название документа")}
+                data-testid="space-new-docx-name"
+                className="h-8 min-w-48 flex-1 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus:border-foreground/50"
+              />
+              <select
+                value={newDocxTemplate}
+                onChange={(e) => setNewDocxTemplate(e.target.value as DocTemplateId)}
+                aria-label={t("Шаблон документа")}
+                data-testid="space-new-docx-template"
+                className="h-8 rounded-lg border border-border bg-background px-2 text-xs"
+              >
+                <option value="blank">{t("Пустой документ")}</option>
+                <option value="memo">{t("Служебная записка")}</option>
+                <option value="report">{t("Аналитический отчёт")}</option>
+                <option value="meeting_notes">{t("Протокол встречи")}</option>
+              </select>
+              <Button type="submit" disabled={creatingDocx || !newDocxName.trim() || !online} data-testid="space-new-docx-submit" className="h-8 px-3 text-xs">
+                {creatingDocx ? <SpiralMark spin className="h-3.5 w-3.5" /> : t("Создать")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setNewDocxOpen(false)}
+                disabled={creatingDocx}
+                data-testid="space-new-docx-cancel"
+                className="h-8 px-2.5 text-xs"
+              >
+                {t("Отмена")}
+              </Button>
+            </form>
+          ) : null}
+        </div>
       ) : null}
       </div>
         </Page>
@@ -604,10 +747,16 @@ export function SpaceFilesPage({
           spaceId={spaceId}
           canEdit={canWrite}
           reportPath={previewTarget.reportPath}
+          highlightQuery={previewTarget.searchQuery}
           onClose={() => setPreviewTarget(null)}
           onOpenExternal={() => actions.open(previewTarget.path)}
           onSave={() => actions.save(previewTarget.path)}
           onSaved={load}
+          onPathChange={(nextPath) => {
+            setPreviewTarget({ path: nextPath });
+            load();
+          }}
+          onReviseWithAgent={canWrite ? onReviseWithAgent : undefined}
         />
       ) : null}
     </div>

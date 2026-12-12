@@ -4,12 +4,10 @@ import { RollingText } from "./rolling-text";
 
 type Variant = "default" | "outline" | "ghost" | "destructive";
 const styles: Record<Variant, string> = {
-  // White button: fills with black from the center on hover, inverting the text.
-  default: "fill-hover border border-white bg-white text-black [--fill:#000] [--fill-fg:#fff]",
-  // Outlined: fills with white.
-  outline: "fill-hover border border-input bg-transparent text-foreground [--fill:#fff] [--fill-fg:#000]",
+  default: "fill-hover border border-primary bg-primary text-primary-foreground [--fill:var(--primary-hover)] [--fill-fg:var(--primary-hover-foreground)]",
+  outline: "fill-hover border border-input bg-transparent text-foreground",
   ghost: "text-foreground/85 transition-colors hover:bg-accent hover:text-foreground",
-  destructive: "fill-hover border border-destructive bg-transparent text-destructive [--fill:var(--destructive)] [--fill-fg:#000]",
+  destructive: "fill-hover border border-destructive bg-transparent text-destructive [--fill:var(--destructive)] [--fill-fg:var(--primary-foreground)]",
 };
 
 /** Button; string label rolls letter-by-letter on hover. */

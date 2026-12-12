@@ -3,6 +3,7 @@
  * Raw HTML is not interpreted (rendered as text); links allow http(s) only and open exclusively via main (`link.open`).
  */
 import { Fragment, type ReactNode } from "react";
+import { findQueryRanges, HighlightedText } from "./search-highlight";
 
 const SAFE_URL = /^https?:\/\/[^\s]+$/i;
 
@@ -18,25 +19,31 @@ export function isSafeUrl(url: string): boolean {
 
 type OpenLink = (url: string) => void;
 
+function renderTextChunk(chunk: string, highlightQuery?: string): ReactNode {
+  if (!highlightQuery?.trim()) return chunk;
+  const ranges = findQueryRanges(chunk, highlightQuery);
+  return ranges.length > 0 ? <HighlightedText text={chunk} ranges={ranges} /> : chunk;
+}
+
 /** Inline formatting: `code`, **bold**, *italic*, [text](url). */
-export function renderInline(text: string, openLink: OpenLink, key = "i"): ReactNode[] {
+export function renderInline(text: string, openLink: OpenLink, key = "i", highlightQuery?: string): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let n = 0;
   while ((m = re.exec(text)) !== null) {
-    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m.index > last) out.push(<Fragment key={`${key}-t${n++}`}>{renderTextChunk(text.slice(last, m.index), highlightQuery)}</Fragment>);
     const tok = m[0];
     const k = `${key}-${n++}`;
     if (m[1])
       out.push(
         <code key={k} className="rounded bg-muted px-1 font-mono text-[0.9em]">
-          {tok.slice(1, -1)}
+          {renderTextChunk(tok.slice(1, -1), highlightQuery)}
         </code>,
       );
-    else if (m[2]) out.push(<strong key={k}>{renderInline(tok.slice(2, -2), openLink, k)}</strong>);
-    else if (m[3]) out.push(<em key={k}>{renderInline(tok.slice(1, -1), openLink, k)}</em>);
+    else if (m[2]) out.push(<strong key={k}>{renderInline(tok.slice(2, -2), openLink, k, highlightQuery)}</strong>);
+    else if (m[3]) out.push(<em key={k}>{renderInline(tok.slice(1, -1), openLink, k, highlightQuery)}</em>);
     else {
       const [, label = "", url = ""] = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok) ?? [];
       if (isSafeUrl(url))
@@ -50,14 +57,14 @@ export function renderInline(text: string, openLink: OpenLink, key = "i"): React
               openLink(url);
             }}
           >
-            {label}
+            {renderTextChunk(label, highlightQuery)}
           </a>,
         );
-      else out.push(tok);
+      else out.push(<Fragment key={k}>{renderTextChunk(tok, highlightQuery)}</Fragment>);
     }
     last = m.index + tok.length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(<Fragment key={`${key}-tail`}>{renderTextChunk(text.slice(last), highlightQuery)}</Fragment>);
   return out;
 }
 
@@ -74,7 +81,7 @@ const isTableStart = (lines: string[], i: number) => (lines[i] as string).includ
 const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
 
 /** Blocks: fenced code in ```, headings, tables, blockquotes, horizontal rules, lists, paragraphs. */
-export function Markdown({ text, openLink }: { text: string; openLink: OpenLink }) {
+export function Markdown({ text, openLink, highlightQuery }: { text: string; openLink: OpenLink; highlightQuery?: string }) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -88,7 +95,7 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
       i += 1;
       blocks.push(
         <pre key={b++} className="my-2 overflow-x-auto rounded bg-muted p-3 font-mono text-sm">
-          {body.join("\n")}
+          {renderTextChunk(body.join("\n"), highlightQuery)}
         </pre>,
       );
       continue;
@@ -97,7 +104,7 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
     if (h) {
       blocks.push(
         <p key={b} className="mt-3 mb-1 font-semibold">
-          {renderInline(h[2] as string, openLink, `h${b}`)}
+          {renderInline(h[2] as string, openLink, `h${b}`, highlightQuery)}
         </p>,
       );
       b += 1;
@@ -110,7 +117,11 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && (lines[i] as string).includes("|") && (lines[i] as string).trim() !== "") rows.push(tableCells(lines[i++] as string));
-      const cell = (c: string, j: number, k: string) => ({ key: k, style: { textAlign: align[j] ?? "left" } as const, children: renderInline(c, openLink, k) });
+      const cell = (c: string, j: number, k: string) => ({
+        key: k,
+        style: { textAlign: align[j] ?? "left" } as const,
+        children: renderInline(c, openLink, k, highlightQuery),
+      });
       blocks.push(
         <div key={b} className="my-2 overflow-x-auto" data-testid="md-table">
           <table className="w-full border-collapse text-sm">
@@ -158,7 +169,7 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
         <blockquote key={b} className="my-2 border-s-2 border-border ps-3 text-muted-foreground">
           {quote.map((q, j) => (
             <p key={j} className="my-0.5">
-              {renderInline(q, openLink, `q${b}-${j}`)}
+              {renderInline(q, openLink, `q${b}-${j}`, highlightQuery)}
             </p>
           ))}
         </blockquote>,
@@ -174,7 +185,7 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
       blocks.push(
         <Tag key={b} className={`my-1 ps-6 ${ordered ? "list-decimal" : "list-disc"}`}>
           {items.map((it, j) => (
-            <li key={j}>{renderInline(it, openLink, `l${b}-${j}`)}</li>
+            <li key={j}>{renderInline(it, openLink, `l${b}-${j}`, highlightQuery)}</li>
           ))}
         </Tag>,
       );
@@ -202,7 +213,7 @@ export function Markdown({ text, openLink }: { text: string; openLink: OpenLink 
         {para.map((p, j) => (
           <Fragment key={j}>
             {j > 0 ? "\n" : null}
-            {renderInline(p, openLink, `p${b}-${j}`)}
+            {renderInline(p, openLink, `p${b}-${j}`, highlightQuery)}
           </Fragment>
         ))}
       </p>,

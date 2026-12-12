@@ -1,19 +1,21 @@
-import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import JSZip from "jszip";
 import { describe, expect, it, vi } from "vitest";
+import { compileDocx, createBlueprintFromTemplate } from "../shared/docx-kit/index.js";
 import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
 import { applyDialogEvent, emptyDialog, type DialogEvent } from "../shared/dialog.js";
 import { MAIN_INVOKE, IpcValidationError, validateInvoke } from "../shared/ipc.js";
 import { withExtensions } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
-import { canOpen, safeName, SpaceActions } from "./space-actions.js";
+import { canOpen, safeName, SpaceActions, toSafeDocxSlug } from "./space-actions.js";
 import { SpaceFiles, SpaceFilesError } from "./space-files.js";
 
 const file = { path: "inbox/offer.pdf", size: 3, mediaType: "application/pdf", createdAt: "2026-12-09T10:00:00.000Z", author: { user: "user:2" } };
 
 /** Stub gateway: responds to `files.*` based on request type. */
-function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; executor?: (m: Omit<RunRequest, "id">) => ExecutorResponse } = {}) {
+function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; executor?: (m: Omit<RunRequest, "id">) => ExecutorResponse | Promise<ExecutorResponse> } = {}) {
   const sent: Record<string, unknown>[] = [];
   const runs: Omit<RunRequest, "id">[] = [];
   const reply =
@@ -250,6 +252,46 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
     expect(downloadSpy).toHaveBeenNthCalledWith(2, "artifacts/r/out.md", "spc_1");
   });
 
+  it("предпросмотр артефактов извлекает текст в исполнителе и очищает временные файлы даже после ошибки", async () => {
+    const { runTool } = await import("../executor/run.js");
+    const { minimalPdf, minimalDocx, minimalXlsx } = await import("../../test/fixtures/docs.js");
+    const { sf, sent, runs } = harness({ executor: (m) => runTool({ ...m, id: "preview" }) });
+    const dir = await mkdtemp(join(tmpdir(), "mb-test-preview-"));
+    let data: Buffer = minimalPdf("Sales report");
+    const a = new SpaceActions({
+      files: sf,
+      emit: () => undefined,
+      tempDir: () => dir,
+      downloadsDir: () => dir,
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: vi.fn(),
+      fetch: async () => new Response(new Uint8Array(data)),
+    });
+    try {
+      const pdf = await a.readPreview("artifacts/r/test.PDF", "spc_1");
+      expect(pdf).toMatchObject({ kind: "document", text: expect.stringContaining("Sales report") });
+      expect(sent[0]).toMatchObject({ type: "files.download", path: "artifacts/r/test.PDF", spaceId: "spc_1" });
+      data = await minimalDocx("План продаж");
+      expect(await a.readPreview("artifacts/r/test.docx")).toMatchObject({ kind: "document", text: expect.stringContaining("План продаж") });
+      data = await minimalXlsx([["Статья", 125]]);
+      expect(await a.readPreview("artifacts/r/test.xlsx")).toMatchObject({ kind: "document", text: expect.stringContaining("Статья\t125") });
+      expect(runs.map((r) => r.tool)).toEqual(["fs.read", "fs.read", "fs.read"]);
+      expect(await readdir(dir)).toEqual([]);
+      data = Buffer.from("broken");
+      await expect(a.readPreview("artifacts/r/broken.docx")).rejects.toMatchObject({ code: "failed" });
+      expect(await readdir(dir)).toEqual([]);
+      await expect(a.readPreview("artifacts/r/run.exe")).rejects.toMatchObject({ code: "unsupported" });
+      await expect(a.writeText("artifacts/r/test.docx", "file")).rejects.toMatchObject({ code: "unsupported" });
+      await expect(a.readPreview("artifacts/r/image.png")).rejects.toMatchObject({ code: "unsupported" });
+      data = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      expect(await a.readPreview("artifacts/r/image.png")).toEqual({ kind: "image", dataUrl: "data:image/png;base64,iVBORw0KGgo=" });
+      expect(sent).toHaveLength(6);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("SpaceFiles.write, SpaceActions.readText/writeText и IPC space.readText/space.writeText", async () => {
     const { sf, sent } = harness();
     const written = await sf.write("docs/config.json", '{"a":1}', "application/json; charset=utf-8", "spc_1");
@@ -442,5 +484,116 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
     expect(openedPaths[0]).toContain("megabrain-pages");
     expect(openedPaths[0]).toMatch(/deck\.html$/);
     expect(await readFile(openedPaths[0]!, "utf8")).toContain("OK");
+  });
+
+  it("SpaceFiles.write передаёт encoding=base64 и expectedSha256 и пробрасывает conflict", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const sf = new SpaceFiles({
+      send: (m) => {
+        sent.push(m);
+        return true;
+      },
+      executor: { request: async () => ({ id: "1", kind: "result", ok: true, result: {} }) },
+      uploadFileTypes: () => undefined,
+    });
+
+    const expected = "a".repeat(64);
+    const updatedSha = "b".repeat(64);
+    const writeP = sf.write("docs/report.docx", "UEsDBAo=", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "spc_1", {
+      encoding: "base64",
+      expectedSha256: expected,
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      type: "files.write",
+      path: "docs/report.docx",
+      content: "UEsDBAo=",
+      encoding: "base64",
+      expectedSha256: expected,
+      spaceId: "spc_1",
+    });
+    sf.onRaw({
+      type: "files.written",
+      requestId: sent[0]!.requestId,
+      file: { ...file, path: "docs/report.docx", sha256: updatedSha },
+    });
+    const written = await writeP;
+    expect(written.sha256).toBe(updatedSha);
+
+    const conflictP = sf.write("docs/report.docx", "UEsDBAo=", undefined, "spc_1", {
+      encoding: "base64",
+      expectedSha256: expected,
+    });
+    expect(sf.onError({ code: "conflict", message: "stale version", ref: sent[1]!.requestId as string })).toBe(true);
+    await expect(conflictP).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("SpaceActions readDocx / writeDocx / createDocx работают только в main с лимитом 10 МБ и защитой от ZIP-бомб", async () => {
+    expect(toSafeDocxSlug("Квартальный отчёт Q4.docx")).toBe("kvartalnyy-otchet-q4");
+    expect(toSafeDocxSlug("../evil/../../name")).toBe("evil-name");
+    expect(toSafeDocxSlug("   ")).toBe("document");
+
+    const bp = createBlueprintFromTemplate("report", "Отчёт Q4");
+    const compiled = await compileDocx(bp);
+
+    const bombZip = new JSZip();
+    bombZip.file("word/document.xml", "<w:document><w:body/></w:document>");
+    bombZip.file("../escape.xml", "bad");
+    const traversalBytes = await bombZip.generateAsync({ type: "uint8array" });
+
+    const store = new Map<string, Uint8Array>([
+      ["docs/report.docx", compiled.bytes],
+      ["docs/huge.docx", new Uint8Array(10 * 1024 * 1024 + 1)],
+      ["docs/traversal.docx", traversalBytes],
+    ]);
+    const writeCalls: Array<{ path: string; content: string; encoding?: string; expectedSha256?: string }> = [];
+
+    const actions = new SpaceActions({
+      files: {
+        upload: async () => file,
+        downloadUrl: async (p) => `http://127.0.0.1/${encodeURIComponent(p)}`,
+        list: async () => [{ ...file, path: "docs/kvartalnyy-otchet.docx" }],
+        write: async (p, content, mediaType, _spaceId, opts) => {
+          writeCalls.push({ path: p, content, encoding: opts?.encoding, expectedSha256: opts?.expectedSha256 });
+          const decoded = opts?.encoding === "base64" ? new Uint8Array(Buffer.from(content, "base64")) : new TextEncoder().encode(content);
+          store.set(p, decoded);
+          return { ...file, path: p, size: decoded.byteLength, mediaType: mediaType ?? file.mediaType };
+        },
+      },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+      fetch: (async (url: string) => {
+        const key = decodeURIComponent(new URL(url).pathname.slice(1));
+        const body = store.get(key);
+        return body ? new Response(new Uint8Array(body)) : new Response(null, { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+
+    const readRes = await actions.readDocx("docs/report.docx");
+    expect(readRes.fidelity).toBe("lossless");
+    expect(readRes.warnings).toEqual([]);
+    expect(readRes.blueprint).toEqual(bp);
+    expect(readRes.sha256).toBe(compiled.sha256);
+    expect("bytes" in (readRes as unknown as Record<string, unknown>)).toBe(false);
+
+    await expect(actions.readDocx("docs/huge.docx")).rejects.toMatchObject({ code: "too_large" });
+    await expect(actions.readDocx("docs/traversal.docx")).rejects.toMatchObject({ code: "invalid_docx" });
+    await expect(actions.readDocx("docs/notes.md")).rejects.toMatchObject({ code: "unsupported" });
+
+    const updatedBp = { ...bp, meta: { ...bp.meta, title: "Обновлённый Q4" } };
+    const writeRes = await actions.writeDocx("docs/report.docx", updatedBp, readRes.sha256);
+    expect(writeCalls[0]!.encoding).toBe("base64");
+    expect(writeCalls[0]!.expectedSha256).toBe(readRes.sha256);
+    expect(writeRes.sha256).not.toBe(readRes.sha256);
+    const reread = await actions.readDocx("docs/report.docx");
+    expect(reread.blueprint.meta.title).toBe("Обновлённый Q4");
+
+    const created = await actions.createDocx({ name: "Квартальный отчёт", template: "memo" });
+    expect(created.file.path).toBe("docs/kvartalnyy-otchet-2.docx");
+    expect(created.blueprint.blocks.some((b) => b.type === "callout")).toBe(true);
   });
 });

@@ -11,6 +11,7 @@ import { SpaceFilesPage } from "@/components/space-files";
 import { SpaceMembersPage } from "@/components/space-members";
 import { SpaceRosterPage } from "@/components/space-roster";
 import { SpaceThreadView } from "@/components/space-thread";
+import type { FileNavigationTarget, MessageFocusTarget } from "@/components/historical-context";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 
@@ -28,8 +29,16 @@ function nextNotifyMode(m: ThreadNotifyMode | undefined): ThreadNotifyMode {
   return "mentions";
 }
 
+export interface SpaceThreadNavTarget {
+  readonly nonce: number;
+  readonly threadId: string;
+  readonly focusMessageId?: string;
+  readonly seq?: number;
+}
+
 /** Workspace for the selected shared space: threads, files, agent/MCP registry, members. */
 export function SpaceWorkspace({
+  compact = false,
   spaceId,
   online,
   dialogs,
@@ -37,11 +46,14 @@ export function SpaceWorkspace({
   version = 0,
   selfUserId,
   targetThreadId,
+  targetThread,
+  targetFile,
   onActiveThreadChange,
   onThreadLoaded,
   onRemoveAttachment,
   onSent,
 }: {
+  compact?: boolean;
   spaceId: string;
   online: boolean;
   dialogs: Readonly<Record<string, DialogState>>;
@@ -49,6 +61,8 @@ export function SpaceWorkspace({
   version?: number;
   selfUserId?: string;
   targetThreadId?: string;
+  targetThread?: SpaceThreadNavTarget | null;
+  targetFile?: FileNavigationTarget | null;
   onActiveThreadChange?: (spaceId: string, threadId: string | null) => void;
   onThreadLoaded: (streamKey: string, dialog: DialogState) => void;
   onRemoveAttachment: (id: string) => void;
@@ -59,14 +73,22 @@ export function SpaceWorkspace({
   const [space, setSpace] = useState<SpaceDetails | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [loadedStreamKey, setLoadedStreamKey] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [creatingThread, setCreatingThread] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reviseDoc, setReviseDoc] = useState<{ readonly path: string; readonly nonce: number } | null>(null);
+  const reviseNonceRef = useRef(0);
   const loadSeqRef = useRef(0);
+  const lastHandledThreadNonceRef = useRef<number | null>(null);
+  const lastHandledFileNonceRef = useRef<number | null>(null);
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
+  const effectiveTargetThreadId = targetThread?.threadId ?? targetThreadId;
+  const effectiveTargetThreadIdRef = useRef(effectiveTargetThreadId);
+  effectiveTargetThreadIdRef.current = effectiveTargetThreadId;
 
   const loadWorkspace = useCallback(() => {
     const seq = ++loadSeqRef.current;
@@ -85,17 +107,19 @@ export function SpaceWorkspace({
         if (r?.ok) {
           setThreads(r.value);
           setActiveThreadId((prev) => {
-            if (targetThreadId && r.value.some((th) => th.id === targetThreadId)) return targetThreadId;
+            const preferred = effectiveTargetThreadIdRef.current;
+            if (preferred && r.value.some((th) => th.id === preferred)) return preferred;
             return prev && r.value.some((th) => th.id === prev) ? prev : (r.value[0]?.id ?? null);
           });
         } else if (r) {
           setError((prev) => prev ?? (r.error.message || t("Не удалось загрузить пространство.")));
         }
       });
-  }, [spaceId, t, targetThreadId]);
+  }, [spaceId, t]);
 
   useEffect(() => {
     setActiveThreadId(null);
+    setLoadedStreamKey(null);
     setThreads([]);
     setSpace(null);
     setConfirmDeleteId(null);
@@ -108,10 +132,22 @@ export function SpaceWorkspace({
   }, [loadWorkspace, online, version]);
 
   useEffect(() => {
-    if (!targetThreadId) return;
-    setTab("threads");
-    setActiveThreadId(targetThreadId);
-  }, [targetThreadId]);
+    if (targetThread) {
+      if (lastHandledThreadNonceRef.current === targetThread.nonce) return;
+      lastHandledThreadNonceRef.current = targetThread.nonce;
+      setTab("threads");
+      setActiveThreadId(targetThread.threadId);
+    } else if (targetThreadId) {
+      setTab("threads");
+      setActiveThreadId(targetThreadId);
+    }
+  }, [targetThread, targetThreadId]);
+
+  useEffect(() => {
+    if (!targetFile || lastHandledFileNonceRef.current === targetFile.nonce) return;
+    lastHandledFileNonceRef.current = targetFile.nonce;
+    setTab("files");
+  }, [targetFile]);
 
   useEffect(() => {
     onActiveThreadChange?.(spaceId, tab === "threads" ? activeThreadId : null);
@@ -177,10 +213,14 @@ export function SpaceWorkspace({
     if (!activeThreadId || !online) return;
     const tid = activeThreadId;
     let cancelled = false;
+    setLoadedStreamKey(null);
     void api()
       ?.openThread({ spaceId, threadId: tid })
       .then((r) => {
-        if (!cancelled && r?.ok) onThreadLoaded(r.value.streamKey, r.value.dialog);
+        if (!cancelled && r?.ok) {
+          onThreadLoaded(r.value.streamKey, r.value.dialog);
+          setLoadedStreamKey(r.value.streamKey);
+        }
       });
     return () => {
       cancelled = true;
@@ -240,7 +280,7 @@ export function SpaceWorkspace({
     return (
       <div className="grid h-full place-items-center p-6" data-testid="space-workspace">
         {error ? (
-          <p className="text-sm text-red-300" data-testid="space-error">
+          <p className="text-sm text-danger" data-testid="space-error">
             {error}
           </p>
         ) : (
@@ -252,8 +292,17 @@ export function SpaceWorkspace({
 
   const canCreateThread = space.role === "owner" || space.role === "editor";
   const currentThread = threads.find((th) => th.id === activeThreadId) ?? null;
+  const showThreadPicker = compact && currentThread !== null;
   const currentStreamKey = currentThread ? spaceStreamKey(spaceId, currentThread.id) : null;
   const currentDialog = (currentStreamKey ? dialogs[currentStreamKey] : undefined) ?? emptyDialog();
+  const threadFocusTarget: MessageFocusTarget | null =
+    currentThread && targetThread && targetThread.threadId === currentThread.id && targetThread.focusMessageId
+      ? {
+          nonce: targetThread.nonce,
+          messageId: targetThread.focusMessageId,
+          ...(targetThread.seq !== undefined ? { seq: targetThread.seq } : {}),
+        }
+      : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="space-workspace" data-space-id={spaceId}>
@@ -278,7 +327,7 @@ export function SpaceWorkspace({
             onClick={() => setTab("threads")}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
-              tab === "threads" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+              tab === "threads" ? "bg-primary text-primary-foreground" : "text-foreground dark:text-foreground/70 hover:bg-accent hover:text-foreground",
             )}
           >
             <MessageSquare className="h-3.5 w-3.5" /> {t("Треды")}
@@ -291,7 +340,7 @@ export function SpaceWorkspace({
             onClick={() => setTab("files")}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
-              tab === "files" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+              tab === "files" ? "bg-primary text-primary-foreground" : "text-foreground dark:text-foreground/70 hover:bg-accent hover:text-foreground",
             )}
           >
             <FolderKanban className="h-3.5 w-3.5" /> {t("Файлы и ресурсы")}
@@ -304,7 +353,7 @@ export function SpaceWorkspace({
             onClick={() => setTab("roster")}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
-              tab === "roster" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+              tab === "roster" ? "bg-primary text-primary-foreground" : "text-foreground dark:text-foreground/70 hover:bg-accent hover:text-foreground",
             )}
           >
             <Bot className="h-3.5 w-3.5" /> {t("Агенты и MCP")}
@@ -317,7 +366,7 @@ export function SpaceWorkspace({
             onClick={() => setTab("members")}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
-              tab === "members" ? "bg-white text-black" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+              tab === "members" ? "bg-primary text-primary-foreground" : "text-foreground dark:text-foreground/70 hover:bg-accent hover:text-foreground",
             )}
           >
             <Users className="h-3.5 w-3.5" /> {t("Участники")}
@@ -326,7 +375,7 @@ export function SpaceWorkspace({
       </header>
 
       {error ? (
-        <p className="border-b border-border bg-red-500/10 px-6 py-2 text-xs text-red-200" data-testid="space-error">
+        <p className="border-b border-border bg-red-500/10 px-6 py-2 text-xs text-danger" data-testid="space-error">
           {error}
         </p>
       ) : null}
@@ -334,7 +383,7 @@ export function SpaceWorkspace({
       <div className="min-h-0 flex-1">
         {tab === "threads" ? (
           <div className="flex h-full min-h-0">
-            <aside className="flex w-60 shrink-0 flex-col border-e border-border bg-sidebar/40 p-3">
+            <aside hidden={showThreadPicker} className="flex w-60 shrink-0 flex-col border-e border-border bg-sidebar/40 p-3">
               {canCreateThread ? (
                 <form onSubmit={(e) => void createThread(e)} data-testid="thread-create-form" className="mb-3 flex gap-1.5">
                   <input
@@ -343,7 +392,7 @@ export function SpaceWorkspace({
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder={t("Новый тред…")}
                     data-testid="thread-create-title"
-                    className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-white/40"
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-foreground/40"
                   />
                   <Button
                     type="submit"
@@ -370,14 +419,14 @@ export function SpaceWorkspace({
                         data-testid="thread-delete-box"
                         className="flex flex-col gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 p-2 text-xs"
                       >
-                        <span className="truncate font-medium text-red-200">{th.title}</span>
+                        <span className="truncate font-medium text-danger">{th.title}</span>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             disabled={deletingThreadId === th.id || !online}
                             data-testid="thread-delete-confirm"
                             onClick={() => void deleteThread(th.id)}
-                            className="rounded-md bg-red-500/80 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-500 disabled:opacity-40"
+                            className="rounded-md bg-red-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-500 disabled:opacity-40"
                           >
                             {t("Удалить")}
                           </button>
@@ -401,8 +450,8 @@ export function SpaceWorkspace({
                           aria-current={activeThreadId === th.id ? "true" : undefined}
                           onClick={() => setActiveThreadId(th.id)}
                           className={cn(
-                            "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-sm transition-colors",
-                            activeThreadId === th.id ? "bg-accent text-white" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
+                            "nav-item nav-entry flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-sm transition-colors",
+                            activeThreadId === th.id ? "bg-accent text-accent-foreground" : "text-foreground/75 hover:bg-accent/50 hover:text-foreground",
                           )}
                         >
                           <span className={cn("min-w-0 flex-1 truncate", (th.unreadCount ?? 0) > 0 && activeThreadId !== th.id && "font-semibold text-foreground")}>
@@ -411,7 +460,7 @@ export function SpaceWorkspace({
                           {(th.unreadMentions ?? 0) > 0 ? (
                             <span
                               data-testid="thread-mentions"
-                              className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                              className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-info"
                             >
                               @
                             </span>
@@ -421,7 +470,7 @@ export function SpaceWorkspace({
                               data-testid="thread-unread"
                               className={cn(
                                 "shrink-0 min-w-[18px] rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums",
-                                th.notifyMode === "muted" ? "bg-muted text-muted-foreground" : "bg-sky-500 text-white",
+                                th.notifyMode === "muted" ? "bg-muted text-muted-foreground" : "bg-sky-700 text-white",
                               )}
                             >
                               {th.unreadCount}
@@ -456,7 +505,7 @@ export function SpaceWorkspace({
                           {th.notifyMode === "muted" ? (
                             <BellOff className="h-3.5 w-3.5" />
                           ) : th.notifyMode === "mentions" ? (
-                            <AtSign className="h-3.5 w-3.5 text-sky-300" />
+                            <AtSign className="h-3.5 w-3.5 text-info" />
                           ) : (
                             <Bell className="h-3.5 w-3.5" />
                           )}
@@ -470,7 +519,7 @@ export function SpaceWorkspace({
                             title={t("Удалить тред")}
                             onClick={() => setConfirmDeleteId(th.id)}
                             className={cn(
-                              "shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-red-500/15 hover:text-red-300 disabled:opacity-40",
+                              "shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-red-500/15 hover:text-danger disabled:opacity-40",
                               activeThreadId === th.id ? "opacity-75 group-hover:opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
                             )}
                           >
@@ -488,7 +537,21 @@ export function SpaceWorkspace({
                 <SpaceThreadView
                   spaceId={spaceId}
                   threadId={currentThread.id}
-                  threadTitle={currentThread.title}
+                  threadTitle={showThreadPicker ? (
+                    <select
+                      data-testid="thread-picker"
+                      aria-label={t("Треды")}
+                      value={currentThread.id}
+                      onChange={(e) => setActiveThreadId(e.target.value)}
+                      className="max-w-full rounded-md bg-background pe-1 py-0.5 font-medium text-foreground"
+                    >
+                      {threads.map((th) => (
+                        <option key={th.id} value={th.id}>
+                          {th.title}{th.unreadCount ? ` (${th.unreadCount})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  ) : currentThread.title}
                   spaceRole={space.role}
                   selfUserId={selfUserId}
                   latestSeq={currentThread.latestSeq ?? currentThread.messageCount}
@@ -516,6 +579,9 @@ export function SpaceWorkspace({
                   dialog={currentDialog}
                   attachments={attachments}
                   online={online}
+                  focusTarget={threadFocusTarget}
+                  reviseDoc={reviseDoc}
+                  threadLoaded={currentStreamKey !== null && loadedStreamKey === currentStreamKey}
                   onRemoveAttachment={onRemoveAttachment}
                   onSent={onSent}
                 />
@@ -528,7 +594,24 @@ export function SpaceWorkspace({
           </div>
         ) : null}
 
-        {tab === "files" ? <SpaceFilesPage online={online} spaceId={spaceId} spaceRole={space.role} members={space.members} /> : null}
+        {tab === "files" ? (
+          <SpaceFilesPage
+            online={online}
+            spaceId={spaceId}
+            spaceRole={space.role}
+            members={space.members}
+            targetFile={targetFile}
+            onReviseWithAgent={
+              space.role !== "viewer"
+                ? (docPath) => {
+                    if (!activeThreadId && threads[0]) setActiveThreadId(threads[0].id);
+                    setReviseDoc({ path: docPath, nonce: ++reviseNonceRef.current });
+                    setTab("threads");
+                  }
+                : undefined
+            }
+          />
+        ) : null}
         {tab === "roster" ? <SpaceRosterPage spaceId={spaceId} agents={space.agents} connections={space.connections} /> : null}
         {tab === "members" ? <SpaceMembersPage spaceId={spaceId} role={space.role} members={space.members} onUpdated={setSpace} /> : null}
       </div>

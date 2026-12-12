@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MegabrainApi, SpaceFileView } from "@/lib/api";
 import { ArtifactCard, SpaceFilesPage } from "./space-files";
@@ -143,6 +144,53 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     expect(screen.queryByTestId("file-preview-pane")).toBeNull();
   });
 
+  it.each([
+    ["report.PDF", "application/octet-stream", "PDF"],
+    ["contract.docx", "application/octet-stream", "DOCX"],
+    ["table.xlsx", "application/octet-stream", "XLSX"],
+    ["slides.pptx", "application/octet-stream", "PPTX"],
+    ["notes.md", "text/markdown", "MD"],
+    ["summary", "application/pdf; charset=binary", "PDF"],
+  ])("показывает формат %s и открывает артефакт по клику на иконку или с клавиатуры", async (name, mediaType, label) => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const onSave = vi.fn();
+    render(<ArtifactCard title="Итоги" path={`artifacts/r/${name}`} mediaType={mediaType} onOpen={onOpen} onSave={onSave} />);
+    const card = screen.getByRole("button", { name: /Итоги/ });
+    expect(screen.queryByText("Открыть")).toBeNull();
+    expect(card.querySelector("button")).toBeNull();
+    const icon = screen.getByText(label);
+    expect(card.contains(icon)).toBe(true);
+    fireEvent.click(icon);
+    card.focus();
+    await user.keyboard("{Enter} ");
+    expect(onOpen).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByTestId("artifact-save"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledTimes(3);
+  });
+
+  it("показывает значок файла агента и открывает его справа только для чтения", async () => {
+    const path = "artifacts/r/report.pdf";
+    const openSpaceFile = vi.fn();
+    const readSpacePreview = vi.fn(async () => ({ ok: true as const, value: { kind: "document" as const, text: "Выручка выросла." } }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace: async () => ({ ok: true, value: [{ ...sampleFiles[1]!, path, mediaType: "application/pdf" }] }),
+      openSpaceFile,
+      readSpacePreview,
+      onEvent: () => () => undefined,
+    };
+    render(<SpaceFilesPage online spaceId="spc_1" spaceRole="editor" />);
+    fireEvent.click(await screen.findByText("PDF"));
+    expect((await screen.findByTestId("document-preview")).textContent).toBe("Выручка выросла.");
+    expect(readSpacePreview).toHaveBeenCalledWith(path, "spc_1");
+    expect(openSpaceFile).not.toHaveBeenCalled();
+    expect(screen.getByTestId("file-preview-pane").classList.contains("w-[60%]")).toBe(true);
+    expect(screen.getByTestId("editor-readonly-badge")).toBeTruthy();
+    expect(screen.queryByTestId("editor-save-space")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("page-generation-progress: Отображение типа страницы и бейджа статуса проверки в карточке артефакта", () => {
     const onOpen = vi.fn();
     const onSave = vi.fn();
@@ -164,7 +212,7 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
 
     expect(screen.getByTestId("artifact-page-kind").textContent).toBe("Презентация");
     expect(screen.getByTestId("artifact-page-status").dataset.status).toBe("passed_with_warnings");
-    expect(screen.getByTestId("artifact-open")).toBeTruthy();
+    expect(screen.queryByText("Открыть")).toBeNull();
     expect(screen.getByTestId("artifact-save")).toBeTruthy();
 
     // Clicking the card opens preview; clicking Save does not also trigger Open.
@@ -229,5 +277,233 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     );
     expect(screen.getByTestId("html-mode-report")).toBeTruthy();
     expect(await screen.findByTestId("html-status-badge")).toBeTruthy();
+  });
+
+  it("workspace-search-ui: Открытие личного текстового файла в правой сплит-панели на 60 процентов", async () => {
+    const listSpace = vi.fn(async (prefix?: string) => ({
+      ok: true as const,
+      value:
+        prefix === "docs/"
+          ? [
+              {
+                path: "docs/contract.md",
+                size: 256,
+                mediaType: "text/markdown",
+                createdAt: "2026-12-11T10:00:00Z",
+                author: { user: "user:42" },
+              },
+            ]
+          : [],
+    }));
+    const readSpaceText = vi.fn(async () => ({
+      ok: true as const,
+      value: "# Договор Ромашка\n\nКлючевое условие Ромашка в пункте 3.",
+    }));
+
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace,
+      readSpaceText,
+      onEvent: () => () => undefined,
+    };
+
+    const { rerender } = render(<SpaceFilesPage online />);
+    await waitFor(() => expect(listSpace).toHaveBeenCalledWith("inbox/", undefined));
+
+    // Programmatic targetFile switches section from inbox/ to docs/ WITHOUT resetting previewTarget
+    rerender(
+      <SpaceFilesPage
+        online
+        targetFile={{ nonce: 1, path: "docs/contract.md", section: "docs/", searchQuery: "Ромашка" }}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("space-section-docs").getAttribute("aria-selected")).toBe("true"));
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pane.className).not.toContain("fixed");
+    expect(pane.className).not.toContain("inset-0");
+
+    // Markdown preview safely highlights search query with <mark> spans
+    const md = await screen.findByTestId("md-preview-content");
+    const marks = md.querySelectorAll('mark[data-search-match="true"]');
+    expect(marks.length).toBeGreaterThanOrEqual(2);
+    expect(marks[0]?.textContent).toBe("Ромашка");
+  });
+
+  it("workspace-search-ui: Сохранение левой панели файлов интерактивной и восстановление ширины при закрытии", async () => {
+    const listSpace = vi.fn(async () => ({
+      ok: true as const,
+      value: [
+        {
+          path: "docs/first.md",
+          size: 120,
+          mediaType: "text/markdown",
+          createdAt: "2026-12-11T10:00:00Z",
+          author: { user: "user:42" },
+        },
+        {
+          path: "docs/second.md",
+          size: 240,
+          mediaType: "text/markdown",
+          createdAt: "2026-12-11T10:05:00Z",
+          author: { user: "user:42" },
+        },
+      ],
+    }));
+    const readSpaceText = vi.fn(async (path: string) => ({
+      ok: true as const,
+      value: `# Содержимое ${path}`,
+    }));
+
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace,
+      readSpaceText,
+      onEvent: () => () => undefined,
+    };
+
+    render(
+      <SpaceFilesPage
+        online
+        targetFile={{ nonce: 2, path: "docs/first.md", section: "docs/", searchQuery: "Содержимое" }}
+      />,
+    );
+
+    const split = screen.getByTestId("space-files-split");
+    expect(split.className).toContain("flex");
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Left file list remains visible and interactive: clicking second file switches preview
+    const openBtns = await screen.findAllByTestId("space-open");
+    expect(openBtns).toHaveLength(2);
+    fireEvent.click(openBtns[1]!);
+    await waitFor(() => expect(screen.getByTestId("md-preview-title").textContent).toBe("second.md"));
+
+    // Closing preview removes right split pane and restores left pane to full flex-1 width
+    fireEvent.click(screen.getByTestId("md-preview-close"));
+    expect(screen.queryByTestId("file-preview-pane")).toBeNull();
+    expect(screen.getByTestId("space-files")).toBeTruthy();
+    expect(split.children).toHaveLength(1);
+  });
+
+  it("docx-editor-ui: Отображение карточки Word-артефакта со статистикой и статусом проверки", () => {
+    const onOpen = vi.fn();
+    const onSave = vi.fn();
+    render(
+      <ArtifactCard
+        title="Коммерческое предложение"
+        path="artifacts/harness/r1/proposal.docx"
+        mediaType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        doc={{
+          pageCount: 5,
+          wordCount: 1420,
+          sectionsCount: 4,
+          fidelity: "lossless",
+          visualStatus: "passed",
+        }}
+        onOpen={onOpen}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByTestId("artifact-doc-meta").textContent).toContain("Word · 5 стр. · 1420 слов");
+    expect(screen.getByTestId("artifact-doc-status").textContent).toContain("Проверено");
+    expect(screen.getByTestId("artifact-doc-status").getAttribute("data-status")).toBe("passed");
+    fireEvent.click(screen.getByTestId("artifact"));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("docx-editor-ui: Создание нового документа Word в разделе docs и немедленное открытие редактора", async () => {
+    const createdBlueprint = {
+      version: 1 as const,
+      meta: { title: "Квартальный план" },
+      page: { size: "A4" as const, orientation: "portrait" as const, margins: "normal" as const },
+      headerFooter: {},
+      theme: "corporate" as const,
+      blocks: [{ id: "b_1", type: "heading" as const, level: 1 as const, runs: [{ text: "Квартальный план" }] }],
+    };
+    let listed: Array<{ path: string; size: number; mediaType: string; createdAt: string; author: { user: string } }> = [];
+    const listSpace = vi.fn(async () => ({ ok: true as const, value: listed }));
+    const createDocx = vi.fn(async (_req: { name: string; template?: string; spaceId?: string }) => {
+      const file = {
+        path: "docs/kvartalnyy-plan.docx",
+        size: 3200,
+        mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        createdAt: "2026-12-12T10:00:00Z",
+        sha256: "c".repeat(64),
+        author: { user: "user:42" },
+      };
+      listed = [file];
+      return {
+        ok: true as const,
+        value: {
+          file,
+          blueprint: createdBlueprint,
+          sha256: "c".repeat(64),
+          wordCount: 2,
+          sectionsCount: 1,
+          estimatedPages: 1,
+        },
+      };
+    });
+    const readDocx = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        blueprint: createdBlueprint,
+        sha256: "c".repeat(64),
+        fidelity: "lossless" as const,
+        warnings: [],
+        wordCount: 2,
+        sectionsCount: 1,
+        estimatedPages: 1,
+        size: 3200,
+      },
+    }));
+
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace,
+      createDocx,
+      readDocx,
+      onEvent: () => () => undefined,
+    };
+
+    render(<SpaceFilesPage online spaceId="spc_1" spaceRole="editor" />);
+    fireEvent.click(screen.getByTestId("space-section-docs"));
+    const newBtn = await screen.findByTestId("space-new-docx");
+    fireEvent.click(newBtn);
+
+    fireEvent.change(screen.getByTestId("space-new-docx-name"), { target: { value: "Квартальный план" } });
+    fireEvent.change(screen.getByTestId("space-new-docx-template"), { target: { value: "report" } });
+    fireEvent.click(screen.getByTestId("space-new-docx-submit"));
+
+    await waitFor(() =>
+      expect(createDocx).toHaveBeenCalledWith({
+        name: "Квартальный план",
+        title: "Квартальный план",
+        template: "report",
+        spaceId: "spc_1",
+      }),
+    );
+
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(pane.getAttribute("data-docx-editor")).toBe("true");
+    await screen.findByTestId("docx-sheet");
+    expect(screen.getByTestId("md-preview-path").textContent).toBe("docs/kvartalnyy-plan.docx");
+  });
+
+  it("docx-editor-ui: Скрытие кнопки создания документа Word для роли наблюдателя", async () => {
+    const listSpace = vi.fn(async () => ({ ok: true as const, value: [] }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace,
+      onEvent: () => () => undefined,
+    };
+
+    render(<SpaceFilesPage online spaceId="spc_1" spaceRole="viewer" />);
+    fireEvent.click(screen.getByTestId("space-section-docs"));
+    await waitFor(() => expect(listSpace).toHaveBeenCalledWith("docs/", "spc_1"));
+    expect(screen.queryByTestId("space-new-docx")).toBeNull();
   });
 });

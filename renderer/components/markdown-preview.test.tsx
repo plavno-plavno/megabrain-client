@@ -1,10 +1,29 @@
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MegabrainApi, UiEvent } from "@/lib/api";
 import { PagePreviewOcclusionProvider } from "./page-preview-occlusion";
 import { FilePreviewPane } from "./markdown-preview";
+import { WorkspaceSearchPalette } from "./workspace-search";
 
 describe("FilePreviewPane (CodeMirror 6 split editor)", () => {
+  // jsdom has no layout engine. CodeMirror measures text when it keeps the same view across edits.
+  const needsRangeGeometry = typeof Range.prototype.getClientRects !== "function";
+  beforeAll(() => {
+    if (needsRangeGeometry) {
+      Object.defineProperties(Range.prototype, {
+        getClientRects: { configurable: true, value: () => [] },
+        getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+      });
+    }
+  });
+  afterAll(() => {
+    if (needsRangeGeometry) {
+      Reflect.deleteProperty(Range.prototype, "getClientRects");
+      Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    }
+  });
+
   afterEach(() => {
     cleanup();
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
@@ -36,12 +55,14 @@ describe("FilePreviewPane (CodeMirror 6 split editor)", () => {
     const editorRoot = editorHost.shadowRoot ?? editorHost;
     expect(editorHost.getAttribute("data-language")).toBe("JSON");
     expect(editorHost.getAttribute("data-readonly")).toBe("false");
-    expect(editorRoot.querySelector(".cm-editor")).toBeTruthy();
+    const editor = editorRoot.querySelector(".cm-editor");
+    expect(editor).toBeTruthy();
     await waitFor(() => expect(editorRoot.querySelector(".tok-string, .tok-propertyName, .tok-number")).toBeTruthy());
 
     fireEvent.click(screen.getByTestId("editor-format-json"));
     const saveBtn = screen.getByTestId("editor-save-space") as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(false);
+    expect(editorRoot.querySelector(".cm-editor")).toBe(editor);
 
     fireEvent.click(saveBtn);
     await waitFor(() =>
@@ -389,5 +410,93 @@ describe("FilePreviewPane (HTML isolated split preview)", () => {
 
     unmount();
     expect(mocks.closePagePreview).toHaveBeenCalledWith("p-0123456789abcdef");
+  });
+
+  it("workspace-search-ui: Закрытие палитры по Escape сохраняет открытый предпросмотр файла", async () => {
+    (globalThis as { megabrain?: unknown }).megabrain = {
+      readSpaceText: async () => ({ ok: true, value: "# Документ\n\nТекст документа" }),
+      onEvent: () => () => undefined,
+    };
+    const onPreviewClose = vi.fn();
+    function Harness() {
+      const [searchOpen, setSearchOpen] = useState(true);
+      return (
+        <PagePreviewOcclusionProvider>
+          <FilePreviewPane path="docs/notes.md" onClose={onPreviewClose} />
+          <WorkspaceSearchPalette open={searchOpen} online onClose={() => setSearchOpen(false)} onSelect={vi.fn()} />
+        </PagePreviewOcclusionProvider>
+      );
+    }
+
+    render(<Harness />);
+    expect(await screen.findByTestId("md-preview-content")).toBeTruthy();
+    expect(screen.getByTestId("workspace-search-dialog")).toBeTruthy();
+
+    // Pressing Escape closes ONLY the search palette; Markdown preview remains open
+    fireEvent.keyDown(screen.getByTestId("workspace-search-input"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("workspace-search-dialog")).toBeNull());
+    expect(onPreviewClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("file-preview-pane")).toBeTruthy();
+
+    // Subsequent Escape without palette closes the preview pane as usual (after MutationObserver microtask flushes)
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onPreviewClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("подсвечивает поисковый запрос в кодовом редакторе CodeMirror и текстовом предпросмотре документа", async () => {
+    (globalThis as { megabrain?: unknown }).megabrain = {
+      readSpaceText: async () => ({ ok: true, value: 'export const label = "Кварц";\n' }),
+      readSpacePreview: async () => ({ ok: true, value: { kind: "document", text: "Параграф про Кварц в PDF" } }),
+      onEvent: () => () => undefined,
+    };
+
+    const { unmount } = render(<FilePreviewPane path="docs/app.ts" highlightQuery="Кварц" onClose={vi.fn()} />);
+    const editor = await screen.findByTestId("code-editor");
+    expect(editor.dataset.highlightQuery).toBe("Кварц");
+    expect(screen.getByTestId("file-preview-pane").className).toContain("w-[60%]");
+    unmount();
+
+    render(<FilePreviewPane path="docs/spec.pdf" highlightQuery="Кварц" onClose={vi.fn()} />);
+    const docPre = await screen.findByTestId("document-preview");
+    const mark = docPre.querySelector('mark[data-search-match="true"]');
+    expect(mark?.textContent).toBe("Кварц");
+  });
+
+  it("открывает .docx в FilePreviewPane через ленивый DocxEditorPane в правой 60% сплит-панели с подсветкой", async () => {
+    const readDocx = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        blueprint: {
+          version: 1 as const,
+          meta: { title: "Договор" },
+          page: { size: "A4" as const, orientation: "portrait" as const, margins: "normal" as const },
+          headerFooter: {},
+          theme: "corporate" as const,
+          blocks: [{ id: "b_1", type: "paragraph" as const, runs: [{ text: "Условие Кварц в договоре." }] }],
+        },
+        sha256: "a".repeat(64),
+        fidelity: "lossless" as const,
+        warnings: [],
+        wordCount: 4,
+        sectionsCount: 0,
+        estimatedPages: 1,
+        size: 1024,
+      },
+    }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { readDocx, onEvent: () => () => undefined };
+
+    render(<FilePreviewPane path="docs/contract.docx" highlightQuery="Кварц" onClose={vi.fn()} />);
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(pane.getAttribute("data-docx-editor")).toBe("true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const sheet = await screen.findByTestId("docx-sheet");
+    await waitFor(() => {
+      const match = sheet.querySelector('[data-search-match="true"]');
+      expect(match?.textContent).toBe("Кварц");
+    });
   });
 });
