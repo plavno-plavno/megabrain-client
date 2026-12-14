@@ -24,6 +24,9 @@ describe("IPC: фиксированный набор и проверка выз�
   });
 
   it("язык интерфейса: только чтение, без аргументов, в обоих окнах — свой канал", () => {
+    expect(validateInvoke(MAIN_INVOKE, "settings.setLanguage", ["ar"])).toEqual(["ar"]);
+    expect(() => validateInvoke(MAIN_INVOKE, "settings.setLanguage", ["xx"])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(APPROVAL_INVOKE, "settings.setLanguage", ["en"])).toThrow(IpcValidationError);
     expect(validateInvoke(MAIN_INVOKE, "settings.getLanguage", [])).toEqual([]);
     expect(() => validateInvoke(MAIN_INVOKE, "settings.getLanguage", [{ language: "ar" }])).toThrow(IpcValidationError);
     expect(() => validateInvoke(MAIN_INVOKE, "approval.language", [])).toThrow(IpcValidationError);
@@ -268,5 +271,23 @@ describe("IPC: фиксированный набор и проверка выз�
     // Invalid createDocx params
     expect(() => validateInvoke(MAIN_INVOKE, "files.createDocx", [{ name: "   " }])).toThrow(IpcValidationError);
     expect(() => validateInvoke(MAIN_INVOKE, "files.createDocx", [{ name: "ok", template: "unknown_tpl" }])).toThrow(IpcValidationError);
+  });
+
+  it("quota-indicator-ui: quotas.get принимает только пустой список аргументов", () => {
+    expect(validateInvoke(MAIN_INVOKE, "quotas.get", [])).toEqual([]);
+    expect(() => validateInvoke(MAIN_INVOKE, "quotas.get", [{ userId: "user:42" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(APPROVAL_INVOKE, "quotas.get", [])).toThrow(IpcValidationError);
+  });
+
+  it("space-context-ui: space.readBlocks и originThreadId валидируются строго", () => {
+    expect(validateInvoke(MAIN_INVOKE, "space.readBlocks", [{ path: "docs/reglament.pdf", spaceId: "spc_01" }])).toEqual([
+      { path: "docs/reglament.pdf", spaceId: "spc_01" },
+    ]);
+    expect(validateInvoke(MAIN_INVOKE, "space.readBlocks", [{ path: "inbox/brief.pdf" }])).toEqual([{ path: "inbox/brief.pdf" }]);
+    expect(() => validateInvoke(MAIN_INVOKE, "space.readBlocks", [{ path: ".derived/docs/a.pdf.blocks.json" }])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(MAIN_INVOKE, "space.readBlocks", [{ path: "docs/a.pdf", extra: 1 }])).toThrow(IpcValidationError);
+    expect(
+      validateInvoke(MAIN_INVOKE, "space.attachPick", [{ spaceId: "spc_01", streamKey: "space:spc_01:thr_1", originThreadId: "thr_1" }]),
+    ).toEqual([{ spaceId: "spc_01", streamKey: "space:spc_01:thr_1", originThreadId: "thr_1" }]);
   });
 });

@@ -84,7 +84,6 @@ export function PageProgressCard({
     else if (item.collapsed === true) setExpanded(false);
   }, [isFailed, item.collapsed]);
 
-  const stepLabels = { ...PAGE_PROGRESS_STEP_LABELS, generate: "Сборка", behavior: "Тесты", visual: "Дизайн" };
   const completedSet = new Set(item.completedSteps);
   const timeline = item.history?.filter(entry => entry.iteration === item.iteration) ?? [];
   const firstTest = timeline.find(entry => entry.phase === "check" || entry.phase === "behavior");
@@ -96,7 +95,7 @@ export function PageProgressCard({
   const sections = item.plan?.sections;
   const thumbnail = thumbUri && (
     <img src={thumbUri} alt={t("Миниатюра страницы")} data-testid="page-progress-thumbnail"
-      className="h-14 w-24 rounded-lg border border-border bg-background object-cover object-top shadow-sm" />
+      className="h-11 w-16 @[22rem]:h-14 @[22rem]:w-24 rounded-lg border border-border bg-background object-cover object-top shadow-sm" />
   );
 
   if (!expanded && isDone) {
@@ -157,7 +156,7 @@ export function PageProgressCard({
           </div>
           <h3 className="mt-0.5 line-clamp-2 text-[0.94rem] font-semibold leading-snug [overflow-wrap:anywhere]">
             {item.plan?.title || (item.phase === "snapshot" ? t("Сохранение…") :
-              isFailed || isDone ? t("Ход сборки") : t(stepLabels[item.phase]))}
+              isFailed || isDone ? t("Ход сборки") : t(PAGE_PROGRESS_STEP_LABELS[item.phase]))}
           </h3>
         </div>
         {isDone && <button type="button" onClick={() => setExpanded(false)} aria-expanded="true"
@@ -174,7 +173,7 @@ export function PageProgressCard({
           const state = isDone ? "done" : problem || (isFailed && current === step) ? "failed"
             : completedSet.has(step) ? "done"
             : current === step ? "active" : "pending";
-          const label = t(stepLabels[step]);
+          const label = t(PAGE_PROGRESS_STEP_LABELS[step]);
           return (
             <li key={step} data-testid="page-progress-step" data-step={step} data-state={state}
               aria-current={state === "active" ? "step" : undefined} title={label}
@@ -194,10 +193,10 @@ export function PageProgressCard({
       <div className="mx-4 my-3 flex items-start gap-3">
         <div className="min-w-0 flex-1" role="status">
           {item.plan && !isFailed && !isDone && item.phase !== "snapshot" &&
-            <div className="mb-1 text-xs font-semibold text-brand @[28rem]:hidden">{t(stepLabels[item.phase])}</div>}
+            <div className="mb-1 text-xs font-semibold text-brand @[28rem]:hidden">{t(PAGE_PROGRESS_STEP_LABELS[item.phase])}</div>}
           {item.message && <p data-testid="page-progress-message"
             className={cn("whitespace-pre-line text-[0.83rem] leading-relaxed [overflow-wrap:anywhere]",
-              isFailed ? "text-danger" : "line-clamp-3 text-foreground")}>{item.message}</p>}
+              isFailed ? "text-danger" : "line-clamp-4 text-foreground @[22rem]:line-clamp-3")}>{item.message}</p>}
           {(item.checks || item.behavior || item.review) && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
               {item.checks && <span data-testid="page-progress-checks" className="inline-flex flex-wrap gap-x-3">

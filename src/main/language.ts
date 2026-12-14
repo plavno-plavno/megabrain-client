@@ -19,6 +19,7 @@ export interface LanguageServiceOptions {
  */
 export class LanguageService {
   private lang: Language;
+  private generation = 0;
 
   constructor(private readonly o: LanguageServiceOptions) {
     this.lang = this.stored() ?? languageFromLocale(o.osLocale()) ?? DEFAULT_LANGUAGE;
@@ -35,16 +36,18 @@ export class LanguageService {
 
   /** Refresh language from the cortex profile; keeps the current one on network error. */
   async refresh(): Promise<Language> {
+    const generation = ++this.generation;
     try {
       const remote = await this.o.fetchProfile();
-      if (isLanguage(remote)) this.set(remote);
+      if (generation === this.generation && isLanguage(remote)) this.set(remote);
     } catch {
       // cortex unreachable — keep the last known language
     }
     return this.lang;
   }
 
-  private set(lang: Language): void {
+  set(lang: Language): void {
+    this.generation++;
     if (lang === this.lang && this.stored() === lang) return;
     const changed = lang !== this.lang;
     this.lang = lang;

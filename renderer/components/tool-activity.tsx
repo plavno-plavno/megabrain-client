@@ -202,7 +202,7 @@ export function ToolActivityLine({
           className="ms-1.5 mt-1 space-y-1 border-s border-border ps-3 text-[11px] text-muted-foreground"
         >
           {steps.map((s, idx) => (
-            <div key={`${s.tool}-${idx}`} className="flex items-center gap-2">
+            <div key={`${s.tool}-${idx}`} data-testid={`${testId}-step`} data-outcome={s.outcome} className="flex items-center gap-2">
               <StepIcon outcome={s.outcome} />
               <span className="truncate">{s.label}</span>
               {s.count > 1 ? <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 font-mono text-[10px]">×{s.count}</span> : null}

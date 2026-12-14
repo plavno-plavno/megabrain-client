@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 import { ServerMessage, StreamEvent, type ClientHello, type ClientMessage } from "@megabrain/contracts";
 import { PageProgressEvent } from "../../shared/page-agent.js";
+import { QuotaErrorMessage, QuotaExceededEvent } from "../../shared/quotas.js";
 import { withExtensions } from "../../shared/space-files.js";
 import { parseSpaceStreamKey, PERSONAL_STREAM_KEY, spaceStreamKey, ThreadMessageEvent } from "../../shared/spaces.js";
 import { backoffDelay } from "./backoff.js";
@@ -15,7 +16,7 @@ export interface ConnectionStatus {
 }
 export type SessionInvalidReason = "expired" | "revoked" | "unauthorized";
 
-export type GatewayMessage = ServerMessage | ThreadMessageEvent | PageProgressEvent;
+export type GatewayMessage = ServerMessage | ThreadMessageEvent | PageProgressEvent | QuotaExceededEvent | QuotaErrorMessage;
 
 export interface GatewayThreadSubscription {
   readonly spaceId: string;
@@ -186,6 +187,17 @@ export class GatewayConnection {
           const pp = PageProgressEvent.safeParse(raw);
           if (!pp.success) return;
           parsed = withExtensions(pp.data, raw);
+        } else if ((raw as { type?: unknown } | null)?.type === "quota.exceeded") {
+          const qe = QuotaExceededEvent.safeParse(raw);
+          if (!qe.success) return;
+          parsed = withExtensions(qe.data, raw);
+        } else if (
+          (raw as { type?: unknown; code?: unknown } | null)?.type === "error" &&
+          (raw as { code?: unknown } | null)?.code === "quota_exceeded"
+        ) {
+          const qerr = QuotaErrorMessage.safeParse(raw);
+          if (!qerr.success) return;
+          parsed = withExtensions(qerr.data, raw);
         } else {
           parsed = withExtensions(ServerMessage.parse(raw), raw);
         }
@@ -231,7 +243,7 @@ export class GatewayConnection {
 
   private async process(m: GatewayMessage): Promise<void> {
     const streamKey = resolveStreamKey(m as { streamKey?: unknown; spaceId?: unknown; threadId?: unknown });
-    if (m.type === "thread.message") {
+    if (m.type === "thread.message" || m.type === "quota.exceeded") {
       const seen = this.seenSet(streamKey);
       if (seen.has(m.cursor)) return;
       await this.o.onMessage(m, streamKey);

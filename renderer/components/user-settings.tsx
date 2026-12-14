@@ -1,0 +1,158 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Check, Languages, Moon, Settings2, Sun, X } from "lucide-react";
+import { isLanguage, LANGUAGES, type Language } from "../../src/shared/i18n";
+import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { usePagePreviewOcclude } from "./page-preview-occlusion";
+
+const languages = LANGUAGES.map((code) => ({ code, name: new Intl.DisplayNames([code], { type: "language" }).of(code) ?? code }));
+
+export function UserSettings({ compact, light, setLight }: { compact: boolean; light: boolean; setLight: (light: boolean) => void }) {
+  const { t, lang } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const select = useRef<HTMLSelectElement>(null);
+  usePagePreviewOcclude(open);
+
+  useEffect(() => {
+    if (!open) return;
+    select.current?.focus();
+    const outside = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
+
+  const saveLanguage = async (language: Language) => {
+    if (saving || language === lang) return;
+    setFailed(false);
+    setSaving(true);
+    try {
+      const result = await api()?.setLanguage(language);
+      setFailed(!result?.ok);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const title = t("Настройки пользователя");
+  return (
+    <div ref={root}>
+      <button
+        ref={trigger}
+        type="button"
+        data-testid="user-settings"
+        title={title}
+        aria-label={title}
+        aria-expanded={open}
+        aria-controls="preferences"
+        onClick={() => setOpen(!open)}
+        className={cn(
+          "flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+          compact ? "w-10 justify-center" : "w-full",
+          open && "bg-accent text-foreground",
+        )}
+      >
+        <Settings2 className="size-5 shrink-0" />
+        {!compact && <span className="truncate">{title}</span>}
+      </button>
+      {open && (
+        <section
+          id="preferences"
+          aria-label={title}
+          className="anim-rise fixed start-3 bottom-32 z-50 max-h-[calc(100dvh-9rem)] w-80 overflow-y-auto max-w-[calc(100vw-1.5rem)] space-y-4 rounded-2xl border border-border bg-card p-4 text-foreground shadow-xl"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold">{title}</h2>
+            <button
+              type="button"
+              className="rounded-full p-1.5 hover:bg-accent"
+              aria-label={t("Закрыть")}
+              onClick={() => {
+                setOpen(false);
+                trigger.current?.focus();
+              }}
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <label className="block space-y-2 text-sm">
+            <span className="flex items-center gap-2">
+              <Languages className="size-4 text-muted-foreground" />
+              {t("Язык интерфейса")}
+            </span>
+            <select
+              ref={select}
+              className="h-10 w-full rounded-xl border border-input bg-background px-3 disabled:opacity-60"
+              data-testid="user-language"
+              value={lang}
+              disabled={saving}
+              onChange={(e) => {
+                if (isLanguage(e.target.value)) void saveLanguage(e.target.value);
+              }}
+            >
+              {languages.map(({ code, name }) => (
+                <option key={code} value={code} lang={code} dir="auto">
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {failed && (
+            <p role="alert" className="text-sm text-danger">
+              {t("Не удалось сохранить изменения.")}
+            </p>
+          )}
+          <fieldset>
+            <legend className="mb-2 text-sm">{t("Тема")}</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {[false, true].map((value) => {
+                const Icon = value ? Sun : Moon;
+                return (
+                  <button
+                    key={String(value)}
+                    type="button"
+                    data-testid={value ? "theme-light" : "theme-dark"}
+                    aria-pressed={value === light}
+                    onClick={() => setLight(value)}
+                    className={cn(
+                      "rounded-xl border p-3 text-start text-sm transition-colors",
+                      value ? "border-slate-300 bg-white text-slate-900" : "border-slate-700 bg-slate-950 text-white",
+                      light === value && "ring-2 ring-brand ring-offset-1 ring-offset-card",
+                    )}
+                  >
+                    <span className="mb-3 flex justify-between">
+                      <Icon className="size-5" />
+                      {light === value && <Check className="size-4" />}
+                    </span>
+                    {value ? t("Светлая тема") : t("Тёмная тема")}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        </section>
+      )}
+    </div>
+  );
+}

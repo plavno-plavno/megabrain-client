@@ -26,6 +26,7 @@ interface ThreadItem {
   messageCount: number;
 }
 interface SpaceFileItem {
+  originThreadId?: string;
   path: string;
   size: number;
   mediaType: string;
@@ -170,6 +171,7 @@ test("e2e-spaces-1: вход, создание пространства, рее�
   // Bind the agent and MCP to the created space and refresh the space card.
   const sp = cortex.spaces.get(createdSpaceId);
   if (!sp) throw new Error("created space missing in mock-cortex");
+  sp.members.push({ userId: "user:7", name: "Дмитрий Иванов", role: "editor", departmentId: 1, departmentPath: "Минск / Продажи" });
   sp.agents.push({ agentId: "sales-report", title: "Sales Report", status: "active", currentVersion: 2 });
   sp.connections.push({ connectionId: "mcp_erp", title: "ERP", kind: "mcp", status: "open", requiresApproval: true });
 
@@ -265,7 +267,7 @@ test("e2e-spaces-3: файлы пространства с авторством,
   expect(upConfirm.spaceId).toBe(createdSpaceId);
   await expect(t.page.getByTestId("space-file")).toHaveCount(2);
 
-  await t.page.getByTestId("space-delete").nth(1).click();
+  await t.page.getByTestId("space-file").filter({ hasText: "notes.txt" }).getByTestId("space-delete").click();
   await t.page.getByTestId("space-delete-yes").click();
   const delReq = await gw.waitForRaw("files.delete", (m) => m.spaceId === createdSpaceId && m.path === "inbox/notes.txt");
   expect(delReq.spaceId).toBe(createdSpaceId);
@@ -317,12 +319,10 @@ test("e2e-spaces-4: окно согласования с контекстом п
   });
   const w2 = await winP2;
   await expect(w2.getByTestId("approval-space")).toHaveText(longSpaceTitle);
-  const btnBox = await w2.getByTestId("approval-approve").boundingBox();
-  const spaceBox = await w2.getByTestId("approval-space").boundingBox();
-  expect(btnBox).not.toBeNull();
-  expect(spaceBox).not.toBeNull();
-  expect((btnBox?.x ?? 0) + (btnBox?.width ?? 0)).toBeLessThanOrEqual(560);
-  expect((btnBox?.y ?? 0) + (btnBox?.height ?? 0)).toBeLessThanOrEqual(600);
+  // The window follows the desktop font scale. Check the actual visible area for both actions.
+  await expect(w2.getByTestId("approval-space")).toBeVisible();
+  await expect(w2.getByTestId("approval-approve")).toBeInViewport({ ratio: 1 });
+  await expect(w2.getByTestId("approval-reject")).toBeInViewport({ ratio: 1 });
   await w2.getByTestId("approval-reject").click();
   await gw.waitFor("approval.decision", (m) => m.requestId === "apr-e2e-long");
   await expect.poll(() => w2.isClosed()).toBe(true);
@@ -336,16 +336,16 @@ test("e2e-spaces-5: режим только чтения для роли viewer"
     title: "Read Only Space",
     description: "Наблюдение",
     status: "active",
-    members: [{ userId: "user:42", email: "user42@example.com", role: "viewer" }],
+    members: [
+      { userId: "user:42", email: "user42@example.com", role: "viewer", departmentId: null },
+      { userId: "user:7", name: "Дмитрий Иванов", role: "editor", departmentId: 1, departmentPath: "Минск / Продажи" },
+      { userId: "user:9", name: "Анна Смирнова", role: "editor", departmentId: 2, departmentPath: "Москва / Продажи" },
+    ],
     agents: [{ agentId: "sales-report", title: "Sales Report", status: "active", currentVersion: 1 }],
     connections: [],
   });
-  spaceThreads.set(viewerSpaceId, [
-    { id: "th_ro_1", spaceId: viewerSpaceId, title: "Чтение", updatedAt: "2026-12-10T10:00:00.000Z", messageCount: 0 },
-  ]);
-  spaceFiles.set(viewerSpaceId, [
-    { path: "docs/policy.txt", size: 512, mediaType: "text/plain", createdAt: "2026-12-10T10:00:00.000Z", author: { user: "Elena" } },
-  ]);
+  spaceThreads.set(viewerSpaceId, [{ id: "th_ro_1", spaceId: viewerSpaceId, title: "Чтение", updatedAt: "2026-12-10T10:00:00.000Z", messageCount: 0 }]);
+  spaceFiles.set(viewerSpaceId, [{ path: "docs/policy.txt", size: 512, mediaType: "text/plain", createdAt: "2026-12-10T10:00:00.000Z", author: { user: "Elena" } }]);
 
   // Return to the personal screen and reopen the nav list, or simulate a permissions update event on another space.
   gw.sendToUser("user:42", { type: "space.member_role_changed", spaceId: createdSpaceId, role: "owner" });
@@ -372,6 +372,16 @@ test("e2e-spaces-5: режим только чтения для роли viewer"
   await expect(t.page.getByTestId("thread-approval")).toBeVisible();
   await expect(t.page.getByTestId("thread-approval-open")).toHaveCount(0);
 
+  await t.page.getByTestId("space-tab-members").click();
+  const groups = t.page.getByTestId("member-department");
+  await expect(groups).toHaveCount(3);
+  await expect(groups.first()).toContainText("Минск / Продажи");
+  await expect(groups.last()).toContainText("Без отдела");
+  await expect(t.page.getByTestId("member-role-select")).toHaveCount(0);
+  await groups.first().locator("summary").click();
+  await expect(groups.first().getByTestId("member-row")).toBeHidden();
+  await expect(groups.nth(1).getByTestId("member-row")).toBeVisible();
+
   await t.page.getByTestId("space-tab-files").click();
   await t.page.getByTestId("space-section-docs").click();
   await expect(t.page.getByTestId("space-file")).toHaveCount(1);
@@ -397,17 +407,15 @@ test("e2e-spaces-6: загрузка файлов и вставка из буф�
   }, mdPath);
 
   await t.page.getByTestId("thread-attach").click();
-  await gw.waitForRaw("files.upload", (m) => m.spaceId === createdSpaceId && m.name === "thread-brief.md");
+  const briefUpload = await gw.waitForRaw("files.upload", (m) => m.spaceId === createdSpaceId && m.name === "thread-brief.md");
+  expect(briefUpload.originThreadId).toBe(createdThreadId);
   await expect(t.page.getByTestId("attachment")).toHaveAttribute("data-state", "ready");
   await expect(t.page.getByTestId("attachment")).toContainText("thread-brief.md");
 
   await t.page.getByTestId("thread-input").fill("Коллеги, вот бриф треда");
   await t.page.getByTestId("thread-send").click();
 
-  const sentWithMd = await gw.waitForRaw(
-    "user.message",
-    (m) => m.spaceId === createdSpaceId && m.text === "Коллеги, вот бриф треда" && Array.isArray(m.attachments),
-  );
+  const sentWithMd = await gw.waitForRaw("user.message", (m) => m.spaceId === createdSpaceId && m.text === "Коллеги, вот бриф треда" && Array.isArray(m.attachments));
   expect(sentWithMd.threadId).toBe(createdThreadId);
   expect(sentWithMd.attachments).toEqual(["inbox/thread-brief.md"]);
 
@@ -421,13 +429,27 @@ test("e2e-spaces-6: загрузка файлов и вставка из буф�
 
   const sentChip = t.page.locator('[data-testid="sent-attachment"]').last();
   await expect(sentChip).toContainText("thread-brief.md");
+  await t.page.emulateMedia({ reducedMotion: "no-preference" });
+  await t.page.evaluate(() => {
+    document.addEventListener("transitionstart", (event) => {
+      const pane = event.target as HTMLElement;
+      if (event.propertyName === "transform" && pane.classList.contains("preview-surface")) {
+        document.body.dataset.previewTransition = pane.parentElement?.dataset.phase;
+      }
+    });
+  });
   await sentChip.click();
   const pane = t.page.getByTestId("file-preview-pane");
   await expect(pane).toBeVisible();
   await expect(pane).toHaveClass(/w-\[60%\]/);
+  await expect(t.page.locator("body")).toHaveAttribute("data-preview-transition", "opening");
+  await expect(pane.locator("..")).toHaveAttribute("data-phase", "open");
+  const width = await pane.evaluate((el) => el.getBoundingClientRect().width / el.closest('[data-testid="space-thread"]')!.getBoundingClientRect().width);
+  expect(width).toBeCloseTo(0.6, 2);
   await expect(t.page.getByRole("dialog")).toHaveCount(0);
   await t.page.getByTestId("md-preview-close").click();
   await expect(pane).toHaveCount(0);
+  await expect(t.page.locator("body")).toHaveAttribute("data-preview-transition", "closing");
 
   // 2. Paste a screenshot from clipboard (in-memory PNG without an on-disk path) via space.attachBuffers.
   await t.page.getByTestId("thread-input").evaluate((el) => {
@@ -439,17 +461,139 @@ test("e2e-spaces-6: загрузка файлов и вставка из буф�
     el.dispatchEvent(ev);
   });
 
-  await gw.waitForRaw("files.upload", (m) => m.spaceId === createdSpaceId && m.name === "screenshot.png");
+  const imageUpload = await gw.waitForRaw("files.upload", (m) => m.spaceId === createdSpaceId && m.name === "screenshot.png");
+  expect(imageUpload.originThreadId).toBe(createdThreadId);
   await expect(t.page.getByTestId("attachment")).toHaveAttribute("data-state", "ready");
   await expect(t.page.getByTestId("attachment")).toContainText("screenshot.png");
 
   await t.page.getByTestId("thread-send").click();
   const sentWithPng = await gw.waitForRaw(
     "user.message",
-    (m) =>
-      m.spaceId === createdSpaceId &&
-      Array.isArray(m.attachments) &&
-      (m.attachments as string[]).includes("inbox/screenshot.png"),
+    (m) => m.spaceId === createdSpaceId && Array.isArray(m.attachments) && (m.attachments as string[]).includes("inbox/screenshot.png"),
   );
   expect(sentWithPng.threadId).toBe(createdThreadId);
+});
+
+test("e2e-spaces-7: упоминание участника и переходы по ссылкам в треде", async () => {
+  await t.page.getByTestId("thread-create-title").fill("План запуска");
+  await t.page.getByTestId("thread-create-submit").click();
+  const second = await gw.waitForRaw("space.subscribe", (m) => m.spaceId === createdSpaceId && m.threadId !== createdThreadId && m.threadId !== "th_long_check");
+  const input = t.page.getByTestId("thread-input");
+  await input.fill("@Дми");
+  await input.press("Enter");
+  await expect(input).toHaveValue("@Дмитрий Иванов ");
+  await input.pressSequentially("#Rom");
+  await t.page.getByTestId("mention-option").filter({ hasText: "Запуск Romashka" }).click();
+  await input.pressSequentially("#Read");
+  await t.page.getByTestId("mention-option").filter({ hasText: "Read Only Space" }).click();
+  await t.page.getByTestId("thread-send").click();
+  const text = "@user:7 #thread:" + createdThreadId + " #space:spc_viewer_ro";
+  const sent = await gw.waitForRaw("user.message", (m) => m.text === text);
+  expect(sent.mentions).toEqual(["user:7"]);
+  const publish = () =>
+    gw.publishThread(createdSpaceId, String(second.threadId), {
+      type: "thread.message",
+      messageId: String(sent.clientMessageId),
+      text,
+      author: { kind: "user", id: "user:42", name: "Иван", role: "owner" },
+    });
+  publish();
+  const refs = t.page.getByTestId("thread-reference");
+  await expect(refs).toHaveCount(3);
+  await refs.first().click();
+  await expect(t.page.locator('[data-testid="member-row"][data-focused="true"]')).toContainText("Дмитрий Иванов");
+  await t.page.getByTestId("space-tab-threads").click();
+  await refs.nth(1).click();
+  await expect(t.page.getByTestId("thread-title")).toHaveText("Запуск Romashka");
+  await t.page.getByTestId("thread-item").filter({ hasText: "План запуска" }).click();
+  await refs.last().click();
+  await expect(t.page.getByTestId("space-title")).toHaveText("Read Only Space");
+});
+
+test("настройки пользователя меняют язык и тему без закрытия треда", async () => {
+  await expect(t.page.getByTestId("theme-toggle")).toHaveCount(0);
+  await t.page.getByTestId("user-settings").click();
+  await t.page.getByTestId("theme-light").click();
+  const html = t.page.locator("html");
+  await expect(html).not.toHaveClass(/dark/);
+  const select = t.page.getByTestId("user-language");
+  await select.selectOption("en");
+  await expect(html).toHaveAttribute("lang", "en");
+  expect(cortex.users.get("user:42")?.language).toBe("en");
+  await expect(t.page.getByTestId("theme-dark")).toHaveText("Dark theme");
+  await select.selectOption("ar");
+  await expect(html).toHaveAttribute("dir", "rtl");
+  await select.selectOption("ru");
+  await expect(html).toHaveAttribute("lang", "ru");
+  await t.page.getByTestId("theme-dark").click();
+  await expect(html).toHaveClass(/dark/);
+  await t.page.keyboard.press("Escape");
+  await expect(select).toBeHidden();
+  await expect(t.page.getByTestId("space-title")).toHaveText("Read Only Space");
+});
+
+test("Файлы и ресурсы — сортировка, фильтры и выбор периода рядом с просмотром", async () => {
+  const page = t.page;
+  const byId = (id: string) => page.getByTestId(id);
+  const thread = spaceThreads.get(createdSpaceId)!.find((item) => item.title === "План запуска")!;
+  const files = [
+    ["Контракт.pdf", "2026-02-01T09:00:00Z", createdThreadId],
+    ["Стратегия продаж.md", "2026-12-03T12:00:00Z", thread.id],
+    ["Подготовка к встрече.docx", "2026-12-02T10:00:00Z", createdThreadId],
+    ["Данные продаж за четвёртый квартал.xlsx", "2026-12-03T10:00:00Z", createdThreadId],
+    ["Инструкция.md", "2026-11-16T09:00:00Z", undefined],
+  ] as const;
+  spaceFiles.set(
+    createdSpaceId,
+    files.map(([name, createdAt, originThreadId], i) => ({
+      path: "inbox/" + name,
+      createdAt,
+      originThreadId,
+      size: (i + 1) * 84232,
+      mediaType: "application/octet-stream",
+      author: { user: "user:7", ...(i === 3 ? { agent: "sales-report" } : {}) },
+    })),
+  );
+  await page.locator(`[data-testid="space-nav-item"][data-space-id="${createdSpaceId}"]`).click();
+  await byId("space-tab-files").click();
+  const cards = byId("space-file");
+  await expect(cards).toHaveCount(5);
+  await expect(cards.first()).toContainText("Стратегия продаж.md");
+  await expect(cards.last()).toContainText("Контракт.pdf");
+  await expect(byId("file-day")).toHaveCount(4);
+  await byId("file-thread").click();
+  const threadMenu = byId("file-thread-menu");
+  await expect(threadMenu).toBeVisible();
+  await threadMenu.getByRole("searchbox").fill("rom");
+  await threadMenu.getByRole("button", { name: /Запуск Romashka/ }).click();
+  await expect(cards).toHaveCount(3);
+  await byId("file-search").fill("ПРОДАЖ");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("квартал.xlsx");
+  await byId("file-reset").click();
+  await expect(cards).toHaveCount(5);
+  await byId("file-period").click();
+  await byId("file-period-menu").getByRole("button", { name: "Сегодня" }).click();
+  await expect(byId("file-reset")).toBeVisible();
+  await byId("file-reset").click();
+  await byId("user-settings").click();
+  await byId("theme-light").click();
+  await page.keyboard.press("Escape");
+  await cards.first().getByTestId("space-open").click();
+  await expect(page.locator(".preview-surface")).toHaveAttribute("data-phase", "open");
+  await byId("file-period").click();
+  const menu = byId("file-period-menu");
+  await expect(menu).toBeVisible();
+  await menu.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+  });
+  const bounds = (await menu.boundingBox())!;
+  const pane = (await byId("file-preview-pane").boundingBox())!;
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(pane.x + 1);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual((await page.evaluate(() => innerHeight)) + 1);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(byId("file-preview-pane")).toBeVisible();
+  await byId("md-preview-close").click();
+  await expect(byId("file-preview-pane")).toBeHidden();
 });

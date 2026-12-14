@@ -52,13 +52,39 @@ export function looksBinary(head: Buffer): boolean {
   return false;
 }
 
+export interface ExtractedPdfPage {
+  readonly page: number;
+  readonly text: string;
+}
+
+export interface ExtractedPdfPages {
+  readonly pages: readonly ExtractedPdfPage[];
+  readonly totalPages: number;
+}
+
+/**
+ * Extracts per-page text from a PDF buffer in memory (`mergePages: false`).
+ * Never writes temporary files to disk; intended for anchored PDF preview and indexing.
+ */
+export async function extractPdfPages(data: Buffer | Uint8Array): Promise<ExtractedPdfPages> {
+  const { extractText: pdfText, getDocumentProxy } = await import("unpdf");
+  const bytes = data instanceof Uint8Array ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+  const doc = await getDocumentProxy(bytes);
+  const res = await pdfText(doc, { mergePages: false });
+  const rawPages = Array.isArray(res.text) ? res.text : [String(res.text ?? "")];
+  const pages: ExtractedPdfPage[] = rawPages.map((t, idx) => ({
+    page: idx + 1,
+    text: String(t ?? ""),
+  }));
+  const totalPages = typeof res.totalPages === "number" && res.totalPages > 0 ? res.totalPages : Math.max(1, pages.length);
+  return { pages, totalPages };
+}
+
 export async function extractText(path: string, data: Buffer): Promise<{ text: string; mediaType: string }> {
   const ext = extOf(path);
   if (ext === "pdf") {
-    const { extractText: pdfText, getDocumentProxy } = await import("unpdf");
-    const doc = await getDocumentProxy(new Uint8Array(data));
-    const { text } = await pdfText(doc, { mergePages: true });
-    return { text: String(text), mediaType: "application/pdf" };
+    const { pages } = await extractPdfPages(data);
+    return { text: pages.map((p) => p.text).join("\n"), mediaType: "application/pdf" };
   }
   if (ext === "docx") {
     const mammoth = await import("mammoth");

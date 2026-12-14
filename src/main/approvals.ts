@@ -51,6 +51,7 @@ export class ApprovalQueue {
       args: formatArgs(a.args),
       scope: a.scope,
       runId: a.runId,
+      ...(a.reason ? { reason: a.reason } : {}),
       ...(a.agent ? { agent: `${a.agent.id} v${a.agent.version}` } : {}),
       ...(a.spaceId ? { spaceId: a.spaceId } : {}),
       ...(a.threadId ? { threadId: a.threadId } : {}),

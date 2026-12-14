@@ -1,13 +1,31 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, AtSign, Bot, Check, CheckCheck, Clock, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, X } from "lucide-react";
+import { contextIndexKey } from "../../src/shared/context";
 import { displaySpaceMemberName, resolveSpaceMember, spaceStreamKey } from "../../src/shared/spaces";
-import { api, type ArtifactDocMeta, type ArtifactPageMeta, type AttachmentEvent, type DialogState, type SpaceAgentView, type SpaceMemberView, type SpaceRole, type ThreadReaderView } from "@/lib/api";
+import {
+  api,
+  type ArtifactDocMeta,
+  type ArtifactPageMeta,
+  type AttachmentEvent,
+  type CitationRef,
+  type DialogState,
+  type IndexStatus,
+  type PreviewAnchor,
+  type QuotaExceededDetail,
+  type SpaceAgentView,
+  type SpaceMemberView,
+  type SpaceRole,
+  type SpaceSummary,
+  type ThreadReaderView,
+  type ThreadSummary,
+} from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
-import { Markdown } from "@/lib/markdown";
+import { editReferences, encodeReferences, referenceIndex, ReferenceText, useReferencePicker, type DraftReference, type Reference } from "./thread-references";
+import { CitationList, Markdown } from "@/lib/markdown";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
-import { cn, isDocxPath } from "@/lib/utils";
+import { cn, isDocxPath, isPdfPath } from "@/lib/utils";
 import {
   HistoricalContextView,
   useMessageFocus,
@@ -17,6 +35,7 @@ import {
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
 import { usePageBuildPreview } from "@/components/page-build-pane";
 import { PageProgressCard } from "@/components/page-progress-card";
+import { QuotaExceededCard, QuotaLockBanner } from "@/components/quota-exceeded-banner";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
@@ -104,6 +123,9 @@ export function SpaceThreadView({
   unreadMentions = 0,
   onMarkedRead,
   members,
+  spaces,
+  threads,
+  onOpenReference,
   agents,
   dialog,
   attachments,
@@ -113,6 +135,11 @@ export function SpaceThreadView({
   threadLoaded = false,
   onRemoveAttachment,
   onSent,
+  indexStatusByKey,
+  onNavigateCitation,
+  quotaBlockedBy = null,
+  quotaChecking = false,
+  onCheckQuota,
 }: {
   spaceId: string;
   threadId: string;
@@ -125,6 +152,9 @@ export function SpaceThreadView({
   unreadMentions?: number;
   onMarkedRead?: (seq: number) => void;
   members?: readonly SpaceMemberView[];
+  spaces?: readonly SpaceSummary[];
+  threads?: readonly ThreadSummary[];
+  onOpenReference?: (ref: Reference) => void;
   agents: readonly SpaceAgentView[];
   dialog: DialogState;
   attachments: readonly AttachmentEvent[];
@@ -134,6 +164,11 @@ export function SpaceThreadView({
   threadLoaded?: boolean;
   onRemoveAttachment: (id: string) => void;
   onSent: (streamKey: string) => void;
+  indexStatusByKey?: Readonly<Record<string, IndexStatus>>;
+  onNavigateCitation?: (citation: CitationRef) => void;
+  quotaBlockedBy?: QuotaExceededDetail | null;
+  quotaChecking?: boolean;
+  onCheckQuota?: () => void;
 }) {
   const { t, locale } = useI18n();
   const streamKey = spaceStreamKey(spaceId, threadId);
@@ -150,14 +185,23 @@ export function SpaceThreadView({
   const ready = threadAttachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
 
   // Both navigation modes switch threads in place. Keep the draft and its recipient together.
-  const [drafts, setDrafts] = useState<Record<string, { text: string; targetAgent: TargetAgent | null }>>({});
-  const { text = "", targetAgent = null } = drafts[streamKey] ?? {};
-  const setText = (value: string) => setDrafts((prev) => ({ ...prev, [streamKey]: { text: value, targetAgent } }));
-  const setTargetAgent = (agent: TargetAgent | null) => setDrafts((prev) => ({ ...prev, [streamKey]: { text, targetAgent: agent } }));
+  const [drafts, setDrafts] = useState<Record<string, { text: string; refs?: DraftReference[]; targetAgent: TargetAgent | null }>>({});
+  const { text = "", refs = [], targetAgent = null } = drafts[streamKey] ?? {};
+  const setText = (value: string, caret = value.length, added?: DraftReference) => {
+    const next = editReferences(text, value, refs, caret);
+    setDrafts((prev) => ({ ...prev, [streamKey]: { text: value, targetAgent, refs: added ? [...next, added] : next } }));
+  };
+  const setTargetAgent = (agent: TargetAgent | null) => setDrafts((prev) => ({ ...prev, [streamKey]: { text, refs, targetAgent: agent } }));
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
   const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
-  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta; doc?: ArtifactDocMeta } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    path: string;
+    spaceId?: string;
+    page?: ArtifactPageMeta;
+    doc?: ArtifactDocMeta;
+    anchor?: PreviewAnchor;
+  } | null>(null);
   const lastReviseNonceRef = useRef<number | null>(null);
   const build = usePageBuildPreview(dialog.items);
   const inspectBuild = (runId: string) => {
@@ -175,14 +219,35 @@ export function SpaceThreadView({
   const canAttach = !isViewer && online;
   const { dragging, dropHandlers, attachDroppedFiles, resetDragging } = useFileDrop({
     enabled: canAttach,
-    target: { spaceId, streamKey },
+    target: { spaceId, streamKey, originThreadId: threadId },
     onError: setFileMsg,
     t,
   });
-  const openAttachment = (path: string) => (isTextPreviewablePath(path) || isDocxPath(path) ? setPreviewTarget({ path }) : files.open(path));
+  const openAttachment = (path: string) =>
+    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) ? setPreviewTarget({ path }) : files.open(path);
+  const handleOpenCitation = useCallback(
+    (c: CitationRef) => {
+      if (c.anchor.kind === "message") {
+        onNavigateCitation?.(c);
+        return;
+      }
+      const targetPath = c.filePath ?? c.sourceId;
+      const targetSpaceId = c.spaceId ?? (c.scope.startsWith("shared:") ? c.scope.slice("shared:".length) : spaceId);
+      setPreviewTarget({ path: targetPath, spaceId: targetSpaceId, anchor: c.anchor });
+    },
+    [onNavigateCitation, spaceId],
+  );
   const end = useRef<HTMLDivElement>(null);
   const dividerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const pos = pendingCaret.current;
+    if (pos === null) return;
+    pendingCaret.current = null;
+    inputRef.current?.focus();
+    inputRef.current?.setSelectionRange(pos, pos);
+  }, [text]);
   const ctrlDownRef = useRef(false);
   const ctrlComboUsedRef = useRef(false);
   const ctrlHoldTriggeredRef = useRef(false);
@@ -445,7 +510,8 @@ export function SpaceThreadView({
 
   const activeAgents = agents.filter((a) => a.status === "active");
   const activeIds = new Set(activeAgents.map((a) => a.agentId));
-  const hasExplicitAgentMention = Array.from(text.matchAll(/(?:^|\s)@([a-zA-Z0-9_.-]+)/g)).some((m) =>
+  const message = encodeReferences(text, refs);
+  const hasExplicitAgentMention = Array.from(message.matchAll(/(?:^|\s)@([a-zA-Z0-9_.:-]+)/g)).some((m) =>
     Boolean(m[1] && (activeIds.has(m[1]) || m[1] === ORCHESTRATOR_AGENT_ID)),
   );
   const isAgentMode = targetAgent !== null || hasExplicitAgentMention;
@@ -465,16 +531,13 @@ export function SpaceThreadView({
     inputRef.current?.focus();
   };
 
-  const mentionMatch = /(?:^|\s)@([a-zA-Z0-9_.-]*)$/.exec(text);
-  const mentionQuery = mentionMatch?.[1]?.toLowerCase() ?? null;
-  const matchedAgents =
-    mentionQuery === null
-      ? []
-      : activeAgents.filter((a) => a.agentId.toLowerCase().includes(mentionQuery) || a.title.toLowerCase().includes(mentionQuery));
-
-  const insertMention = (agentId: string) => {
-    setText(text.replace(/(^|\s)@[a-zA-Z0-9_.-]*$/, `$1@${agentId} `));
-  };
+  const references = useMemo(() => referenceIndex(agents, members ?? [], threads ?? [], spaces ?? []), [agents, members, threads, spaces]);
+  const picker = useReferencePicker(references, text, spaceId, threadId, (start, end, label, token) => {
+    const next = text.slice(0, start) + label + " " + text.slice(end);
+    const caret = start + label.length + 1;
+    setText(next, caret, token ? { start, end: caret - 1, token } : undefined);
+    pendingCaret.current = caret;
+  });
 
   const handleReviseWithAgent = useCallback(
     (docPath: string) => {
@@ -499,12 +562,12 @@ export function SpaceThreadView({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (isViewer || uploading) return;
-    const v = text.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
+    if (isViewer || uploading || Boolean(quotaBlockedBy)) return;
+    const v = message.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
     if (!v) return;
     const foundMentions: string[] = targetAgent ? [`agent:${targetAgent.id}`] : [];
     for (const m of v.matchAll(/(?:^|\s)@([a-zA-Z0-9_.:-]+)/g)) {
-      const id = m[1];
+      const id = m[1]?.replace(/[.:]+$/, "");
       if (!id) continue;
       if (activeIds.has(id) || id === ORCHESTRATOR_AGENT_ID) {
         const mention = `agent:${id}`;
@@ -513,6 +576,7 @@ export function SpaceThreadView({
         if (!foundMentions.includes(id)) foundMentions.push(id);
       }
     }
+    picker.update(null);
     setText("");
     void api()?.sendMessage(
       v,
@@ -523,7 +587,7 @@ export function SpaceThreadView({
   };
 
   return (
-    <div className="flex h-full min-h-0 rtl:flex-row-reverse" data-testid="space-thread">
+    <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse" data-testid="space-thread">
       <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="space-thread-main" {...dropHandlers}>
       {dragging && canAttach ? (
         <div
@@ -546,6 +610,7 @@ export function SpaceThreadView({
           state={historical.state}
           members={members}
           openLink={openLink}
+          onOpenCitation={handleOpenCitation}
           onReturn={() => setHistorical(null)}
           focusNonce={historical.nonce}
         />
@@ -645,7 +710,9 @@ export function SpaceThreadView({
                             </span>
                           ) : null}
                         </div>
-                        <p className="leading-relaxed whitespace-pre-wrap">{it.text}</p>
+                        <p className="leading-relaxed whitespace-pre-wrap">
+                          <ReferenceText text={it.text} index={references} onOpen={onOpenReference} />
+                        </p>
                         {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachment} /> : null}
                         {it.seq && readersState?.seq === it.seq ? (
                           <div
@@ -731,7 +798,8 @@ export function SpaceThreadView({
                           ) : null}
                           {it.ts ? <span className="ms-auto text-[11px]">{formatMsgTime(it.ts, locale)}</span> : null}
                         </div>
-                        <Markdown text={it.text} openLink={openLink} />
+                        <Markdown text={it.text} openLink={openLink} citations={it.citations} onOpenCitation={handleOpenCitation} />
+                        <CitationList citations={it.citations} onOpenCitation={handleOpenCitation} />
                       </div>
                     </div>
                   );
@@ -749,6 +817,7 @@ export function SpaceThreadView({
                         path={path}
                         page={page}
                         doc={doc}
+                        indexStatus={indexStatusByKey?.[contextIndexKey(path, spaceId)]}
                         onOpen={() => setPreviewTarget({ path, page, doc })}
                         onSave={() => files.save(path)}
                       />
@@ -757,6 +826,16 @@ export function SpaceThreadView({
                   break;
                 case "page_progress":
                   node = <PageProgressCard item={it} onInspect={() => inspectBuild(it.runId)} spaceId={spaceId} className="ms-11" />;
+                  break;
+                case "quota_exceeded":
+                  node = (
+                    <QuotaExceededCard
+                      quota={it.quota}
+                      onCheckStatus={onCheckQuota}
+                      checking={quotaChecking}
+                      className="ms-11"
+                    />
+                  );
                   break;
                 case "task": {
                   const k = dialog.tasks[it.id];
@@ -928,27 +1007,7 @@ export function SpaceThreadView({
                 </button>
               ))}
             </div>
-          ) : matchedAgents.length > 0 ? (
-            <div
-              data-testid="mention-popover"
-              className="mb-2 max-h-48 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-lg"
-            >
-              {matchedAgents.map((a) => (
-                <button
-                  key={a.agentId}
-                  type="button"
-                  data-testid="mention-option"
-                  data-agent-id={a.agentId}
-                  onClick={() => insertMention(a.agentId)}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-start text-sm hover:bg-accent"
-                >
-                  <Bot className="h-3.5 w-3.5 shrink-0 text-brand" />
-                  <span className="font-mono text-xs text-brand">@{a.agentId}</span>
-                  <span className="truncate text-muted-foreground">{a.title}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+          ) : picker.menu}
           {targetAgent !== null ? (
             <div className="mb-2 flex items-center gap-2" data-testid="agent-target-badge">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-0.5 text-xs text-info">
@@ -972,6 +1031,9 @@ export function SpaceThreadView({
               </span>
             </div>
           ) : null}
+          {quotaBlockedBy && onCheckQuota ? (
+            <QuotaLockBanner quota={quotaBlockedBy} onCheckStatus={onCheckQuota} checking={quotaChecking} />
+          ) : null}
           {fileMsg ? (
             <p className="mb-2 text-xs text-danger" data-testid="thread-file-msg">
               {fileMsg}
@@ -980,7 +1042,12 @@ export function SpaceThreadView({
           {threadAttachments.length > 0 ? (
             <div className="mb-2 flex flex-wrap gap-1.5" data-testid="thread-attachments">
               {threadAttachments.map((a) => (
-                <AttachmentChip key={a.id} a={a} onRemove={() => onRemoveAttachment(a.id)} />
+                <AttachmentChip
+                  key={a.id}
+                  a={a}
+                  indexStatus={a.path ? indexStatusByKey?.[contextIndexKey(a.path, spaceId)] : undefined}
+                  onRemove={() => onRemoveAttachment(a.id)}
+                />
               ))}
             </div>
           ) : null}
@@ -1000,7 +1067,7 @@ export function SpaceThreadView({
               onClick={() => {
                 setFileMsg(null);
                 void api()
-                  ?.attachFiles({ spaceId, streamKey })
+                  ?.attachFiles({ spaceId, streamKey, originThreadId: threadId })
                   ?.catch(() => setFileMsg(t("Не удалось выбрать файл.")));
               }}
               data-testid="thread-attach"
@@ -1014,7 +1081,11 @@ export function SpaceThreadView({
               ref={inputRef}
               rows={1}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value, e.target.selectionStart);
+                picker.update(e.target.selectionStart);
+              }}
+              onClick={() => picker.update(null)}
               onPaste={(e) => {
                 if (!canAttach) return;
                 const list = extractTransferFiles(e.clipboardData);
@@ -1022,7 +1093,7 @@ export function SpaceThreadView({
                 e.preventDefault();
                 void attachDroppedFiles(list);
               }}
-              onBlur={() => resetCtrlState()}
+              onBlur={() => { resetCtrlState(); picker.update(null); }}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "k" || e.code === "KeyK")) {
                   resetCtrlState();
@@ -1072,6 +1143,7 @@ export function SpaceThreadView({
                     return;
                   }
                 }
+                if (e.nativeEvent.isComposing || picker.keyDown(e)) return;
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   submit(e);
@@ -1097,14 +1169,14 @@ export function SpaceThreadView({
               placeholder={
                 targetAgent !== null
                   ? t("Сообщение для агента {name} (Ctrl — обычное сообщение)…", { name: targetAgent.title })
-                  : t("Напишите в тред, нажмите Ctrl для агента или @agent…")
+                  : t("Сообщение… @ участник или агент, # тред или пространство, Ctrl для агента")
               }
               data-testid="thread-input"
               className="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[17px] leading-6 outline-none placeholder:text-muted-foreground"
             />
             <Button
               type="submit"
-              disabled={uploading || (!text.trim() && ready.length === 0)}
+              disabled={Boolean(quotaBlockedBy) || uploading || (!text.trim() && ready.length === 0)}
               data-testid="thread-send"
               aria-label={t("Отправить")}
               className="h-9 w-9 shrink-0 rounded-full p-0"
@@ -1120,17 +1192,18 @@ export function SpaceThreadView({
       {previewTarget ? (
         <FilePreviewPane
           path={previewTarget.path}
-          spaceId={spaceId}
+          spaceId={previewTarget.spaceId ?? spaceId}
           canEdit={!isViewer}
           page={previewTarget.page}
+          anchor={previewTarget.anchor}
           onClose={() => { setPreviewTarget(null); build.close(); }}
-          onOpenExternal={() => files.open(previewTarget.path)}
-          onSave={() => files.save(previewTarget.path)}
-          onPathChange={(nextPath) => setPreviewTarget({ path: nextPath })}
+          onOpenExternal={() => void api()?.openSpaceFile(previewTarget.path, previewTarget.spaceId ?? spaceId)}
+          onSave={() => void api()?.saveSpaceFile(previewTarget.path, previewTarget.spaceId ?? spaceId)}
+          onPathChange={(nextPath, page) => setPreviewTarget({ path: nextPath, spaceId: previewTarget.spaceId, page })}
           onReviseWithAgent={!isViewer ? handleReviseWithAgent : undefined}
         />
       ) : build.item ? (
-        <FilePreviewPane key={build.item.runId} progress={build.item} spaceId={spaceId} onClose={build.close} />
+        <FilePreviewPane progress={build.item} spaceId={spaceId} onClose={build.close} />
       ) : null}
     </div>
   );

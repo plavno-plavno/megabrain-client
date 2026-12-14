@@ -152,6 +152,27 @@ describe("SpaceThreadView", () => {
     expect(retryMessage).toHaveBeenCalledWith("m-offline-1", streamKey);
   });
 
+  it("различает однофамильцев, сохраняет упоминание при вставке перед ним и снимает при правке имени", () => {
+    const sendMessage = vi.fn(async () => ({ clientMessageId: "m-u", sent: true }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+    render(<SpaceThreadView spaceId="s" threadId="t" threadTitle="План" spaceRole="editor"
+      agents={agents} dialog={emptyDialog()} attachments={[]} online onRemoveAttachment={vi.fn()} onSent={vi.fn()}
+      members={["7", "8"].map((userId) => ({ userId, role: "editor", active: true, name: "Анна", email: userId + "@example.com" }))} />);
+    const input = screen.getByTestId("thread-input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "@Анн" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("@Анна ");
+    fireEvent.change(input, { target: { value: "Привет, @Анна ", selectionStart: 8 } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+    expect(sendMessage).toHaveBeenCalledWith("Привет, @user:8", undefined, { spaceId: "s", threadId: "t", mentions: ["user:8"] });
+    fireEvent.change(input, { target: { value: "@Анн" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.change(input, { target: { value: "@Аня " } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+    expect(sendMessage).toHaveBeenLastCalledWith("@Аня", undefined, { spaceId: "s", threadId: "t" });
+  });
+
   it("collaborative-spaces-ui: Выбор агента из подсказки по @ в поле ввода", async () => {
     const sendMessage = vi.fn(async () => ({ clientMessageId: "m-2", sent: true }));
     (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
@@ -578,20 +599,20 @@ describe("SpaceThreadView", () => {
     expect(screen.getByTestId("thread-drop-overlay")).toBeTruthy();
 
     fireEvent.drop(feed, { dataTransfer: { types: ["Files"], files: [file1] } });
-    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file1], { spaceId: "spc_1", streamKey }));
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file1], { spaceId: "spc_1", streamKey, originThreadId: "th_1" }));
     expect(screen.queryByTestId("thread-drop-overlay")).toBeNull();
 
     // Drag-and-drop directly onto the main thread panel.
     fireEvent.drop(main, { dataTransfer: { types: ["Files"], files: [file2] } });
-    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file2], { spaceId: "spc_1", streamKey }));
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file2], { spaceId: "spc_1", streamKey, originThreadId: "th_1" }));
 
     // Pasting a file from the clipboard into the thread input field.
     fireEvent.paste(screen.getByTestId("thread-input"), { clipboardData: { files: [file3] } });
-    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file3], { spaceId: "spc_1", streamKey }));
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file3], { spaceId: "spc_1", streamKey, originThreadId: "th_1" }));
 
     // Paperclip button and error display when the picker dialog rejects.
     fireEvent.click(screen.getByTestId("thread-attach"));
-    await waitFor(() => expect(attachFiles).toHaveBeenCalledWith({ spaceId: "spc_1", streamKey }));
+    await waitFor(() => expect(attachFiles).toHaveBeenCalledWith({ spaceId: "spc_1", streamKey, originThreadId: "th_1" }));
     fireEvent.click(screen.getByTestId("thread-attach"));
     expect((await screen.findByTestId("thread-file-msg")).textContent).toContain("Не удалось выбрать файл.");
 
@@ -610,7 +631,7 @@ describe("SpaceThreadView", () => {
         items: [{ kind: "file", getAsFile: () => file1 }],
       },
     });
-    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file1], { spaceId: "spc_1", streamKey }));
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file1], { spaceId: "spc_1", streamKey, originThreadId: "th_1" }));
 
     fireEvent.paste(screen.getByTestId("thread-input"), {
       clipboardData: {
@@ -618,7 +639,7 @@ describe("SpaceThreadView", () => {
         items: [{ kind: "file", getAsFile: () => file3 }],
       },
     });
-    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file3], { spaceId: "spc_1", streamKey }));
+    await waitFor(() => expect(attachDropped).toHaveBeenCalledWith([file3], { spaceId: "spc_1", streamKey, originThreadId: "th_1" }));
   });
 
   it("отправляет сообщение с готовым вложением и открывает .md вложение в правой split-панели 60%", async () => {
@@ -837,5 +858,52 @@ describe("SpaceThreadView", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("quota-indicator-ui: Жёсткий стоп по бюджету отдела в Space-треде", () => {
+    const sendMessage = vi.fn();
+    const onCheckQuota = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+    const quota = {
+      scope: "department" as const,
+      window: "weekly" as const,
+      limit: 5_000_000,
+      used: 5_000_000,
+      remaining: 0,
+      resetsAt: new Date(Date.now() + 7_200_000).toISOString(),
+      departmentName: "Отдел продаж",
+    };
+    const dialog: DialogState = {
+      ...emptyDialog(),
+      items: [{ kind: "quota_exceeded", id: "q-1", quota }],
+    };
+
+    render(
+      <SpaceThreadView
+        spaceId="spc_1"
+        threadId="th_1"
+        threadTitle="Отчёты"
+        spaceRole="editor"
+        agents={agents}
+        dialog={dialog}
+        attachments={[]}
+        online
+        quotaBlockedBy={quota}
+        onCheckQuota={onCheckQuota}
+        onRemoveAttachment={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("quota-exceeded-card").textContent).toContain("Отдел продаж");
+    expect(screen.getByTestId("quota-lock-banner").textContent).toContain("Отдел продаж");
+    fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "Попробую отправить" } });
+    const sendBtn = screen.getByTestId("thread-send") as HTMLButtonElement;
+    expect(sendBtn.disabled).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("thread-input"), { key: "Enter" });
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("quota-lock-check"));
+    expect(onCheckQuota).toHaveBeenCalledTimes(1);
   });
 });

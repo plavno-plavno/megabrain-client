@@ -65,5 +65,50 @@ describe("CortexApi: мастер уведомлений", () => {
     const { cortex, calls } = api(() => ({ status: 200, body: { language: "ar", languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] } }));
     expect((await cortex.getSettings("t")).language).toBe("ar");
     expect(calls[0]).toMatchObject({ url: "/api/v1/me/settings", method: "GET", auth: "Bearer t" });
+    expect((await cortex.setLanguage("t", "ar")).language).toBe("ar");
+    expect(calls[1]).toEqual({ url: "/api/v1/me/settings", method: "PUT", auth: "Bearer t", body: { language: "ar" } });
+  });
+
+  it("quota-indicator-ui: Успешная загрузка снимка квот", async () => {
+    const snapshot = {
+      sessionWindowHours: 5,
+      timezone: "Europe/Moscow",
+      session: {
+        window: "session",
+        limit: 1_000_000,
+        bonus: 0,
+        effectiveLimit: 1_000_000,
+        used: 650_000,
+        remaining: 350_000,
+        percent: 65,
+        windowStart: "2026-12-13T10:00:00.000Z",
+        resetsAt: "2026-12-13T15:00:00.000Z",
+        exhausted: false,
+      },
+      weekly: {
+        window: "weekly",
+        limit: 10_000_000,
+        bonus: 0,
+        effectiveLimit: 10_000_000,
+        used: 2_800_000,
+        remaining: 7_200_000,
+        percent: 28,
+        windowStart: "2026-12-07T00:00:00.000Z",
+        resetsAt: "2026-12-14T00:00:00.000Z",
+        exhausted: false,
+      },
+      department: null,
+      tenant: null,
+      blocked: false,
+      blockedBy: null,
+    };
+    const { cortex, calls } = api(() => ({ status: 200, body: snapshot }));
+    expect(await cortex.getQuotas("tok-1")).toEqual(snapshot);
+    expect(calls[0]).toMatchObject({ url: "/api/v1/me/quotas", method: "GET", auth: "Bearer tok-1" });
+  });
+
+  it("quota-indicator-ui: Недоступность эндпоинта квот на старом Cortex", async () => {
+    const { cortex } = api(() => ({ status: 404, body: { code: "not_found", message: "Cannot GET /api/v1/me/quotas" } }));
+    expect(await cortex.getQuotas("tok-1")).toBeNull();
   });
 });

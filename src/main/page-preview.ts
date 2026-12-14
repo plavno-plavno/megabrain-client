@@ -78,7 +78,10 @@ export function computeDipBounds(
   const bottom = Math.max(y, Math.min(maxH, Math.round((cssBounds.y + cssBounds.height) * z)));
   const width = right - x;
   const height = bottom - y;
-  return { x, y, width, height, visible: width >= MIN_VISIBLE_PX && height >= MIN_VISIBLE_PX };
+  // Clip the resting viewport first. Let the window clip the moving right edge
+  // so Chromium never reflows the page at intermediate widths.
+  const shiftedX = Math.min(maxW, x + Math.round((cssBounds.slideX ?? 0) * z));
+  return { x: shiftedX, y, width, height, visible: shiftedX < maxW && width >= MIN_VISIBLE_PX && height >= MIN_VISIBLE_PX };
 }
 
 /** Minimal Electron surface required by `PagePreviewManager` (injectable for unit tests). */

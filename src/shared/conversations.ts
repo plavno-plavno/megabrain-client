@@ -3,6 +3,7 @@
  * messages are defined here rather than imported from `@megabrain/contracts`, so the client works even with contract releases that lack them.
  */
 import { z } from "zod";
+import { CitationsList } from "./context.js";
 import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
 
 const requestId = z.string().min(1).max(200);
@@ -17,6 +18,7 @@ export const ShownMessage = z.object({
   threadId: ThreadId.optional(),
   runId: z.string().min(1).max(200).optional(),
   author: MessageAuthor.optional(),
+  citations: CitationsList.optional(),
   ts: z.string().max(40).optional(),
 });
 export type ShownMessage = z.infer<typeof ShownMessage>;

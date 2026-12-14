@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { approvalApi, type ApprovalView } from "@/lib/api";
 import { useLightTheme } from "@/lib/appearance";
 import { Button } from "@/components/ui/button";
-import { FileUp, ShieldCheck } from "lucide-react";
+import { FileUp, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useT, type T } from "@/lib/i18n";
 
 const size = (n: number, t: T) => (n < 1024 ? t("{n} Б", { n }) : n < 1024 * 1024 ? t("{n} КБ", { n: (n / 1024).toFixed(1) }) : t("{n} МБ", { n: (n / 1024 / 1024).toFixed(1) }));
@@ -47,6 +47,21 @@ export function ApprovalScreen() {
               </span>
               <h1 className="font-serif text-xl tracking-tight">{t("Агент просит разрешения")}</h1>
             </div>
+            {view.reason === "untrusted_context" ? (
+              <div
+                role="alert"
+                data-testid="approval-untrusted-context"
+                className="flex shrink-0 items-start gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-4 py-3 text-sm text-warning"
+              >
+                <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0" />
+                <div className="min-w-0 space-y-1 text-start">
+                  <p className="font-semibold text-foreground">{t("В этом ходе агент читал документы из контекста пространства")}</p>
+                  <p className="text-xs leading-relaxed text-foreground/85">
+                    {t("Перед подтверждением проверьте параметры вызова: текст документов мог повлиять на аргументы внешнего действия.")}
+                  </p>
+                </div>
+              </div>
+            ) : null}
             <dl className="grid shrink-0 grid-cols-[max-content_1fr] gap-x-4 gap-y-2.5 rounded-2xl border border-border bg-card/60 px-5 py-4 text-sm">
               {view.spaceName ? (
                 <>

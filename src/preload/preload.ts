@@ -24,10 +24,11 @@ function fallbackFileName(file: File, index: number): string {
   return ext && !base.toLowerCase().endsWith(ext) ? `${base}${ext}` : base;
 }
 
-async function attachDroppedFiles(files: File[], space?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
+async function attachDroppedFiles(files: File[], space?: { spaceId?: string; streamKey?: string; originThreadId?: string }): Promise<string[]> {
   const target = {
     ...(space?.spaceId ? { spaceId: space.spaceId } : {}),
     ...(space?.streamKey ? { streamKey: space.streamKey } : {}),
+    ...(space?.originThreadId ? { originThreadId: space.originThreadId } : {}),
   };
   const paths: string[] = [];
   const buffers: { name: string; data: Uint8Array }[] = [];
@@ -65,14 +66,15 @@ const api = {
     invoke("dialog.send", { text, ...(attachments?.length ? { attachments } : {}), ...(space?.spaceId ? { spaceId: space.spaceId } : {}), ...(space?.threadId ? { threadId: space.threadId } : {}), ...(space?.mentions?.length ? { mentions: space.mentions } : {}) }),
   listSpace: (prefix?: "inbox/" | "docs/" | "artifacts/", spaceId?: string) =>
     invoke("space.list", { ...(prefix ? { prefix } : {}), ...(spaceId ? { spaceId } : {}) }),
-  attachFiles: (space?: { spaceId?: string; streamKey?: string }) =>
-    space?.spaceId || space?.streamKey ? invoke("space.attachPick", space) : invoke("space.attachPick"),
+  attachFiles: (space?: { spaceId?: string; streamKey?: string; originThreadId?: string }) =>
+    space?.spaceId || space?.streamKey || space?.originThreadId ? invoke("space.attachPick", space) : invoke("space.attachPick"),
   /** Dropped or pasted files: uses the path from File, or buffer bytes if unavailable. */
-  attachDropped: (files: File[], space?: { spaceId?: string; streamKey?: string }) => attachDroppedFiles(files, space),
+  attachDropped: (files: File[], space?: { spaceId?: string; streamKey?: string; originThreadId?: string }) => attachDroppedFiles(files, space),
   openSpaceFile: (path: string, spaceId?: string) => invoke("space.open", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceMarkdown: (path: string, spaceId?: string) => invoke("space.readMarkdown", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpaceText: (path: string, spaceId?: string) => invoke("space.readText", { path, ...(spaceId ? { spaceId } : {}) }),
   readSpacePreview: (path: string, spaceId?: string) => invoke("space.readPreview", { path, ...(spaceId ? { spaceId } : {}) }),
+  readSpaceBlocks: (path: string, spaceId?: string) => invoke("space.readBlocks", { path, ...(spaceId ? { spaceId } : {}) }),
   writeSpaceText: (path: string, content: string, spaceId?: string) =>
     invoke("space.writeText", { path, content, ...(spaceId ? { spaceId } : {}) }),
   listConversations: () => invoke("conversations.list"),
@@ -119,12 +121,13 @@ const api = {
   confirmPhone: (verificationId: string, code: string) => invoke("settings.confirmPhone", { verificationId, code }),
   removePhone: () => invoke("settings.removePhone"),
   requestTestNotification: () => invoke("settings.testNotification"),
+  setLanguage: (language: string) => invoke("settings.setLanguage", language),
   getLanguage: () => invoke("settings.getLanguage"),
   openApproval: (requestId: string) => invoke("approval.open", { requestId }),
   openLink: (url: string) => invoke("link.open", { url }),
   openPagePreview: (req: { path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }) =>
     invoke("pagePreview.open", req),
-  setPagePreviewBounds: (req: { previewId: string; bounds: { x: number; y: number; width: number; height: number } }) =>
+  setPagePreviewBounds: (req: { previewId: string; bounds: { x: number; y: number; width: number; height: number; slideX?: number } }) =>
     invoke("pagePreview.setBounds", req),
   setPagePreviewVisible: (req: { previewId: string; visible: boolean }) => invoke("pagePreview.setVisible", req),
   reloadPagePreview: (previewId: string) => invoke("pagePreview.reload", { previewId }),
@@ -142,6 +145,7 @@ const api = {
   readDocx: (path: string, spaceId?: string) => invoke("files.readDocx", { path, ...(spaceId ? { spaceId } : {}) }),
   writeDocx: (req: { path: string; blueprint: unknown; expectedSha256?: string; spaceId?: string }) => invoke("files.writeDocx", req),
   createDocx: (req: { name: string; title?: string; template?: string; spaceId?: string }) => invoke("files.createDocx", req),
+  getQuotas: () => invoke("quotas.get"),
   onEvent: (listener: (event: unknown) => void): (() => void) => {
     const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
     ipcRenderer.on("ui.event", handler);

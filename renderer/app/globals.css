@@ -104,6 +104,10 @@
   }
 }
 
+.theme-change :is(button, input, select, textarea, a, .transition-colors, .transition-all) {
+  transition: none !important;
+}
+
 /* In light mode, distinguish the current section from the selected conversation or thread. */
 :root:not(.dark) {
   .nav-item {
@@ -1205,6 +1209,40 @@ html.lenis body {
   box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.45);
 }
 
+/* Native <progress> styling for renewable token quotas (CSP-safe: zero inline styles). */
+progress.quota-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  border: 0;
+  background-color: var(--secondary);
+}
+progress.quota-progress::-webkit-progress-bar {
+  background-color: var(--secondary);
+  border-radius: 9999px;
+}
+progress.quota-progress::-webkit-progress-value {
+  background-color: var(--color-success);
+  border-radius: 9999px;
+  transition: width 250ms ease;
+}
+progress.quota-progress::-moz-progress-bar {
+  background-color: var(--color-success);
+  border-radius: 9999px;
+}
+progress.quota-progress[data-tone="warn"]::-webkit-progress-value,
+progress.quota-progress[data-tone="warn"]::-moz-progress-bar {
+  background-color: var(--color-warning);
+}
+progress.quota-progress[data-tone="bad"]::-webkit-progress-value,
+progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
+  background-color: var(--destructive);
+}
+
 @media print {
   [data-testid="sidebar"],
   [data-testid="dialog-main"],
@@ -1238,4 +1276,50 @@ html.lenis body {
     height: 0;
     margin: 0;
   }
+}
+
+/* Only opening or closing changes the chat width. The document keeps
+   its final dimensions, including while a lazy editor replaces its loader. */
+.preview-motion {
+  flex-basis: 60%;
+  background: var(--background);
+}
+.preview-surface > aside { width: 100%; }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .preview-split {
+    --pane-in: 540ms cubic-bezier(.32, 0, .16, 1);
+    --pane-out: 410ms cubic-bezier(.46, 0, .56, 1);
+  }
+  .preview-motion { transition: flex-basis var(--pane-in); }
+  .preview-surface {
+    transform: translate3d(0, 0, 0);
+    transition: transform var(--pane-in);
+  }
+  @starting-style {
+    .preview-motion { flex-basis: 0%; }
+    .preview-surface { transform: translate3d(100%, 0, 0); }
+  }
+  .preview-motion[data-phase="closing"] {
+    flex-basis: 0%;
+    transition: flex-basis var(--pane-out);
+  }
+  .preview-surface:is([data-phase="closing"], [data-phase="leaving"]) {
+    transform: translate3d(100%, 0, 0);
+    transition: transform var(--pane-out);
+    pointer-events: none;
+  }
+}
+@media print {
+  .preview-motion { flex-basis: 100%; }
+  .preview-surface { position: static; width: 100%; }
+}
+
+@keyframes file-filter-in {
+  from { opacity: 0; transform: translateY(-5px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.file-filter-menu {
+  transform-origin: top;
+  animation: file-filter-in 180ms cubic-bezier(.2, .8, .25, 1);
 }

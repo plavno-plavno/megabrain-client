@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Building2, ChevronRight, FolderTree, Search, Trash2, UserPlus, X } from "lucide-react";
 import {
   api,
@@ -47,11 +47,13 @@ export function SpaceMembersPage({
   spaceId,
   role,
   members,
+  focusUserId,
   onUpdated,
 }: {
   spaceId: string;
   role: SpaceRole;
   members: readonly SpaceMemberView[];
+  focusUserId?: string;
   onUpdated: (d: SpaceDetails) => void;
 }) {
   const t = useT();
@@ -70,8 +72,10 @@ export function SpaceMembersPage({
   const [catalogQuery, setCatalogQuery] = useState("");
   const [catalogRole, setCatalogRole] = useState<SpaceRole>("editor");
 
+  // Older Cortex versions omit department data on space cards.
+  const needsDirectory = isOwner || members.some((m) => m.departmentId === undefined);
   useEffect(() => {
-    if (!isOwner) return;
+    if (!needsDirectory) return;
     let cancelled = false;
     void api()
       ?.listSpaceDirectory?.()
@@ -81,9 +85,33 @@ export function SpaceMembersPage({
     return () => {
       cancelled = true;
     };
-  }, [isOwner, spaceId]);
+  }, [needsDirectory, spaceId]);
 
   const deptById = useMemo(() => new Map(directory.departments.map((d) => [d.id, d])), [directory.departments]);
+
+  const groups = useMemo(() => {
+    const byUser = new Map(directory.users.map((u) => [u.userId.replace(/^user:/, ""), u]));
+    const byDepartment = new Map<number | null, { id: number | null; path: string; members: SpaceMemberView[] }>();
+    for (const member of members) {
+      const legacy = member.departmentId === undefined ? byUser.get(member.userId.replace(/^user:/, "")) : undefined;
+      const id = member.departmentId ?? legacy?.departmentId ?? null;
+      let group = byDepartment.get(id);
+      if (!group) {
+        const path = member.departmentPath || departmentPath(id, deptById) || member.departmentName || legacy?.departmentName || "";
+        group = { id, path, members: [] };
+        byDepartment.set(id, group);
+      }
+      group.members.push(member);
+    }
+    return [...byDepartment.values()].sort((a, b) =>
+      a.id === null ? 1 : b.id === null ? -1 : a.path.localeCompare(b.path, "ru", { numeric: true }),
+    );
+  }, [deptById, directory.users, members]);
+
+  const focusedRow = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    focusedRow.current?.scrollIntoView?.({ block: "center" });
+  }, [focusUserId, directory]);
 
   const isAlreadyMember = (uid: string) => members.some((m) => sameUserId(m.userId, uid));
 
@@ -282,46 +310,61 @@ export function SpaceMembersPage({
         </p>
       ) : null}
 
-      <ul className="overflow-hidden rounded-2xl border border-border bg-card">
-        {members.map((m) => (
-          <li key={m.userId} data-testid="member-row" data-user-id={m.userId} className="flex items-center gap-3 border-b border-border px-5 py-3.5 last:border-b-0">
-            <UserAvatar name={m.name} email={m.email} avatarUrl={m.avatarUrl} seed={m.userId} size="lg" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{m.name}</p>
-              {m.email && m.email !== m.name ? <p className="truncate text-xs text-muted-foreground">{m.email}</p> : null}
-            </div>
-            {isOwner ? (
-              <div className="flex items-center gap-2">
-                <select
-                  value={m.role}
-                  disabled={busy}
-                  onChange={(e) => void changeRole(m.userId, e.target.value as SpaceRole)}
-                  data-testid="member-role-select"
-                  aria-label={t("Роль участника")}
-                  className="h-8 rounded-lg border border-input bg-background px-2 text-xs outline-none"
-                >
-                  <option value="owner">{t("Владелец")}</option>
-                  <option value="editor">{t("Редактор")}</option>
-                  <option value="viewer">{t("Наблюдатель")}</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void remove(m.userId)}
-                  data-testid="member-remove"
-                  title={t("Удалить участника")}
-                  aria-label={t("Удалить участника")}
-                  className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-red-600 hover:text-white disabled:opacity-40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ) : (
-              <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs text-foreground/85">{roleLabel(m.role, t)}</span>
-            )}
-          </li>
+      <div className="space-y-3">
+        {groups.map((group) => (
+          <details key={group.id ?? "none"} open data-testid="member-department" className="group overflow-hidden rounded-2xl border border-border bg-card">
+            <summary className="flex cursor-pointer list-none items-center gap-2 bg-secondary px-5 py-3 text-sm font-semibold hover:bg-accent">
+              <Building2 className="h-4 w-4 shrink-0 text-brand" />
+              <span className="min-w-0 flex-1 break-words">{group.path || t("Без отдела")}</span>
+              <span className="rounded-full bg-background px-2 py-0.5 text-xs tabular-nums">{group.members.length}</span>
+              <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />
+            </summary>
+            <ul>
+              {group.members.map((m) => (
+                <li key={m.userId} data-testid="member-row" data-user-id={m.userId}
+                  ref={focusUserId === m.userId ? focusedRow : undefined}
+                  data-focused={focusUserId === m.userId}
+                  className="flex items-center gap-3 border-b border-border px-5 py-3.5 last:border-b-0 data-[focused=true]:bg-brand/15">
+                  <UserAvatar name={m.name} email={m.email} avatarUrl={m.avatarUrl} seed={m.userId} size="lg" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{m.name}</p>
+                    {m.email && m.email !== m.name ? <p className="truncate text-xs text-muted-foreground">{m.email}</p> : null}
+                  </div>
+                  {isOwner ? (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={m.role}
+                        disabled={busy}
+                        onChange={(e) => void changeRole(m.userId, e.target.value as SpaceRole)}
+                        data-testid="member-role-select"
+                        aria-label={t("Роль участника")}
+                        className="h-8 rounded-lg border border-input bg-background px-2 text-xs outline-none"
+                      >
+                        <option value="owner">{t("Владелец")}</option>
+                        <option value="editor">{t("Редактор")}</option>
+                        <option value="viewer">{t("Наблюдатель")}</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void remove(m.userId)}
+                        data-testid="member-remove"
+                        title={t("Удалить участника")}
+                        aria-label={t("Удалить участника")}
+                        className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-red-600 hover:text-white disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs text-foreground/85">{roleLabel(m.role, t)}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
         ))}
-      </ul>
+      </div>
 
       {catalogOpen ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" data-testid="member-catalog-modal">

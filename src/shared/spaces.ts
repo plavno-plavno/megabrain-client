@@ -50,6 +50,9 @@ export const SpaceSummary = z.object({
 export type SpaceSummary = z.infer<typeof SpaceSummary>;
 
 export const SpaceMemberView = z.object({
+  departmentId: z.number().int().positive().nullable().optional(),
+  departmentName: z.string().nullable().optional(),
+  departmentPath: z.string().nullable().optional(),
   userId: z.string().min(1).max(200),
   ref: z.string().min(1).max(200).optional(),
   email: z.string().max(320).optional(),

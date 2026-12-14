@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -23,14 +23,18 @@ import {
   type PagePreviewState,
   type PageVerificationReport,
 } from "../../src/shared/page-agent";
+import type { PreviewAnchor } from "../../src/shared/context";
 import type { SpaceFilePreview } from "../../src/shared/space-files";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { PageBuildPane, type PageBuildPaneProps } from "@/components/page-build-pane";
+import { PdfPagesPreviewPane } from "@/components/pdf-pages-preview";
 import { Markdown } from "@/lib/markdown";
 import { findQueryRanges, HighlightedText } from "@/lib/search-highlight";
-import { cn, fileName, isDocxPath, isHtmlPath, isTextPreviewablePath } from "@/lib/utils";
+import { cn, fileName, isDocxPath, isHtmlPath, isPdfPath, isTextPreviewablePath } from "@/lib/utils";
 import { CodeEditor, languageForPath } from "@/components/code-editor";
+import type { Artifact } from "../../src/shared/space-files";
+import { useArtifactUpdate } from "./use-artifact-update";
 import { usePagePreviewOccluded } from "@/components/page-preview-occlusion";
 import { PageReportView } from "@/components/page-report-view";
 import { Button } from "@/components/ui/button";
@@ -38,7 +42,7 @@ import { SpiralMark } from "@/components/ui/spring-logo";
 
 const LazyDocxEditorPane = lazy(() => import("@/components/docx-editor").then((m) => ({ default: m.DocxEditorPane })));
 
-export { isDocxPath, isHtmlPath, isTextPreviewablePath };
+export { isDocxPath, isHtmlPath, isPdfPath, isTextPreviewablePath };
 
 /** Whether the file can be displayed in rendered Markdown mode. */
 export function isMarkdownPath(path: string): boolean {
@@ -87,18 +91,74 @@ type HtmlSourceState =
 /**
  * Inline 60% right-hand pane for viewing/editing text files and live isolated HTML pages (split view, no modals).
  */
-export function FilePreviewPane(props: PageBuildPaneProps | Parameters<typeof StoredFilePreviewPane>[0]) {
-  if ("progress" in props) return <PageBuildPane {...props} />;
-  return <StoredFilePreviewPane {...props} />;
+type PreviewProps = PageBuildPaneProps | Omit<Parameters<typeof StoredFilePreviewPane>[0], "moving">;
+type PreviewPhase = "opening" | "open" | "leaving" | "entering" | "closing";
+const previewKey = (p: PreviewProps) => ("progress" in p ? "build:" + p.progress.runId : `file:${p.spaceId ?? ""}:${p.path}`);
+const motionEnabled = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
+
+export function FilePreviewPane(props: PreviewProps) {
+  const [phase, setPhase] = useState<PreviewPhase>(() => motionEnabled() ? "opening" : "open");
+  // Retain the current editor and its callbacks until it is completely off-screen.
+  const [shown, setShown] = useState(props);
+  const latest = useRef(props);
+  const sameFile = previewKey(shown) === previewKey(props);
+  const moving = phase !== "open";
+
+  useLayoutEffect(() => {
+    latest.current = props;
+    if (sameFile || phase === "leaving") return;
+    if (!motionEnabled()) setShown(props);
+    else if (phase === "open") setPhase("leaving");
+  }, [props, phase, sameFile]);
+
+  const close = useCallback(() => {
+    if (motionEnabled()) setPhase("closing");
+    else latest.current.onClose();
+  }, []);
+  const finish = useCallback(() => {
+    if (phase === "closing") latest.current.onClose();
+    else if (phase === "leaving") {
+      setShown(latest.current);
+      setPhase("entering");
+    } else setPhase("open");
+  }, [phase]);
+
+  // Handle interrupted transitions and windows hidden by the OS.
+  useEffect(() => {
+    if (!moving) return;
+    const timer = window.setTimeout(finish, 700);
+    return () => window.clearTimeout(timer);
+  }, [finish, moving]);
+
+  const current = sameFile ? props : shown;
+  return (
+    <div className="preview-motion h-full min-w-0 w-[60%] shrink-0" data-phase={phase}>
+      <div className="preview-surface absolute inset-y-0 right-0 w-[60%] bg-card" data-phase={phase}
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget && e.propertyName === "transform") finish();
+        }}>
+        {"progress" in current
+          ? <PageBuildPane {...current} onClose={close} />
+          : <StoredFilePreviewPane {...current} moving={moving} onClose={close}
+              onPathChange={(path, page) => {
+                // Save As and live agent revisions update the current editor in place.
+                setShown({ ...current, path, page });
+                current.onPathChange?.(path, page);
+              }} />}
+      </div>
+    </div>
+  );
 }
 
 function StoredFilePreviewPane({
+  moving,
   path,
   spaceId,
   canEdit = true,
   page,
   reportPath,
   highlightQuery,
+  anchor,
   onClose,
   onOpenExternal,
   onSave,
@@ -106,22 +166,26 @@ function StoredFilePreviewPane({
   onPathChange,
   onReviseWithAgent,
 }: {
+  moving: boolean;
   path: string;
   spaceId?: string;
   canEdit?: boolean;
   page?: ArtifactPageMeta;
   reportPath?: string;
   highlightQuery?: string;
+  anchor?: PreviewAnchor;
   onClose: () => void;
   onOpenExternal?: () => void;
   onSave?: () => void;
   onSaved?: (file: SpaceFileView) => void;
-  onPathChange?: (nextPath: string) => void;
+  onPathChange?: (nextPath: string, page?: ArtifactPageMeta) => void;
   onReviseWithAgent?: (docPath: string) => void;
 }) {
   if (isHtmlPath(path)) {
     return (
       <HtmlFilePreviewPane
+        moving={moving}
+        onPathChange={onPathChange}
         path={path}
         spaceId={spaceId}
         canEdit={canEdit}
@@ -133,7 +197,21 @@ function StoredFilePreviewPane({
       />
     );
   }
+  if (isPdfPath(path) && (anchor?.kind === "pdf" || typeof api()?.readSpaceBlocks === "function" || typeof api()?.readSpacePreview !== "function")) {
+    return (
+      <PdfPagesPreviewPane
+        path={path}
+        spaceId={spaceId}
+        anchor={anchor}
+        highlightQuery={highlightQuery}
+        onClose={onClose}
+        onOpenExternal={onOpenExternal}
+        onSave={onSave}
+      />
+    );
+  }
   if (isDocxPath(path)) {
+    const docAnchor = anchor?.kind === "doc" ? anchor : undefined;
     return (
       <Suspense
         fallback={
@@ -152,6 +230,8 @@ function StoredFilePreviewPane({
           spaceId={spaceId}
           canEdit={canEdit}
           highlightQuery={highlightQuery}
+          anchorHeading={docAnchor?.heading}
+          anchorQuote={docAnchor?.quote}
           onClose={onClose}
           onSave={onSave}
           onSaved={onSaved}
@@ -168,6 +248,7 @@ function StoredFilePreviewPane({
       spaceId={spaceId}
       canEdit={canEdit && isTextPreviewablePath(path)}
       highlightQuery={highlightQuery}
+      anchor={anchor}
       onClose={onClose}
       onOpenExternal={onOpenExternal}
       onSave={onSave}
@@ -176,7 +257,19 @@ function StoredFilePreviewPane({
   );
 }
 
+function RevisionNotice({ reload, saving }: { reload: () => void; saving: boolean }) {
+  const t = useT();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-500/10 px-4 py-2 text-xs" data-testid="revision-notice">
+      {t("Конфликт версий: файл был обновлён на сервере. Ваши правки сохранены в редакторе.")}
+      <Button variant="outline" disabled={saving} onClick={reload}>{t("Загрузить последнюю")}</Button>
+    </div>
+  );
+}
+
 function HtmlFilePreviewPane({
+  moving,
+  onPathChange,
   path,
   spaceId,
   canEdit,
@@ -186,6 +279,8 @@ function HtmlFilePreviewPane({
   onSave,
   onSaved,
 }: {
+  moving: boolean;
+  onPathChange?: (nextPath: string, page?: ArtifactPageMeta) => void;
   path: string;
   spaceId?: string;
   canEdit: boolean;
@@ -223,6 +318,18 @@ function HtmlFilePreviewPane({
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const activePreviewIdRef = useRef<string | null>(null);
+  const [pending, setPending] = useState<Artifact | null>(null);
+  const [revision, setRevision] = useState(0);
+  const applyRevision = (artifact: Artifact) => {
+    setPending(null);
+    setRevision((n) => n + 1);
+    onPathChange?.(artifact.path, artifact.page);
+  };
+  const sourceDirty = sourceState.status === "ready" && sourceDraft !== sourceState.text;
+  useArtifactUpdate(path, spaceId, (artifact) => {
+    if (sourceDirty || savingSource) setPending(artifact);
+    else applyRevision(artifact);
+  });
   const sourceKey = `${spaceId ?? ""}:${path}`;
   const sourceLoadedKeyRef = useRef<string | null>(null);
   const onCloseRef = useRef(onClose);
@@ -231,6 +338,7 @@ function HtmlFilePreviewPane({
   // Reset UI mode & local drafts when target changes.
   useEffect(() => {
     sourceLoadedKeyRef.current = null;
+    setPending(null);
     setHtmlMode("preview");
     setSourceState({ status: "idle" });
     setSourceDraft("");
@@ -240,7 +348,7 @@ function HtmlFilePreviewPane({
     setBrowserConfirmOpen(false);
     setBrowserError(null);
     needsPreviewReloadRef.current = false;
-  }, [path, spaceId, page?.sha256, resolvedReportPath]);
+  }, [path, spaceId, page?.sha256, resolvedReportPath, revision]);
 
   // Open and dispose isolated main-process WebContentsView.
   useEffect(() => {
@@ -290,7 +398,7 @@ function HtmlFilePreviewPane({
       activePreviewIdRef.current = null;
       if (openedId) void api()?.closePagePreview?.(openedId);
     };
-  }, [path, spaceId, page?.sha256, resolvedReportPath, reloadNonce]);
+  }, [path, spaceId, page?.sha256, resolvedReportPath, reloadNonce, revision]);
 
   // Listen to main-process preview lifecycle & unconsumed Escape events.
   useEffect(() => {
@@ -357,7 +465,7 @@ function HtmlFilePreviewPane({
     return () => {
       cancelled = true;
     };
-  }, [resolvedReportPath, spaceId, reportNonce, t]);
+  }, [resolvedReportPath, spaceId, reportNonce, revision, t]);
 
   // Lazy-load HTML source when switching to "source" mode.
   useEffect(() => {
@@ -432,6 +540,8 @@ function HtmlFilePreviewPane({
     if (!previewId || !shouldShowNative) return;
     const host = viewportRef.current;
     if (!host) return;
+    const surface = moving ? host.closest(".preview-surface") : null;
+    const split = surface?.closest(".preview-split");
     let frameId: number | null = null;
 
     const sendBounds = () => {
@@ -439,15 +549,20 @@ function HtmlFilePreviewPane({
       const el = viewportRef.current;
       if (!el || activePreviewIdRef.current !== previewId) return;
       const r = el.getBoundingClientRect();
+      // A native WebContentsView is outside the DOM compositor. Track the
+      // actual transform only for the duration of a slide.
+      const slideX = surface && split ? Math.max(0, surface.getBoundingClientRect().right - split.getBoundingClientRect().right) : 0;
       void api()?.setPagePreviewBounds?.({
         previewId,
         bounds: {
-          x: Math.max(0, r.left),
+          x: Math.max(0, r.left - slideX),
+          ...(slideX ? { slideX } : {}),
           y: Math.max(0, r.top),
           width: Math.max(0, r.width),
           height: Math.max(0, r.height),
         },
       });
+      if (surface) frameId = requestAnimationFrame(sendBounds);
     };
 
     const schedule = () => {
@@ -473,11 +588,9 @@ function HtmlFilePreviewPane({
       ro?.disconnect();
       if (frameId !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameId);
     };
-  }, [previewId, shouldShowNative, hasElectronMismatch, browserConfirmOpen, browserError]);
+  }, [previewId, shouldShowNative, moving, hasElectronMismatch, browserConfirmOpen, browserError]);
 
   const canEditHtmlSource = !hasAgentMetadata && canEdit && sourceState.status === "ready" && sourceState.editable;
-  const sourceDirty = sourceState.status === "ready" && sourceDraft !== sourceState.text;
-
   const handleSaveHtmlSource = useCallback(async () => {
     if (!canEditHtmlSource || savingSource || !sourceDirty || sourceState.status !== "ready") return;
     const write = api()?.writeSpaceText;
@@ -719,6 +832,7 @@ function HtmlFilePreviewPane({
         </div>
       ) : null}
 
+      {pending && <RevisionNotice saving={savingSource} reload={() => applyRevision(pending)} />}
       {htmlMode === "source" && saveStatus !== "idle" ? (
         <div className="flex items-center justify-end gap-2 border-b border-border bg-secondary/40 px-4 py-1.5 text-xs">
           {saveStatus === "saved" ? (
@@ -837,6 +951,7 @@ function FileContentPane({
   spaceId,
   canEdit = true,
   highlightQuery,
+  anchor,
   onClose,
   onOpenExternal,
   onSave,
@@ -846,6 +961,7 @@ function FileContentPane({
   spaceId?: string;
   canEdit?: boolean;
   highlightQuery?: string;
+  anchor?: PreviewAnchor;
   onClose: () => void;
   onOpenExternal?: () => void;
   onSave?: () => void;
@@ -857,20 +973,37 @@ function FileContentPane({
   const isMd = isMarkdownPath(path);
   const isJson = /\.json$/i.test(path);
   const lang = languageForPath(path);
+  const jumpToLine = anchor?.kind === "code" ? anchor.lineStart : undefined;
+  const anchorQuote =
+    anchor && (anchor.kind === "code" || anchor.kind === "doc" || anchor.kind === "pdf") ? anchor.quote : undefined;
+  const effectiveHighlightQuery = anchorQuote ?? (anchor?.kind === "doc" ? anchor.heading : undefined) ?? highlightQuery;
 
   const [state, setState] = useState<PreviewState>({ status: "loading" });
   const [draft, setDraft] = useState("");
-  const [mode, setMode] = useState<"preview" | "edit">(isMd ? "preview" : "edit");
+  const [mode, setMode] = useState<"preview" | "edit">(isMd && !jumpToLine ? "preview" : "edit");
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const dirty = state.status === "ready" && draft !== state.text;
+  const [pending, setPending] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const reload = () => {
+    setPending(false);
+    setSaveStatus("idle");
+    setRevision((n) => n + 1);
+  };
+  useArtifactUpdate(path, spaceId, () => {
+    if (dirty || saving) setPending(true);
+    else reload();
+  });
+
   useEffect(() => {
-    setMode(isMarkdownPath(path) ? "preview" : "edit");
+    setMode(isMarkdownPath(path) && !jumpToLine ? "preview" : "edit");
     setSaving(false);
     setSaveStatus("idle");
     setSaveError(null);
-  }, [path, spaceId]);
+  }, [jumpToLine, path, spaceId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -913,16 +1046,16 @@ function FileContentPane({
     return () => {
       cancelled = true;
     };
-  }, [path, spaceId]);
+  }, [path, spaceId, revision]);
 
   useEffect(() => {
-    if (!highlightQuery?.trim()) return;
+    if (!effectiveHighlightQuery?.trim()) return;
     if (state.status !== "ready" && state.status !== "readonly") return;
     const firstMark = contentRef.current?.querySelector<HTMLElement>('mark[data-search-match="true"]');
     firstMark?.scrollIntoView?.({ block: "center" });
-  }, [highlightQuery, mode, state]);
+  }, [effectiveHighlightQuery, mode, state]);
 
-  const dirty = state.status === "ready" && draft !== state.text;
+
 
   let jsonError: string | null = null;
   if (isJson && state.status === "ready" && draft.trim().length > 0) {
@@ -1066,6 +1199,7 @@ function FileContentPane({
         </div>
       </div>
 
+      {pending && <RevisionNotice saving={saving} reload={reload} />}
       {jsonError || saveStatus !== "idle" ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/40 px-4 py-1.5 text-xs">
           {jsonError ? (
@@ -1106,8 +1240,8 @@ function FileContentPane({
             />
           ) : (
             <pre dir="auto" className="h-full overflow-auto p-5 font-sans text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="document-preview">
-              {highlightQuery?.trim() ? (
-                <HighlightedText text={state.preview.text} ranges={findQueryRanges(state.preview.text, highlightQuery)} />
+              {effectiveHighlightQuery?.trim() ? (
+                <HighlightedText text={state.preview.text} ranges={findQueryRanges(state.preview.text, effectiveHighlightQuery)} />
               ) : (
                 state.preview.text
               )}
@@ -1115,14 +1249,15 @@ function FileContentPane({
           )
         ) : isMd && mode === "preview" ? (
           <div className="h-full overflow-y-auto px-5 py-4 text-sm leading-relaxed" data-testid="md-preview-content">
-            <Markdown text={draft} openLink={(url) => void api()?.openLink(url)} highlightQuery={highlightQuery} />
+            <Markdown text={draft} openLink={(url) => void api()?.openLink(url)} highlightQuery={effectiveHighlightQuery} />
           </div>
         ) : (
           <CodeEditor
             value={draft}
             path={path}
             readOnly={!canEdit}
-            highlightQuery={highlightQuery}
+            highlightQuery={effectiveHighlightQuery}
+            jumpToLine={jumpToLine}
             onChange={(next) => {
               setDraft(next);
               setSaveStatus("idle");

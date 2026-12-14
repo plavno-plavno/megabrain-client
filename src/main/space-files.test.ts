@@ -208,12 +208,12 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
   it("SpaceFiles передаёт spaceId в list, upload, upload.confirm, downloadUrl и delete, не добавляя его для личного диалога", async () => {
     const { sf, sent } = harness();
     await sf.list("artifacts/", "spc_1");
-    await sf.upload("/tmp/notes.txt", 3, "spc_1");
+    await sf.upload("/tmp/notes.txt", 3, "spc_1", "th_1");
     await sf.downloadUrl("docs/x.md", "spc_1");
     await sf.delete("inbox/a.pdf", "spc_1");
 
     expect(sent[0]).toMatchObject({ type: "files.list", prefix: "artifacts/", spaceId: "spc_1" });
-    expect(sent[1]).toMatchObject({ type: "files.upload", name: "notes.txt", spaceId: "spc_1" });
+    expect(sent[1]).toMatchObject({ type: "files.upload", name: "notes.txt", spaceId: "spc_1", originThreadId: "th_1" });
     expect(sent[2]).toMatchObject({ type: "files.upload.confirm", uploadId: "u1", spaceId: "spc_1" });
     expect(sent[3]).toMatchObject({ type: "files.download", path: "docs/x.md", spaceId: "spc_1" });
     expect(sent[4]).toMatchObject({ type: "files.delete", path: "inbox/a.pdf", spaceId: "spc_1" });
@@ -242,7 +242,7 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
 
     await actions.attachPicked({ spaceId: "spc_1", streamKey: "space:spc_1:thread:th_1" });
     await vi.waitFor(() => expect(events.some((e) => e.kind === "attachment" && e.state === "ready")).toBe(true));
-    expect(uploadSpy).toHaveBeenCalledWith(join(dir, "offer.pdf"), 3, "spc_1");
+    expect(uploadSpy).toHaveBeenCalledWith(join(dir, "offer.pdf"), 3, "spc_1", "th_1");
     expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", streamKey: "space:spc_1:thread:th_1", spaceId: "spc_1", state: "uploading" }));
     expect(events).toContainEqual(expect.objectContaining({ kind: "attachment", streamKey: "space:spc_1:thread:th_1", spaceId: "spc_1", state: "ready" }));
 

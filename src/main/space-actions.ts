@@ -19,7 +19,16 @@ import {
   PAGE_THUMBNAIL_MAX_BYTES,
   PageVerificationReport,
 } from "../shared/page-agent.js";
-import { fileName, isExtractableDocument, isTextPreviewablePath, type SpaceFile, type SpaceFilePreview } from "../shared/space-files.js";
+import { parseSpaceStreamKey } from "../shared/spaces.js";
+import {
+  fileName,
+  isExtractableDocument,
+  isPdfPath,
+  isTextPreviewablePath,
+  type ContextBlocksResponse,
+  type SpaceFile,
+  type SpaceFilePreview,
+} from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
 import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
 
@@ -39,7 +48,8 @@ const OPENABLE = /\.(pdf|txt|md|csv|json|xml|html?|docx?|xlsx?|pptx?|odt|ods|odp
 export const canOpen = (path: string): boolean => OPENABLE.test(path);
 
 export interface SpaceActionsDeps {
-  readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> & Partial<Pick<SpaceFiles, "write" | "previewDocument" | "list">>;
+  readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> &
+    Partial<Pick<SpaceFiles, "write" | "previewDocument" | "list" | "readBlocks" | "extractPdfPages">>;
   readonly emit: (e: UiEvent) => void;
   /** Directory for files to be opened (temporary). */
   readonly tempDir: () => string;
@@ -53,17 +63,25 @@ export interface SpaceActionsDeps {
   readonly tr?: (key: string) => string;
 }
 
+function uploadThread(target?: { spaceId?: string; streamKey?: string; originThreadId?: string }): string | undefined {
+  if (!target?.spaceId) return undefined;
+  if (target.originThreadId) return target.originThreadId;
+  if (!target.streamKey) return undefined;
+  const stream = parseSpaceStreamKey(target.streamKey);
+  return stream?.spaceId === target.spaceId ? stream.threadId : undefined;
+}
+
 /** User actions on space files: attach, open, save. */
 export class SpaceActions {
   constructor(private readonly d: SpaceActionsDeps) {}
 
   /** Files from the system file picker dialog. Returns attachment IDs; upload progress is reported via `attachment` events. */
-  async attachPicked(opts?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
+  async attachPicked(opts?: { spaceId?: string; streamKey?: string; originThreadId?: string }): Promise<string[]> {
     return this.attachPaths(await this.d.pickFiles(), opts);
   }
 
   /** Uploads each file to `inbox/`: attachment state arrives via events, and an error on one file does not block others. */
-  async attachPaths(paths: readonly string[], opts?: { spaceId?: string; streamKey?: string }): Promise<string[]> {
+  async attachPaths(paths: readonly string[], opts?: { spaceId?: string; streamKey?: string; originThreadId?: string }): Promise<string[]> {
     const tag = {
       ...(opts?.streamKey ? { streamKey: opts.streamKey } : {}),
       ...(opts?.spaceId ? { spaceId: opts.spaceId } : {}),
@@ -87,7 +105,7 @@ export class SpaceActions {
       }
       this.d.log?.(`[attach] uploading size=${size} space=${Boolean(opts?.spaceId)}`);
       this.d.emit({ kind: "attachment", ...tag, id, name, size, state: "uploading" });
-      void this.d.files.upload(p, size, opts?.spaceId).then(
+      void this.d.files.upload(p, size, opts?.spaceId, uploadThread(opts)).then(
         (f) => {
           this.d.log?.(`[attach] upload ready size=${f.size} space=${Boolean(opts?.spaceId)}`);
           this.d.emit({ kind: "attachment", ...tag, id, name, size: f.size, state: "ready", path: f.path });
@@ -105,7 +123,7 @@ export class SpaceActions {
   /** Uploads attachments from memory (a screenshot/file from the clipboard or drag-and-drop without an on-disk path). */
   async attachBuffers(
     files: readonly { name: string; data: Uint8Array }[],
-    opts?: { spaceId?: string; streamKey?: string },
+    opts?: { spaceId?: string; streamKey?: string; originThreadId?: string },
   ): Promise<string[]> {
     const tag = {
       ...(opts?.streamKey ? { streamKey: opts.streamKey } : {}),
@@ -124,7 +142,7 @@ export class SpaceActions {
       const tmpPath = join(dir, name);
       void mkdir(dir, { recursive: true })
         .then(() => writeFile(tmpPath, f.data))
-        .then(() => this.d.files.upload(tmpPath, size, opts?.spaceId))
+        .then(() => this.d.files.upload(tmpPath, size, opts?.spaceId, uploadThread(opts)))
         .then(
           (uploaded) => {
             this.d.log?.(`[attach] upload ready size=${uploaded.size} space=${Boolean(opts?.spaceId)}`);
@@ -183,6 +201,45 @@ export class SpaceActions {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Loads extracted structural blocks (e.g., per-page PDF text) for anchored inline preview.
+   * Prefers gateway `context.blocks` (`.derived/{path}.blocks.json`); if unavailable or not yet indexed,
+   * falls back to in-memory per-page extraction inside the isolated executor without writing any disk cache.
+   */
+  async readBlocks(path: string, spaceId?: string): Promise<ContextBlocksResponse> {
+    if (this.d.files.readBlocks) {
+      try {
+        const remote = await this.d.files.readBlocks(path, spaceId);
+        if (remote.blocks.length > 0 || !isPdfPath(path)) return remote;
+      } catch (e) {
+        const code = e instanceof SpaceFilesError ? e.code : "failed";
+        if (!isPdfPath(path) || (code !== "not_found" && code !== "unavailable" && code !== "unknown_type")) {
+          throw e;
+        }
+      }
+    }
+    if (!isPdfPath(path)) {
+      throw new SpaceFilesError("unsupported", "structured blocks are not available for this file type");
+    }
+    if (!this.d.files.extractPdfPages) {
+      throw new SpaceFilesError("unavailable", "PDF page extractor is not available");
+    }
+    const data = await this.download(path, spaceId, MAX_BINARY_PREVIEW);
+    const extracted = await this.d.files.extractPdfPages(data);
+    return {
+      path,
+      mediaType: "application/pdf",
+      totalPages: extracted.totalPages,
+      blocks: extracted.pages.map((p, idx) => ({
+        blockIndex: idx,
+        parentId: `p${p.page}`,
+        sectionPath: `Page ${p.page}`,
+        text: p.text,
+        anchor: { kind: "pdf" as const, page: p.page },
+      })),
+    };
   }
 
   /** Downloads and decodes a Markdown file (`.md`) for in-app preview. */

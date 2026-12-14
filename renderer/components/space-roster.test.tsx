@@ -10,6 +10,21 @@ describe("SpaceRosterPage и SpaceMembersPage", () => {
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
   });
 
+  it("группирует участников по полному пути без запроса каталога и не объединяет одноимённые отделы", () => {
+    const listSpaceDirectory = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { listSpaceDirectory };
+    const member = { name: "Иван", role: "editor" as const, active: true };
+    render(<SpaceMembersPage spaceId="s" role="viewer" members={[
+      { ...member, userId: "1", departmentId: null },
+      { ...member, userId: "2", departmentId: 10, departmentPath: "Москва / Продажи" },
+      { ...member, userId: "3", departmentId: 11, departmentPath: "Минск / Продажи" },
+      { ...member, userId: "4", departmentId: 11, departmentPath: "Минск / Продажи" },
+    ]} onUpdated={vi.fn()} />);
+    const labels = screen.getAllByTestId("member-department").map((g) => g.querySelector("summary")?.textContent);
+    expect(labels).toEqual(["Минск / Продажи2", "Москва / Продажи1", "Без отдела1"]);
+    expect(listSpaceDirectory).not.toHaveBeenCalled();
+  });
+
   it("collaborative-spaces-ui: Просмотр реестра агентов и MCP-соединений пространства", () => {
     render(
       <SpaceRosterPage

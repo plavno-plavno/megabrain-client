@@ -2,9 +2,10 @@
 
 import "@/lib/zod-csp";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { contextIndexKey, type CitationRef, type IndexStatus, type PreviewAnchor } from "../../src/shared/context";
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
 import type { SearchFileSection } from "../../src/shared/search";
-import { PERSONAL_STREAM_KEY } from "../../src/shared/spaces";
+import { PERSONAL_STREAM_KEY, type SpaceSummary } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
 import { ConversationsNav } from "@/components/conversations";
 import {
@@ -18,13 +19,16 @@ import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-pr
 import { PagePreviewOcclusionProvider } from "@/components/page-preview-occlusion";
 import { usePageBuildPreview } from "@/components/page-build-pane";
 import { PageProgressCard } from "@/components/page-progress-card";
+import { QuotaExceededCard, QuotaLockBanner } from "@/components/quota-exceeded-banner";
+import { QuotaIndicator } from "@/components/quota-indicator";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
+import { UserSettings } from "@/components/user-settings";
 import { SpacesNav } from "@/components/spaces-nav";
 import { SpaceWorkspace } from "@/components/space-workspace";
 import { WorkspaceSearchPalette } from "@/components/workspace-search";
 import { Button } from "@/components/ui/button";
-import { api, type ArtifactDocMeta, type ArtifactPageMeta, type OpEntry, type SearchHit, type UiEvent, type UiSnapshot } from "@/lib/api";
-import { Markdown } from "@/lib/markdown";
+import { api, type ArtifactDocMeta, type ArtifactPageMeta, type OpEntry, type QuotaExceededDetail, type SearchHit, type UiEvent, type UiSnapshot, type UserQuotaSnapshot } from "@/lib/api";
+import { CitationList, Markdown } from "@/lib/markdown";
 import { useI18n, useT } from "@/lib/i18n";
 import { MaskedHeading } from "@/components/ui/rolling-text";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
@@ -33,7 +37,7 @@ import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
-import { cn, inferSearchFileSection, isDocxPath } from "@/lib/utils";
+import { cn, inferSearchFileSection, isDocxPath, isPdfPath } from "@/lib/utils";
 import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
   ArrowUp,
@@ -73,6 +77,7 @@ interface State {
   spacesVersion: number;
   spaceNotice: string | null;
   unreadBySpace: Readonly<Record<string, { unreadCount: number; unreadMentions: number }>>;
+  indexStatusByKey: Readonly<Record<string, IndexStatus>>;
 }
 
 type Action =
@@ -107,7 +112,7 @@ function reduce(s: State, a: Action): State {
         }
         return { ...s, dialogs: nextDialogs };
       }
-      return { ...s, dialog: emptyDialog(), dialogs: { [PERSONAL_STREAM_KEY]: emptyDialog() } };
+      return { ...s, dialog: emptyDialog(), dialogs: { [PERSONAL_STREAM_KEY]: emptyDialog() }, indexStatusByKey: {} };
     }
     case "thread.dialog": {
       const existing = s.dialogs[a.streamKey];
@@ -125,6 +130,10 @@ function reduce(s: State, a: Action): State {
         unreadBySpace[sp.spaceId] = { unreadCount: sp.unreadCount, unreadMentions: sp.unreadMentions };
       }
       return { ...s, unreadBySpace };
+    }
+    case "context.indexing": {
+      const key = contextIndexKey(a.path, a.spaceId);
+      return { ...s, indexStatusByKey: { ...s.indexStatusByKey, [key]: a.status } };
     }
     case "thread.activity":
     case "thread.read_watermark":
@@ -144,6 +153,7 @@ function reduce(s: State, a: Action): State {
     case "roots":
       return { ...s, roots: a.roots, filesEnabled: a.filesEnabled };
     case "error":
+      if (a.code === "quota_exceeded" && a.quota) return s;
       return { ...s, error: a.message };
     case "language":
       return s;
@@ -233,6 +243,7 @@ function ThemeButton({ light, toggle, compact }: { light: boolean; toggle: () =>
 export function App() {
   const [light, setLight] = useLightTheme();
   const [compact, setCompact] = useAppearanceFlag("megabrain.compactSidebar");
+  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
   const spacesSection = useRef<HTMLDivElement>(null);
   const [s, dispatch] = useReducer(reduce, {
     status: null,
@@ -245,6 +256,7 @@ export function App() {
     spacesVersion: 0,
     spaceNotice: null,
     unreadBySpace: {},
+    indexStatusByKey: {},
   });
   const t = useT();
   const [screen, setScreen] = useState<Screen>("dialog");
@@ -256,12 +268,38 @@ export function App() {
   const [personalHistory, setPersonalHistory] = useState<{ state: HistoricalContextState; nonce: number } | null>(null);
   const [personalNavNotice, setPersonalNavNotice] = useState<string | null>(null);
   const [personalReviseDoc, setPersonalReviseDoc] = useState<{ readonly path: string; readonly nonce: number } | null>(null);
+  const [quotaSnapshot, setQuotaSnapshot] = useState<UserQuotaSnapshot | null>(null);
+  const [quotaBlockedBy, setQuotaBlockedBy] = useState<QuotaExceededDetail | null>(null);
+  const [quotaLoading, setQuotaLoading] = useState(false);
+  const [quotaRetryTick, setQuotaRetryTick] = useState(0);
+  const quotaReqSeqRef = useRef(0);
   const navNonceRef = useRef(0);
   const personalNavSeqRef = useRef(0);
   const dialogRef = useRef(s.dialog);
   dialogRef.current = s.dialog;
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  const refreshQuotas = useCallback(async () => {
+    const a = api();
+    if (!a?.getQuotas) return;
+    const seq = ++quotaReqSeqRef.current;
+    setQuotaLoading(true);
+    try {
+      const snap = await a.getQuotas();
+      if (seq !== quotaReqSeqRef.current) return;
+      setQuotaSnapshot(snap);
+      if (snap !== null) {
+        setQuotaBlockedBy(snap.blocked ? snap.blockedBy : null);
+        if (snap.blocked) setQuotaRetryTick((n) => n + 1);
+      }
+    } catch {
+      // Never block conversation on quota endpoint errors.
+    } finally {
+      if (seq === quotaReqSeqRef.current) setQuotaLoading(false);
+    }
+  }, []);
+  const refreshQuotasRef = useRef(refreshQuotas);
+  refreshQuotasRef.current = refreshQuotas;
   const handleThreadLoaded = useCallback((streamKey: string, dialog: DialogState) => {
     dispatch({ kind: "thread.dialog", streamKey, dialog });
   }, []);
@@ -288,6 +326,9 @@ export function App() {
       setPersonalFocus(null);
       setPersonalHistory(null);
       setPersonalNavNotice(null);
+      quotaReqSeqRef.current += 1;
+      setQuotaSnapshot(null);
+      setQuotaBlockedBy(null);
       return;
     }
     if (!wasSignedOut.current) {
@@ -333,6 +374,18 @@ export function App() {
       }
       if (e.kind === "shortcut.search" && signedInRef.current) {
         setSearchOpen(true);
+      }
+      if (e.kind === "dialog") {
+        if (e.event.type === "quota.exceeded") {
+          setQuotaBlockedBy(e.event.quota);
+          void refreshQuotasRef.current();
+        } else if (e.event.type === "assistant.message") {
+          void refreshQuotasRef.current();
+        }
+      }
+      if (e.kind === "error" && e.code === "quota_exceeded") {
+        if (e.quota) setQuotaBlockedBy(e.quota);
+        void refreshQuotasRef.current();
       }
       dispatch(e);
     });
@@ -481,10 +534,75 @@ export function App() {
     [t],
   );
 
+  const handleNavigateCitation = useCallback(
+    (c: CitationRef) => {
+      if (c.anchor.kind !== "message") return;
+      const targetSpaceId = c.spaceId ?? (c.scope.startsWith("shared:") ? c.scope.slice("shared:".length) : undefined);
+      if (targetSpaceId && c.anchor.threadId) {
+        handleSearchSelect(
+          {
+            id: `cit-${c.citationId}`,
+            kind: "thread_message",
+            scope: "space",
+            spaceId: targetSpaceId,
+            threadId: c.anchor.threadId,
+            messageId: c.anchor.messageId,
+            ...(c.anchor.seq !== undefined ? { seq: c.anchor.seq } : {}),
+            title: c.title,
+            snippet: c.snippet,
+            titleHighlights: [],
+            snippetHighlights: [],
+            updatedAt: new Date().toISOString(),
+            score: 1,
+          },
+          "",
+        );
+        return;
+      }
+      handleSearchSelect(
+        {
+          id: `cit-${c.citationId}`,
+          kind: "personal_message",
+          scope: "personal",
+          ...(c.anchor.conversationId ? { conversationId: c.anchor.conversationId } : {}),
+          messageId: c.anchor.messageId,
+          ...(c.anchor.seq !== undefined ? { seq: c.anchor.seq } : {}),
+          title: c.title,
+          snippet: c.snippet,
+          titleHighlights: [],
+          snippetHighlights: [],
+          updatedAt: new Date().toISOString(),
+          score: 1,
+        },
+        "",
+      );
+    },
+    [handleSearchSelect],
+  );
+
   const isOnline = s.status?.connection === "online";
   useEffect(() => {
-    if (isOnline) void api()?.syncUnread?.();
-  }, [isOnline]);
+    if (isOnline) {
+      void api()?.syncUnread?.();
+      void refreshQuotas();
+    }
+  }, [isOnline, refreshQuotas]);
+
+  useEffect(() => {
+    if (signedIn) void refreshQuotas();
+  }, [signedIn, refreshQuotas]);
+
+  useEffect(() => {
+    if (!signedIn || !quotaBlockedBy?.resetsAt) return;
+    const target = Date.parse(quotaBlockedBy.resetsAt);
+    if (Number.isNaN(target)) return;
+    const rawDelay = target - Date.now() + 1000;
+    const delay = rawDelay <= 0 ? 3_000 : Math.min(rawDelay, 2_147_000_000);
+    const timer = setTimeout(() => {
+      void refreshQuotas();
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [signedIn, quotaBlockedBy?.resetsAt, quotaRetryTick, refreshQuotas]);
 
   useEffect(() => {
     const syncActiveView = () => {
@@ -566,6 +684,11 @@ export function App() {
     );
   }
 
+  const selectSpace = (spaceId: string) => {
+    dispatch({ kind: "spaceNotice.clear" });
+    setNavTarget(null);
+    setScreen({ kind: "space", spaceId });
+  };
   const sidebarLabel = compact ? t("Развернуть меню") : t("Свернуть меню");
   const SidebarIcon = compact ? PanelLeftOpen : PanelLeftClose;
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
@@ -691,10 +814,8 @@ export function App() {
               canCreate={s.status.policy?.canCreateSpace !== false}
               version={s.spacesVersion}
               unreadBySpace={s.unreadBySpace}
-              onSelect={(spaceId) => {
-                dispatch({ kind: "spaceNotice.clear" });
-                setScreen({ kind: "space", spaceId });
-              }}
+              onSpacesChange={setSpaces}
+              onSelect={selectSpace}
             />
           </div>
           <div>
@@ -714,8 +835,9 @@ export function App() {
             ))}
           </div>
         </div>
-        <div className="mt-auto flex shrink-0 justify-center px-2 py-2">
-          <ThemeButton light={light} toggle={() => setLight(!light)} compact={compact} />
+        <div className={cn("mt-auto flex shrink-0 flex-col gap-1 px-2 py-2", compact && "items-center")}>
+          <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
+          <UserSettings compact={compact} light={light} setLight={setLight} />
         </div>
         <div className={cn("flex shrink-0 items-center gap-3 border-t border-border px-3 py-3", compact && "flex-col")}>
           <div className="relative" title={email}>
@@ -773,12 +895,18 @@ export function App() {
               onRemoveAttachment={(id) => dispatch({ kind: "attachments.remove", id })}
               onSent={() => dispatch({ kind: "attachments.clear", streamKey: PERSONAL_STREAM_KEY })}
               onSetupNotifications={() => setScreen("settings")}
+              indexStatusByKey={s.indexStatusByKey}
+              onNavigateCitation={handleNavigateCitation}
+              quotaBlockedBy={quotaBlockedBy}
+              quotaChecking={quotaLoading}
+              onCheckQuota={() => void refreshQuotas()}
             />
           ) : null}
           {screen === "files" ? (
             <SpaceFilesPage
               online={s.status.connection === "online"}
               targetFile={personalTargetFile}
+              indexStatusByKey={s.indexStatusByKey}
               onReviseWithAgent={(docPath) => {
                 setPersonalReviseDoc({ path: docPath, nonce: ++navNonceRef.current });
                 setScreen("dialog");
@@ -790,6 +918,8 @@ export function App() {
           {screen === "settings" ? <Settings /> : null}
           {typeof screen === "object" ? (
             <SpaceWorkspace
+              spaces={spaces}
+              onSelectSpace={selectSpace}
               compact={compact}
               spaceId={screen.spaceId}
               online={s.status.connection === "online"}
@@ -803,6 +933,11 @@ export function App() {
               onThreadLoaded={handleThreadLoaded}
               onRemoveAttachment={handleRemoveAttachment}
               onSent={handleThreadSent}
+              indexStatusByKey={s.indexStatusByKey}
+              onNavigateCitation={handleNavigateCitation}
+              quotaBlockedBy={quotaBlockedBy}
+              quotaChecking={quotaLoading}
+              onCheckQuota={() => void refreshQuotas()}
             />
           ) : null}
         </div>
@@ -982,6 +1117,11 @@ function Dialog({
   onRemoveAttachment,
   onSent,
   onSetupNotifications,
+  indexStatusByKey,
+  onNavigateCitation,
+  quotaBlockedBy = null,
+  quotaChecking = false,
+  onCheckQuota,
 }: {
   dialog: DialogState;
   attachments: readonly AttachmentEvent[];
@@ -995,11 +1135,22 @@ function Dialog({
   onRemoveAttachment: (id: string) => void;
   onSent: () => void;
   onSetupNotifications: () => void;
+  indexStatusByKey?: Readonly<Record<string, IndexStatus>>;
+  onNavigateCitation?: (citation: CitationRef) => void;
+  quotaBlockedBy?: QuotaExceededDetail | null;
+  quotaChecking?: boolean;
+  onCheckQuota?: () => void;
 }) {
   const t = useT();
   const [text, setText] = useState("");
   const [fileMsg, setFileMsg] = useState<string | null>(null);
-  const [previewTarget, setPreviewTarget] = useState<{ path: string; page?: ArtifactPageMeta; doc?: ArtifactDocMeta } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    path: string;
+    spaceId?: string;
+    page?: ArtifactPageMeta;
+    doc?: ArtifactDocMeta;
+    anchor?: PreviewAnchor;
+  } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastReviseNonceRef = useRef<number | null>(null);
   const build = usePageBuildPreview(dialog.items);
@@ -1013,7 +1164,20 @@ function Dialog({
     onError: setFileMsg,
     t,
   });
-  const openAttachment = (path: string) => (isTextPreviewablePath(path) || isDocxPath(path) ? setPreviewTarget({ path }) : files.open(path));
+  const openAttachment = (path: string) =>
+    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) ? setPreviewTarget({ path }) : files.open(path);
+  const handleOpenCitation = useCallback(
+    (c: CitationRef) => {
+      if (c.anchor.kind === "message") {
+        onNavigateCitation?.(c);
+        return;
+      }
+      const targetPath = c.filePath ?? c.sourceId;
+      const targetSpaceId = c.spaceId ?? (c.scope.startsWith("shared:") ? c.scope.slice("shared:".length) : undefined);
+      setPreviewTarget({ path: targetPath, ...(targetSpaceId ? { spaceId: targetSpaceId } : {}), anchor: c.anchor });
+    },
+    [onNavigateCitation],
+  );
   const handleReviseWithAgent = useCallback(
     (docPath: string) => {
       const prompt = t("Доработай документ {path}: ", { path: docPath });
@@ -1048,7 +1212,7 @@ function Dialog({
 
   const send = (q: string) => {
     const v = q.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
-    if (!v || uploading) return;
+    if (!v || uploading || Boolean(quotaBlockedBy)) return;
     setText("");
     void api()?.sendMessage(v, ready.length > 0 ? ready : undefined);
     if (attachments.length > 0) onSent();
@@ -1060,7 +1224,7 @@ function Dialog({
   const empty = dialog.items.length === 0;
 
   return (
-    <div className="flex h-full min-h-0 rtl:flex-row-reverse">
+    <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse">
       <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
         {dragging && online && !historical ? (
           <div
@@ -1096,6 +1260,7 @@ function Dialog({
           <HistoricalContextView
             state={historical.state}
             openLink={openLink}
+            onOpenCitation={handleOpenCitation}
             onReturn={() => onExitHistorical?.()}
             focusNonce={historical.nonce}
           />
@@ -1120,8 +1285,9 @@ function Dialog({
                   <button
                     key={q}
                     type="button"
+                    disabled={Boolean(quotaBlockedBy)}
                     onClick={() => send(q)}
-                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-lg text-foreground/80 transition-colors duration-500 hover:text-foreground"
+                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-lg text-foreground/80 transition-colors duration-500 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
                       <MessageSquare className="h-3.5 w-3.5" />
@@ -1184,7 +1350,8 @@ function Dialog({
                       >
                         <OrchestratorAvatar size="lg" spin={!it.final} className="mt-0.5" />
                         <div className="min-w-0 flex-1 text-lg leading-relaxed">
-                          <Markdown text={it.text} openLink={openLink} />
+                          <Markdown text={it.text} openLink={openLink} citations={it.citations} onOpenCitation={handleOpenCitation} />
+                          <CitationList citations={it.citations} onOpenCitation={handleOpenCitation} />
                         </div>
                       </div>
                     );
@@ -1202,6 +1369,7 @@ function Dialog({
                           path={path}
                           page={page}
                           doc={doc}
+                          indexStatus={indexStatusByKey?.[contextIndexKey(path)]}
                           onOpen={() => setPreviewTarget({ path, page, doc })}
                           onSave={() => files.save(path)}
                         />
@@ -1246,6 +1414,16 @@ function Dialog({
                         </div>
                       </div>
                     );
+                  case "quota_exceeded":
+                    return (
+                      <QuotaExceededCard
+                        key={`qe-${it.id}`}
+                        quota={it.quota}
+                        onCheckStatus={onCheckQuota}
+                        checking={quotaChecking}
+                        className="ms-10"
+                      />
+                    );
                   case "approval": {
                     const a = dialog.approvals[it.id];
                     if (!a) return null;
@@ -1287,6 +1465,9 @@ function Dialog({
         className="chat-composer mx-auto w-full max-w-chat px-6 pb-5"
         data-testid="composer"
       >
+        {quotaBlockedBy && onCheckQuota ? (
+          <QuotaLockBanner quota={quotaBlockedBy} onCheckStatus={onCheckQuota} checking={quotaChecking} />
+        ) : null}
         {fileMsg ? (
           <p className="mb-2 text-xs text-danger" data-testid="file-msg">
             {fileMsg}
@@ -1295,7 +1476,12 @@ function Dialog({
         {attachments.length > 0 ? (
           <div className="mb-2 flex flex-wrap gap-2" data-testid="attachments">
             {attachments.map((a) => (
-              <AttachmentChip key={a.id} a={a} onRemove={() => onRemoveAttachment(a.id)} />
+              <AttachmentChip
+                key={a.id}
+                a={a}
+                indexStatus={a.path ? indexStatusByKey?.[contextIndexKey(a.path)] : undefined}
+                onRemove={() => onRemoveAttachment(a.id)}
+              />
             ))}
           </div>
         ) : null}
@@ -1344,7 +1530,7 @@ function Dialog({
             type="submit"
             data-testid="send"
             aria-label={t("Отправить")}
-            disabled={uploading || (text.trim() === "" && ready.length === 0)}
+            disabled={Boolean(quotaBlockedBy) || uploading || (text.trim() === "" && ready.length === 0)}
             className="group grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-[transform,opacity] duration-500 [transition-timing-function:var(--ease-out)] hover:scale-110 active:scale-95 disabled:scale-90 disabled:opacity-25"
           >
             <ArrowUp className="h-4 w-4 transition-transform duration-500 group-hover:-translate-y-0.5" />
@@ -1358,16 +1544,18 @@ function Dialog({
       {previewTarget ? (
         <FilePreviewPane
           path={previewTarget.path}
+          spaceId={previewTarget.spaceId}
           canEdit={online}
           page={previewTarget.page}
+          anchor={previewTarget.anchor}
           onClose={() => { setPreviewTarget(null); build.close(); }}
-          onOpenExternal={() => files.open(previewTarget.path)}
-          onSave={() => files.save(previewTarget.path)}
-          onPathChange={(nextPath) => setPreviewTarget({ path: nextPath })}
+          onOpenExternal={() => void api()?.openSpaceFile(previewTarget.path, previewTarget.spaceId)}
+          onSave={() => void api()?.saveSpaceFile(previewTarget.path, previewTarget.spaceId)}
+          onPathChange={(nextPath, page) => setPreviewTarget({ path: nextPath, spaceId: previewTarget.spaceId, page })}
           onReviseWithAgent={handleReviseWithAgent}
         />
       ) : build.item ? (
-        <FilePreviewPane key={build.item.runId} progress={build.item} onClose={build.close} />
+        <FilePreviewPane progress={build.item} onClose={build.close} />
       ) : null}
     </div>
   );

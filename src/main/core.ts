@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PROTOCOL_VERSION, type ClientHello, type LocalToolName, type ServerMessage } from "@megabrain/contracts";
+import { ContextIndexingEvent, type ContextIndexingEvent as ContextIndexingEventType } from "../shared/context.js";
 import { applyDialogEvent, emptyDialog, pendingApprovals, type Approval, type DialogEvent, type DialogState } from "../shared/dialog.js";
 import type { ShownMessage } from "../shared/conversations.js";
 import {
@@ -14,6 +15,7 @@ import {
   type ThreadReadWatermarkEvent,
 } from "../shared/spaces.js";
 import type { AppStatus, UiEvent } from "../shared/ui.js";
+import type { QuotaExceededDetail } from "../shared/quotas.js";
 import { GatewayConnection, type ConnectionStatus, type GatewayMessage, type GatewayThreadSubscription } from "./gateway/connection.js";
 import { asMultiCursorStore, type CursorStore, type MultiCursorStore } from "./gateway/cursor-store.js";
 import type { SessionManager } from "./session/session-manager.js";
@@ -161,7 +163,7 @@ export class ClientCore {
       cursor: this.cursorStore,
       subscriptions: () => [...this.activeThreads.values()],
       onMessage: (m, streamKey) => this.onServerMessage(m, streamKey),
-      onRaw: (raw: unknown) => this.channels().some((c) => c.onRaw(raw)),
+      onRaw: (raw: unknown) => this.onRawMessage(raw),
       onStatus: (st) => {
         if (st.state !== "online") for (const c of this.channels()) c.abortAll("connection lost");
         const becameOnline = st.state === "online" && this.connection.state !== "online";
@@ -298,6 +300,27 @@ export class ClientCore {
 
   private channels(): RequestChannel[] {
     return [this.o.files, this.o.conversations, this.o.spaces, this.o.search].filter((c): c is RequestChannel => c !== undefined);
+  }
+
+  /** Handles out-of-band gateway events (including `context.indexing`) before channel dispatch. */
+  private onRawMessage(raw: unknown): boolean {
+    if ((raw as { type?: unknown } | null)?.type === "context.indexing") {
+      const parsed = ContextIndexingEvent.safeParse(raw);
+      if (parsed.success) this.handleContextIndexing(parsed.data);
+      return true;
+    }
+    return this.channels().some((c) => c.onRaw(raw));
+  }
+
+  /** Broadcasts a real-time indexing status update (`queued`/`indexing`/`ready`/`failed`) to the renderer. */
+  handleContextIndexing(ev: ContextIndexingEventType): void {
+    this.o.platform.emit({
+      kind: "context.indexing",
+      ...(ev.spaceId ? { spaceId: ev.spaceId } : {}),
+      path: ev.path,
+      status: ev.status,
+      ...(ev.error ? { error: ev.error } : {}),
+    });
   }
 
   /** Manual retry of an unsent message with the same ID (retrying does not create a duplicate message on the server). */
@@ -521,15 +544,17 @@ export class ClientCore {
         }
         this.o.device.handle(m, (r) => this.conn?.send(r) ?? false);
         return;
-      case "error":
+      case "error": {
         if (this.channels().some((c) => c.onError(m))) return;
         if (m.code === "forbidden" && m.ref === "space.subscribe") {
           for (const sub of this.activeThreads.values()) {
             this.o.platform.emit({ kind: "space.revoked", spaceId: sub.spaceId, reason: "forbidden" });
           }
         }
-        this.o.platform.emit({ kind: "error", code: m.code, message: m.message });
+        const quota = (m as { quota?: QuotaExceededDetail }).quota;
+        this.o.platform.emit({ kind: "error", code: m.code, message: m.message, ...(quota ? { quota } : {}) });
         return;
+      }
       default:
         this.apply(m, streamKey);
     }

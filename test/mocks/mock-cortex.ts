@@ -6,6 +6,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { UserQuotaSnapshot } from "../../src/shared/quotas.js";
 
 export interface DevicePolicy {
   allowRoots: boolean;
@@ -15,6 +16,9 @@ export interface DevicePolicy {
 }
 
 export interface MockSpaceMember {
+  departmentId?: number | null;
+  departmentPath?: string | null;
+  departmentName?: string | null;
   userId: string;
   email?: string;
   name?: string;
@@ -42,6 +46,7 @@ export interface MockDirectoryDept {
 }
 
 export interface MockUser {
+  language?: string;
   id: string;
   tenant: string;
   email: string;
@@ -67,6 +72,8 @@ export interface MockCortex {
   readonly users: Map<string, MockUser>;
   readonly devices: Map<string, Device>;
   readonly spaces: Map<string, MockSpace>;
+  /** Optional per-user quota snapshots served by `GET /api/v1/me/quotas` (missing entry returns 404). */
+  readonly quotas: Map<string, UserQuotaSnapshot>;
   departments: MockDirectoryDept[];
   /** Who signs in on the next /oauth/authorize; `deny` makes SSO return a denial. */
   nextLogin: { userId: string } | { deny: string };
@@ -113,6 +120,7 @@ export async function startMockCortex(): Promise<MockCortex> {
   ]);
   const devices = new Map<string, Device>();
   const spaces = new Map<string, MockSpace>();
+  const quotas = new Map<string, UserQuotaSnapshot>();
   const sameUser = (a: string, b: string) => a === b || a.replace(/^user:/, "") === b.replace(/^user:/, "");
   const toSpaceView = (sp: MockSpace, role: MockSpaceMember["role"]) => ({
     id: sp.id,
@@ -227,9 +235,14 @@ export async function startMockCortex(): Promise<MockCortex> {
         });
         const path = u.pathname.slice("/api/v1/me".length);
         if (path === "/notifications" && req.method === "GET") return json(res, 200, view());
-        // UI language (translations are on the client): test users are in Russian.
-        if (path === "/settings" && req.method === "GET")
-          return json(res, 200, { language: "ru", languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] });
+        if (path === "/settings" && req.method === "PUT") user.language = String((await readBody(req)).language);
+        if (path === "/settings" && (req.method === "GET" || req.method === "PUT"))
+          return json(res, 200, { language: user.language ?? "ru", languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] });
+        if (path === "/quotas" && req.method === "GET") {
+          const snap = quotas.get(user.id);
+          if (!snap) return json(res, 404, { code: "not_found", message: "quotas not enabled" });
+          return json(res, 200, snap);
+        }
         if (path === "/notifications" && req.method === "PUT") {
           const b = await readBody(req);
           if (b.phone !== undefined && b.phone !== user.phone)
@@ -419,6 +432,7 @@ export async function startMockCortex(): Promise<MockCortex> {
     users,
     devices,
     spaces,
+    quotas,
     departments: [],
     nextLogin: { userId: "user:42" },
     down: false,

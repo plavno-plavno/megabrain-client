@@ -20,6 +20,16 @@ import type {
   PagePreviewState,
   PageVerificationReport,
 } from "../../src/shared/page-agent";
+import type {
+  ApprovalReason,
+  CitationRef,
+  ContextAnchor,
+  ContextBlock,
+  ContextBlocksResponse,
+  ContextIndexingEvent,
+  IndexStatus,
+  PreviewAnchor,
+} from "../../src/shared/context";
 import type { SpaceFile, SpaceFilePreview } from "../../src/shared/space-files";
 import type { ConversationList, ConversationSummary, ShownMessage } from "../../src/shared/conversations";
 import type {
@@ -37,6 +47,14 @@ import type {
   SearchTotalByCategory,
 } from "../../src/shared/search";
 import type { DialogState } from "../../src/shared/dialog";
+import type {
+  DepartmentQuotaSummary,
+  QuotaExceededDetail,
+  QuotaScope,
+  QuotaWindowKind,
+  QuotaWindowState,
+  UserQuotaSnapshot,
+} from "../../src/shared/quotas";
 import type {
   DirectoryDepartment,
   DirectoryUser,
@@ -59,12 +77,18 @@ import type {
 import type { OpEntry } from "../../src/main/device/oplog";
 
 export type {
+  ApprovalReason,
   ApprovalView,
   ArtifactDocMeta,
   ArtifactDocVisualStatus,
   ArtifactPageMeta,
   ArtifactPageStatus,
   AttachmentEvent,
+  CitationRef,
+  ContextAnchor,
+  ContextBlock,
+  ContextBlocksResponse,
+  ContextIndexingEvent,
   DialogState,
   DirectoryDepartment,
   DirectoryUser,
@@ -75,6 +99,7 @@ export type {
   DocxCreateResult,
   DocxReadResult,
   DocxWriteResult,
+  IndexStatus,
   LanguageView,
   MessageAuthor,
   OpEntry,
@@ -83,6 +108,7 @@ export type {
   PagePreviewSourceResult,
   PagePreviewState,
   PageVerificationReport,
+  PreviewAnchor,
   SpaceAgentView,
   SpaceConnectionView,
   SpaceDetails,
@@ -104,6 +130,11 @@ export type SpaceFileView = SpaceFile;
 export type {
   ConversationList,
   ConversationSummary,
+  DepartmentQuotaSummary,
+  QuotaExceededDetail,
+  QuotaScope,
+  QuotaWindowKind,
+  QuotaWindowState,
   SearchAuthor,
   SearchContextInput,
   SearchContextMessage,
@@ -117,6 +148,7 @@ export type {
   SearchScope,
   SearchTotalByCategory,
   ShownMessage,
+  UserQuotaSnapshot,
 };
 
 export type MailProvider = "google" | "microsoft";
@@ -139,12 +171,13 @@ export interface MegabrainApi {
   sendMessage(text: string, attachments?: string[], space?: { spaceId?: string; threadId?: string; mentions?: string[] }): Promise<{ clientMessageId: string; sent: boolean }>;
   listSpace(prefix?: "inbox/" | "docs/" | "artifacts/", spaceId?: string): Promise<Result<SpaceFile[]>>;
   /** System file picker dialog; upload progress is reported via `attachment` events. */
-  attachFiles(space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
+  attachFiles(space?: { spaceId?: string; streamKey?: string; originThreadId?: string }): Promise<string[]>;
   /** Files dropped into the window. */
-  attachDropped(files: File[], space?: { spaceId?: string; streamKey?: string }): Promise<string[]>;
+  attachDropped(files: File[], space?: { spaceId?: string; streamKey?: string; originThreadId?: string }): Promise<string[]>;
   openSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
   readSpaceMarkdown(path: string, spaceId?: string): Promise<Result<string>>;
   readSpacePreview(path: string, spaceId?: string): Promise<Result<SpaceFilePreview>>;
+  readSpaceBlocks(path: string, spaceId?: string): Promise<Result<ContextBlocksResponse>>;
   readSpaceText(path: string, spaceId?: string): Promise<Result<string>>;
   writeSpaceText(path: string, content: string, spaceId?: string): Promise<Result<SpaceFile>>;
   /** User dialogs: active and archived, newest first. */
@@ -189,6 +222,7 @@ export interface MegabrainApi {
   removePhone(): Promise<Result<NotificationSettings>>;
   requestTestNotification(): Promise<Result<{ queued: boolean }>>;
   getLanguage(): Promise<LanguageView>;
+  setLanguage(language: import("../../src/shared/i18n").Language): Promise<Result<LanguageView>>;
   openApproval(requestId: string): Promise<boolean>;
   openLink(url: string): Promise<boolean>;
   openPagePreview(req: { path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }): Promise<Result<PagePreviewOpenResult>>;
@@ -206,6 +240,7 @@ export interface MegabrainApi {
   readDocx(path: string, spaceId?: string): Promise<Result<DocxReadResult>>;
   writeDocx(req: { path: string; blueprint: DocBlueprint; expectedSha256?: string; spaceId?: string }): Promise<Result<DocxWriteResult>>;
   createDocx(req: { name: string; title?: string; template?: DocTemplateId; spaceId?: string }): Promise<Result<DocxCreateResult>>;
+  getQuotas(): Promise<UserQuotaSnapshot | null>;
   onEvent(listener: (e: UiEvent) => void): () => void;
 }
 

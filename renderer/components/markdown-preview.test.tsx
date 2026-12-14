@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { MegabrainApi, UiEvent } from "@/lib/api";
+import type { ArtifactPageMeta, MegabrainApi, UiEvent } from "@/lib/api";
 import { PagePreviewOcclusionProvider } from "./page-preview-occlusion";
 import { FilePreviewPane } from "./markdown-preview";
 import { WorkspaceSearchPalette } from "./workspace-search";
@@ -111,7 +111,7 @@ describe("FilePreviewPane (HTML isolated split preview)", () => {
   });
 
   function setupHtmlApi(overrides: Partial<MegabrainApi> = {}) {
-    let listener: ((e: UiEvent) => void) | undefined;
+    const listeners = new Set<(e: UiEvent) => void>();
     const openPagePreview = vi.fn(async () => ({
       ok: true as const,
       value: { previewId: "p-0123456789abcdef", electronVersion: "45.7.0", sha256: "a".repeat(64), bytes: 2048 },
@@ -145,9 +145,9 @@ describe("FilePreviewPane (HTML isolated split preview)", () => {
       value: { path: p, size: content.length, mediaType: "text/html; charset=utf-8", createdAt: "2026-12-11T10:00:00Z", author: { user: "user:1" } },
     }));
     const onEvent = vi.fn((l: (e: UiEvent) => void) => {
-      listener = l;
+      listeners.add(l);
       return () => {
-        if (listener === l) listener = undefined;
+        listeners.delete(l);
       };
     });
 
@@ -179,7 +179,7 @@ describe("FilePreviewPane (HTML isolated split preview)", () => {
       openPageInBrowser,
       saveSpaceFile,
       writeSpaceText,
-      emit: (e: UiEvent) => act(() => listener?.(e)),
+      emit: (e: UiEvent) => act(() => listeners.forEach((l) => l(e))),
     };
   }
 
@@ -190,6 +190,58 @@ describe("FilePreviewPane (HTML isolated split preview)", () => {
     reportPath: "artifacts/page-builder/r1/deck.report.json",
     kind: "presentation",
   };
+
+  it("обновляет открытую HTML-страницу только по подтверждённой правке в том же пространстве", async () => {
+    const mocks = setupHtmlApi();
+    const path = "artifacts/page-builder/r1/deck.html";
+    const next = "artifacts/page-builder/r2/deck.html";
+    const page = { ...pageMeta, sha256: "b".repeat(64), reportPath: "artifacts/page-builder/r2/deck.report.json", revisionOf: path };
+    function Viewer() {
+      const [target, setTarget] = useState<{ path: string; page?: ArtifactPageMeta }>({ path, page: pageMeta });
+      return <FilePreviewPane {...target} spaceId="spc_1" onClose={vi.fn()}
+        onPathChange={(p, meta) => setTarget({ path: p, page: meta })} />;
+    }
+    render(<Viewer />);
+    await waitFor(() => expect(mocks.openPagePreview).toHaveBeenCalledTimes(1));
+    const event = (streamKey: string, revisionOf: string, outcome = "ok") => ({
+      kind: "dialog", streamKey,
+      event: { type: "tool.finished", cursor: "c1", tool: "page.create@1", toolCallId: "page-02", outcome,
+        artifact: { path: next, title: "Deck", mediaType: "text/html", page: { ...page, revisionOf } } },
+    } as UiEvent);
+    mocks.emit(event("space:spc_2:thread:t", path));
+    mocks.emit(event("space:spc_1:thread:t", "docs/other.html"));
+    mocks.emit(event("space:spc_1:thread:t", path, "failed"));
+    expect(mocks.openPagePreview).toHaveBeenCalledTimes(1);
+    mocks.emit(event("space:spc_1:thread:t", path));
+    await waitFor(() => expect(mocks.openPagePreview).toHaveBeenLastCalledWith({
+      path: next, spaceId: "spc_1", expectedSha256: page.sha256, reportPath: page.reportPath,
+    }));
+    expect(mocks.closePagePreview).toHaveBeenCalledTimes(1);
+    expect(mocks.openPagePreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("перечитывает документ по тому же пути, сохраняя несохранённые изменения до явного выбора", async () => {
+    const readSpaceText = vi.fn(async () => ({ ok: true as const, value: '{"value":1}' }));
+    const mocks = setupHtmlApi({ readSpaceText });
+    render(<FilePreviewPane path="docs/data.json" onClose={vi.fn()} />);
+    await screen.findByTestId("code-editor");
+    function publish(id: string) {
+      mocks.emit({ kind: "dialog", event: {
+        type: "tool.finished", cursor: "c1", toolCallId: id, tool: "space.save_artifact", outcome: "ok",
+        artifact: { path: "docs/data.json", title: "Data", mediaType: "application/json" },
+      } } as UiEvent);
+    }
+    publish("a");
+    publish("a");
+    await waitFor(() => expect(readSpaceText).toHaveBeenCalledTimes(2));
+    await screen.findByTestId("code-editor");
+    fireEvent.click(screen.getByTestId("editor-format-json"));
+    publish("b");
+    expect(screen.getByTestId("revision-notice")).toBeTruthy();
+    expect(readSpaceText).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Загрузить последнюю" }));
+    await waitFor(() => expect(readSpaceText).toHaveBeenCalledTimes(3));
+  });
 
   it("html-page-preview: Открытие HTML-предпросмотра в правой сплит-панели и Встроенный отчёт проверки без модального окна", async () => {
     const mocks = setupHtmlApi();

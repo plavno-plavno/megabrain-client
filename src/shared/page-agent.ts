@@ -28,6 +28,8 @@ export const PagePreviewId = z.string().regex(/^[a-z0-9-]{1,63}$/);
 
 export const PagePreviewBounds = z
   .object({
+    // Physical rightward offset while the stable-width preview slides.
+    slideX: z.number().finite().min(0).max(32_768).optional(),
     x: z.number().finite().min(0).max(32_768),
     y: z.number().finite().min(0).max(32_768),
     width: z.number().finite().min(0).max(32_768),
@@ -44,6 +46,7 @@ export const ArtifactPageMeta = z.object({
   status: ArtifactPageStatus,
   electron: z.string().min(1).max(64),
   reportPath: SpacePath.optional(),
+  revisionOf: SpacePath.optional(),
   kind: z.string().min(1).max(64).optional(),
 });
 export type ArtifactPageMeta = z.infer<typeof ArtifactPageMeta>;
@@ -55,10 +58,10 @@ export type PageProgressStep = (typeof PAGE_PROGRESS_STEPS)[number];
 export const PAGE_PROGRESS_STEP_LABELS: Readonly<Record<PageProgressStep, string>> = {
   analyze: "Анализ",
   plan: "План",
-  generate: "Генерация",
-  behavior: "Поведение",
+  generate: "Сборка",
+  behavior: "Тесты",
   check: "Проверка",
-  visual: "Визуал",
+  visual: "Дизайн",
 };
 
 export const PAGE_STATUS_LABELS: Readonly<Record<ArtifactPageStatus, string>> = {

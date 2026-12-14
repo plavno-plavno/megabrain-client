@@ -1,3 +1,4 @@
+import { LANGUAGES } from "./i18n.js";
 import { z } from "zod";
 import { DocxCreateInput, DocxReadInput, DocxWriteInput } from "./docx.js";
 import { PagePreviewBounds, PagePreviewId, SpacePath } from "./page-agent.js";
@@ -58,17 +59,25 @@ export const MAIN_INVOKE = {
   "settings.testNotification": z.tuple([]),
   /** UI language: from cortex profile, or last known / OS language before sign-in. Changes arrive via the `language` event. */
   "settings.getLanguage": z.tuple([]),
+  "settings.setLanguage": z.tuple([z.enum(LANGUAGES)]),
   /** Open a pending approval request in the approval window. */
   "approval.open": z.tuple([z.object({ requestId: z.string().min(1).max(600) }).strict()]),
   /** Space files (personal or shared): list section, attach file, open, save, delete. */
   "space.list": z.tuple([z.object({ prefix: z.enum(["inbox/", "docs/", "artifacts/"]).optional(), spaceId: SpaceId.optional() }).strict()]),
   "space.attachPick": z.union([
     z.tuple([]),
-    z.tuple([z.object({ spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional() }).strict()]),
+    z.tuple([z.object({ spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional(), originThreadId: ThreadId.optional() }).strict()]),
   ]),
   /** Paths of dropped files: computed by preload from File objects of the drop event; renderer never supplies paths. */
   "space.attachPaths": z.tuple([
-    z.object({ paths: z.array(z.string().min(1).max(4096)).min(1).max(10), spaceId: SpaceId.optional(), streamKey: streamKeySchema.optional() }).strict(),
+    z
+      .object({
+        paths: z.array(z.string().min(1).max(4096)).min(1).max(10),
+        spaceId: SpaceId.optional(),
+        streamKey: streamKeySchema.optional(),
+        originThreadId: ThreadId.optional(),
+      })
+      .strict(),
   ]),
   /** In-memory attachments (screenshots/files from clipboard or drag-and-drop without an on-disk path). */
   "space.attachBuffers": z.tuple([
@@ -87,6 +96,7 @@ export const MAIN_INVOKE = {
           .max(10),
         spaceId: SpaceId.optional(),
         streamKey: streamKeySchema.optional(),
+        originThreadId: ThreadId.optional(),
       })
       .strict(),
   ]),
@@ -94,6 +104,7 @@ export const MAIN_INVOKE = {
   "space.readMarkdown": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readText": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readPreview": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "space.readBlocks": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.writeText": z.tuple([z.object({ path: spacePath, content: z.string().max(2_000_000), spaceId: SpaceId.optional() }).strict()]),
   "conversations.list": z.tuple([]),
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
@@ -183,6 +194,8 @@ export const MAIN_INVOKE = {
   "files.readDocx": z.tuple([DocxReadInput]),
   "files.writeDocx": z.tuple([DocxWriteInput]),
   "files.createDocx": z.tuple([DocxCreateInput]),
+  /** User's renewable weighted token quotas snapshot (`GET /api/v1/me/quotas`). */
+  "quotas.get": z.tuple([]),
 } as const;
 
 /** The approval window receives a separate, even narrower set. */

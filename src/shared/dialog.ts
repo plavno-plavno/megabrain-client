@@ -13,8 +13,10 @@ import {
   type PageProgressReview,
   type PageProgressStep,
 } from "./page-agent";
+import type { ApprovalReason, CitationRef } from "./context.js";
 import type { Artifact } from "./space-files.js";
 import type { MessageAuthor, ThreadMessageEvent } from "./spaces.js";
+import type { QuotaExceededDetail, QuotaExceededEvent } from "./quotas.js";
 
 export type UserMessageStatus = "sending" | "sent" | "failed";
 
@@ -36,6 +38,7 @@ export type DialogItem =
       readonly final: boolean;
       readonly author?: MessageAuthor;
       readonly runId?: string;
+      readonly citations?: readonly CitationRef[];
       readonly ts?: string;
       readonly seq?: number;
     }
@@ -73,10 +76,18 @@ export type DialogItem =
       readonly thumbnail?: string;
       readonly collapsed?: boolean;
       readonly author?: MessageAuthor;
+    }
+  | {
+      readonly kind: "quota_exceeded";
+      readonly id: string;
+      readonly quota: QuotaExceededDetail;
+      readonly message?: string;
+      readonly runId?: string;
     };
 
 export type Approval = Omit<ApprovalRequest, "type" | "cursor"> & {
   readonly outcome?: "approved" | "rejected" | "withdrawn" | "expired";
+  readonly reason?: ApprovalReason;
   readonly spaceId?: string;
   readonly spaceTitle?: string;
   readonly threadId?: string;
@@ -98,6 +109,7 @@ export type DialogEvent =
   | StreamEvent
   | ThreadMessageEvent
   | PageProgressEvent
+  | QuotaExceededEvent
   | StreamSnapshot
   | {
       readonly type: "local.user";
@@ -233,7 +245,8 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
     case "assistant.message": {
       const author = authorOf(e);
       const runId = runIdOf(e);
-      const ext = e as { seq?: number; ts?: string };
+      const ext = e as { seq?: number; ts?: string; citations?: readonly CitationRef[] };
+      const citations = ext.citations?.length ? ext.citations : undefined;
       const hasExact = s.items.some((x) => x.kind === "assistant" && x.id === e.responseId);
       if (!hasExact && runId) {
         const matchIdx = s.items.findLastIndex(
@@ -244,6 +257,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           const prev = s.items[matchIdx] as Extract<DialogItem, { kind: "assistant" }>;
           const copy = [...s.items];
           const nextAuthor = author ?? prev.author;
+          const nextCitations = citations ?? prev.citations;
           copy[matchIdx] = {
             kind: "assistant",
             id: prev.id,
@@ -251,6 +265,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
             final: true,
             ...(nextAuthor ? { author: nextAuthor } : {}),
             runId,
+            ...(nextCitations ? { citations: nextCitations } : {}),
             ...(ext.ts ? { ts: ext.ts } : {}),
             ...(ext.seq ? { seq: ext.seq } : {}),
           };
@@ -263,6 +278,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           const prev = p as Extract<DialogItem, { kind: "assistant" }> | undefined;
           const nextAuthor = author ?? prev?.author;
           const nextRunId = runId ?? prev?.runId;
+          const nextCitations = citations ?? prev?.citations;
           const nextTs = ext.ts ?? prev?.ts;
           const nextSeq = ext.seq ?? prev?.seq;
           return {
@@ -272,6 +288,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
             final: true,
             ...(nextAuthor ? { author: nextAuthor } : {}),
             ...(nextRunId ? { runId: nextRunId } : {}),
+            ...(nextCitations ? { citations: nextCitations } : {}),
             ...(nextTs ? { ts: nextTs } : {}),
             ...(nextSeq ? { seq: nextSeq } : {}),
           };
@@ -399,11 +416,22 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           ...(e.link ? { link: e.link } : {}),
         })),
       };
+    case "quota.exceeded":
+      return {
+        ...s,
+        items: upsert(s.items, "quota_exceeded", e.cursor, () => ({
+          kind: "quota_exceeded",
+          id: e.cursor,
+          quota: e.quota,
+          ...(e.message ? { message: e.message } : {}),
+          ...(e.runId ? { runId: e.runId } : {}),
+        })),
+      };
     case "stream.snapshot": {
       // Snapshot replaces the displayed conversation, pending approvals, and task statuses (spec "Conversation snapshot received").
       const snapExt = e as { lastReadSeq?: number; otherReadWatermark?: number };
       const items: DialogItem[] = e.messages.map((m) => {
-        const ext = m as { attachments?: string[]; author?: MessageAuthor; runId?: string; ts?: string; seq?: number };
+        const ext = m as { attachments?: string[]; author?: MessageAuthor; runId?: string; citations?: readonly CitationRef[]; ts?: string; seq?: number };
         return m.role === "user"
           ? {
               kind: "user",
@@ -422,6 +450,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
               final: true,
               ...(ext.author ? { author: ext.author } : {}),
               ...(ext.runId ? { runId: ext.runId } : {}),
+              ...(ext.citations?.length ? { citations: ext.citations } : {}),
               ...(ext.ts ? { ts: ext.ts } : {}),
               ...(ext.seq ? { seq: ext.seq } : {}),
             };

@@ -5,17 +5,46 @@
  * restores them from the raw message after schema validation.
  */
 import { z } from "zod";
+import {
+  ApprovalReason,
+  CitationRef,
+  CitationsList,
+  ContextAnchor,
+  ContextBlock,
+  ContextBlocksResult,
+  ContextIndexingEvent,
+  contextIndexKey,
+  IndexStatus,
+  isPdfPath,
+  type ContextBlocksResponse,
+  type PreviewAnchor,
+} from "./context.js";
 import { ArtifactDocMeta, isDocxPath, Sha256Hex } from "./docx.js";
 import { ArtifactPageMeta } from "./page-agent.js";
 import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
 
-export { isDocxPath };
+export {
+  ApprovalReason,
+  CitationRef,
+  ContextAnchor,
+  ContextBlock,
+  ContextBlocksResult,
+  ContextIndexingEvent,
+  contextIndexKey,
+  IndexStatus,
+  isDocxPath,
+  isPdfPath,
+  type ContextBlocksResponse,
+  type PreviewAnchor,
+};
 
 export const SpaceFile = z.object({
   path: z.string().min(1).max(1024),
   size: z.number().int().nonnegative(),
   mediaType: z.string().max(200),
   createdAt: z.string().max(40),
+  originThreadId: z.string().min(1).max(200).optional(),
+  indexStatus: IndexStatus.optional(),
   sha256: Sha256Hex.optional(),
   author: z.object({ user: z.string(), agent: z.string().optional(), runId: z.string().optional() }),
 });
@@ -40,6 +69,7 @@ export const FilesReply = z.discriminatedUnion("type", [
   z.object({ type: z.literal("files.written"), requestId, file: SpaceFile }),
   z.object({ type: z.literal("files.download.ready"), requestId, url: z.string().url().max(4096), expiresAt: z.string().max(40) }),
   z.object({ type: z.literal("files.deleted"), requestId, path: z.string().max(1024) }),
+  ContextBlocksResult,
 ]);
 export type FilesReply = z.infer<typeof FilesReply>;
 
@@ -71,6 +101,8 @@ function pickContext(raw: Record<string, unknown>): Record<string, unknown> {
   if (tt.success) extra.threadTitle = tt.data;
   const ib = ShortTitle.safeParse(raw.initiatedBy);
   if (ib.success) extra.initiatedBy = ib.data;
+  const rs = ApprovalReason.safeParse(raw.reason);
+  if (rs.success) extra.reason = rs.data;
   return extra;
 }
 
@@ -104,6 +136,12 @@ export function withExtensions<T extends { type: string }>(parsed: T, raw: unkno
   }
   if (typeof r.otherReadWatermark === "number" && Number.isInteger(r.otherReadWatermark) && r.otherReadWatermark >= 0) {
     out = { ...out, otherReadWatermark: r.otherReadWatermark };
+  }
+
+  if (parsed.type === "assistant.message") {
+    const cit = CitationsList.safeParse(r.citations);
+    if (cit.success && cit.data.length > 0) out = { ...out, citations: cit.data };
+    return out as T;
   }
 
   if (parsed.type === "tool.finished") {
@@ -145,6 +183,8 @@ export function withExtensions<T extends { type: string }>(parsed: T, raw: unkno
         if (rid.success) mExtra.runId = rid.data;
         const ts = ShortTs.safeParse(m.ts);
         if (ts.success) mExtra.ts = ts.data;
+        const cit = CitationsList.safeParse(m.citations);
+        if (cit.success && cit.data.length > 0) mExtra.citations = cit.data;
         if (typeof m.seq === "number" && Number.isInteger(m.seq) && m.seq > 0) mExtra.seq = m.seq;
         if (Object.keys(mExtra).length > 0) msgExt.set(m.id, mExtra);
       }

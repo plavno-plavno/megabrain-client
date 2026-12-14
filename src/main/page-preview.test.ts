@@ -409,6 +409,8 @@ describe("PagePreviewManager (isolated WebContentsView)", () => {
       height: 625,
       visible: true,
     });
+    expect(computeDipBounds({ x: 400, y: 80, width: 600, height: 500, slideX: 320 }, 1.25, { width: 1200, height: 800 }))
+      .toEqual({ x: 900, y: 100, width: 700, height: 625, visible: true });
     expect(computeDipBounds({ x: 400, y: 80, width: 4, height: 500 }, 1, { width: 1200, height: 800 }).visible).toBe(false);
 
     const h = createHarness({ zoom: 1 });

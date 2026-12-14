@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MegabrainApi, SpaceFileView } from "@/lib/api";
@@ -21,10 +21,63 @@ const sampleFiles: SpaceFileView[] = [
   },
 ];
 
+function fileCard(name: string) {
+  return within(screen.getByText(name).closest("li")!);
+}
+
 describe("SpaceFilesPage: совместный режим и роли", () => {
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
+  });
+
+  it("фильтрует по местным календарным дням, включая обе границы диапазона в обратном порядке", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 12));
+    const files = [7, 8, 9, 14].map((day) => ({
+      ...sampleFiles[0]!,
+      path: `inbox/${day}.pdf`,
+      createdAt: new Date(2026, 11, day, day === 8 ? 0 : 23, day === 8 ? 0 : 59).toISOString(),
+      ...(day === 9 ? { originThreadId: "t1" } : {}),
+    }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace: async () => ({ ok: true, value: files }),
+      onEvent: () => () => undefined,
+    };
+    render(<SpaceFilesPage online spaceId="spc_1" />);
+    await screen.findAllByTestId("space-file");
+    const paths = () => screen.getAllByTestId("space-file").map((row) => row.dataset.filePath);
+    fireEvent.click(screen.getByTestId("file-period"));
+    fireEvent.click(screen.getByText("За 7 дней"));
+    expect(paths()).toEqual(["inbox/14.pdf", "inbox/9.pdf", "inbox/8.pdf"]);
+    fireEvent.click(screen.getByTestId("file-period"));
+    const menu = screen.getByTestId("file-period-menu");
+    fireEvent.click(menu.querySelector('[data-day="2026-12-09"]')!);
+    fireEvent.click(menu.querySelector('[data-day="2026-12-08"]')!);
+    expect(paths()).toEqual(["inbox/9.pdf", "inbox/8.pdf"]);
+    fireEvent.click(screen.getByTestId("file-thread"));
+    fireEvent.click(screen.getByText("Без треда"));
+    expect(paths()).toEqual(["inbox/8.pdf"]);
+    fireEvent.click(screen.getByTestId("file-reset"));
+    expect(paths()).toHaveLength(4);
+  });
+
+  it("не показывает запоздавший ответ предыдущей вкладки", async () => {
+    let resolveInbox!: (result: { ok: true; value: SpaceFileView[] }) => void;
+    const inbox = new Promise<{ ok: true; value: SpaceFileView[] }>((resolve) => {
+      resolveInbox = resolve;
+    });
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace: async (prefix) => (prefix === "inbox/" ? inbox : { ok: true as const, value: [sampleFiles[1]!] }),
+      onEvent: () => () => undefined,
+    };
+    render(<SpaceFilesPage online />);
+    expect(screen.queryByTestId("file-thread")).toBeNull();
+    fireEvent.click(screen.getByTestId("space-section-artifacts"));
+    await screen.findByText("summary.md");
+    await act(async () => resolveInbox({ ok: true, value: [sampleFiles[0]!] }));
+    expect(screen.getByTestId("space-file").dataset.filePath).toBe("artifacts/r/summary.md");
   });
 
   it("collaborative-spaces-ui: Отображение автора-пользователя и автора-агента в списке файлов", async () => {
@@ -38,8 +91,8 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     expect(rows).toHaveLength(2);
 
     const userAuthors = screen.getAllByTestId("file-author-user").map((n) => n.textContent);
-    expect(userAuthors[0]).toContain("Иван Петров");
-    expect(userAuthors[1]).toContain("Ольга Смирнова");
+    expect(userAuthors[1]).toContain("Иван Петров");
+    expect(userAuthors[0]).toContain("Ольга Смирнова");
     expect(screen.getByTestId("file-author-agent").textContent).toContain("sales-report");
   });
 
@@ -59,8 +112,7 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     fireEvent.click(screen.getByTestId("space-upload"));
     expect(attachFiles).toHaveBeenCalledWith({ spaceId: "spc_1" });
 
-    const deletes = screen.getAllByTestId("space-delete");
-    fireEvent.click(deletes[0]!);
+    fireEvent.click(fileCard("contract.pdf").getByTestId("space-delete"));
     fireEvent.click(screen.getByTestId("space-delete-yes"));
 
     await waitFor(() => expect(deleteSpaceFile).toHaveBeenCalledWith("inbox/contract.pdf", "spc_1"));
@@ -70,21 +122,39 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
   it("collaborative-spaces-ui: Открытие и сохранение файла совместного пространства", async () => {
     const openSpaceFile = vi.fn(async () => ({ ok: true as const, value: undefined }));
     const saveSpaceFile = vi.fn(async () => ({ ok: true as const, value: true }));
+    const readSpaceBlocks = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        path: "inbox/contract.pdf",
+        mediaType: "application/pdf",
+        totalPages: 1,
+        blocks: [{ blockIndex: 0, parentId: "p1", sectionPath: "Page 1", text: "Договор", anchor: { kind: "pdf" as const, page: 1 } }],
+      },
+    }));
     (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
       listSpace: async () => ({ ok: true, value: sampleFiles }),
       openSpaceFile,
       saveSpaceFile,
+      readSpaceBlocks,
       onEvent: () => () => undefined,
     };
 
     render(<SpaceFilesPage online spaceId="spc_1" spaceRole="viewer" />);
     await screen.findAllByTestId("space-file");
 
-    fireEvent.click(screen.getAllByTestId("space-open")[0]!);
-    fireEvent.click(screen.getAllByTestId("space-save")[0]!);
-
-    expect(openSpaceFile).toHaveBeenCalledWith("inbox/contract.pdf", "spc_1");
+    fireEvent.click(fileCard("contract.pdf").getByTestId("space-save"));
     expect(saveSpaceFile).toHaveBeenCalledWith("inbox/contract.pdf", "spc_1");
+
+    // Stage 1: clicking .pdf opens inline 60% FilePreviewPane, with "Open in system" button in header
+    fireEvent.click(fileCard("contract.pdf").getByTestId("space-open"));
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(readSpaceBlocks).toHaveBeenCalledWith("inbox/contract.pdf", "spc_1");
+    expect(openSpaceFile).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("md-preview-open-external"));
+    expect(openSpaceFile).toHaveBeenCalledWith("inbox/contract.pdf", "spc_1");
   });
 
   it("collaborative-spaces-ui: Режим только чтения в браузере файлов для viewer", async () => {
@@ -102,23 +172,32 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     expect(screen.getAllByTestId("space-save")).toHaveLength(2);
   });
 
-  it("предпросмотр .md файла открывается справа inline без popup-окна, .pdf открывается внешне", async () => {
+  it("предпросмотр .md и .pdf файлов открывается справа inline без popup-окна с кнопкой «Открыть в системе»", async () => {
     const openSpaceFile = vi.fn(async () => ({ ok: true as const, value: undefined }));
     const saveSpaceFile = vi.fn(async () => ({ ok: true as const, value: true }));
     const readSpaceMarkdown = vi.fn(async () => ({ ok: true as const, value: "# Итоги\n\n- Готово **100%**" }));
+    const readSpaceBlocks = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        path: "inbox/contract.pdf",
+        mediaType: "application/pdf",
+        totalPages: 2,
+        blocks: [{ blockIndex: 0, parentId: "p1", sectionPath: "Page 1", text: "Контракт PDF", anchor: { kind: "pdf" as const, page: 1 } }],
+      },
+    }));
     (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
       listSpace: async () => ({ ok: true, value: sampleFiles }),
       openSpaceFile,
       saveSpaceFile,
       readSpaceMarkdown,
+      readSpaceBlocks,
       onEvent: () => () => undefined,
     };
 
     render(<SpaceFilesPage online spaceId="spc_1" spaceRole="viewer" />);
     await screen.findAllByTestId("space-file");
 
-    const openButtons = screen.getAllByTestId("space-open");
-    fireEvent.click(openButtons[1]!);
+    fireEvent.click(fileCard("summary.md").getByTestId("space-open"));
 
     const pane = await screen.findByTestId("file-preview-pane");
     expect(pane.tagName).toBe("ASIDE");
@@ -139,9 +218,14 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("file-preview-pane")).toBeNull());
 
-    fireEvent.click(openButtons[0]!);
+    fireEvent.click(fileCard("contract.pdf").getByTestId("space-open"));
+    const pdfPane = await screen.findByTestId("file-preview-pane");
+    expect(pdfPane.className).toContain("w-[60%]");
+    expect(pdfPane.getAttribute("data-preview-kind")).toBe("pdf");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await screen.findByTestId("pdf-page-text");
+    fireEvent.click(screen.getByTestId("md-preview-open-external"));
     expect(openSpaceFile).toHaveBeenCalledWith("inbox/contract.pdf", "spc_1");
-    expect(screen.queryByTestId("file-preview-pane")).toBeNull();
   });
 
   it.each([
@@ -266,7 +350,7 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
 
     render(<SpaceFilesPage online spaceId="spc_1" spaceRole="editor" />);
     const openButtons = await screen.findAllByTestId("space-open");
-    fireEvent.click(openButtons[0]!);
+    fireEvent.click(openButtons[1]!);
 
     await waitFor(() =>
       expect(openPagePreview).toHaveBeenCalledWith({
@@ -310,12 +394,7 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     await waitFor(() => expect(listSpace).toHaveBeenCalledWith("inbox/", undefined));
 
     // Programmatic targetFile switches section from inbox/ to docs/ WITHOUT resetting previewTarget
-    rerender(
-      <SpaceFilesPage
-        online
-        targetFile={{ nonce: 1, path: "docs/contract.md", section: "docs/", searchQuery: "Ромашка" }}
-      />,
-    );
+    rerender(<SpaceFilesPage online targetFile={{ nonce: 1, path: "docs/contract.md", section: "docs/", searchQuery: "Ромашка" }} />);
 
     await waitFor(() => expect(screen.getByTestId("space-section-docs").getAttribute("aria-selected")).toBe("true"));
     const pane = await screen.findByTestId("file-preview-pane");
@@ -362,12 +441,7 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
       onEvent: () => () => undefined,
     };
 
-    render(
-      <SpaceFilesPage
-        online
-        targetFile={{ nonce: 2, path: "docs/first.md", section: "docs/", searchQuery: "Содержимое" }}
-      />,
-    );
+    render(<SpaceFilesPage online targetFile={{ nonce: 2, path: "docs/first.md", section: "docs/", searchQuery: "Содержимое" }} />);
 
     const split = screen.getByTestId("space-files-split");
     expect(split.className).toContain("flex");
@@ -378,7 +452,7 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     // Left file list remains visible and interactive: clicking second file switches preview
     const openBtns = await screen.findAllByTestId("space-open");
     expect(openBtns).toHaveLength(2);
-    fireEvent.click(openBtns[1]!);
+    fireEvent.click(openBtns[0]!);
     await waitFor(() => expect(screen.getByTestId("md-preview-title").textContent).toBe("second.md"));
 
     // Closing preview removes right split pane and restores left pane to full flex-1 width

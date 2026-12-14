@@ -87,7 +87,10 @@ describe("Оформление рабочего пространства", () =>
       expect(button.querySelector("svg")).toBeTruthy();
       expect(button.textContent).toBe("");
     }
+    expect(screen.queryByTestId("theme-toggle")).toBeNull();
+    fireEvent.click(screen.getByTestId("user-settings"));
     fireEvent.click(screen.getByRole("button", { name: "Светлая тема" }));
+    fireEvent.keyDown(window, { key: "Escape" });
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(screen.getByTestId("input")).toBe(input);
     expect(input.value).toBe("Проверить цифры");
@@ -103,6 +106,7 @@ describe("Оформление рабочего пространства", () =>
     fireEvent.click(screen.getByTestId("nav-spaces"));
     expect(screen.getByTestId("sidebar-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("spaces-nav").closest("[hidden]")).toBeNull();
+    fireEvent.click(screen.getByTestId("user-settings"));
     fireEvent.click(screen.getByRole("button", { name: "Тёмная тема" }));
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });

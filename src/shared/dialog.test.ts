@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyDialogEvent, emptyDialog, pendingApprovals, type DialogEvent, type DialogState } from "./dialog.js";
+import { withExtensions } from "./space-files.js";
 
 const run = (events: DialogEvent[], s: DialogState = emptyDialog()) => events.reduce(applyDialogEvent, s);
 const textOf = (s: DialogState, id: string) => (s.items.find((x) => x.kind === "assistant" && x.id === id) as { text: string } | undefined)?.text;
@@ -255,5 +256,91 @@ describe("модель диалога", () => {
       collapsed: false,
       message: "Превышен лимит времени сборки",
     });
+  });
+
+  it("quota-indicator-ui: quota.exceeded добавляет структурированную карточку в ленту без дублей", () => {
+    const quota = {
+      scope: "department" as const,
+      window: "weekly" as const,
+      limit: 5_000_000,
+      used: 5_000_000,
+      remaining: 0,
+      resetsAt: "2026-12-14T00:00:00.000Z",
+      departmentName: "Отдел продаж",
+    };
+    const ev: DialogEvent = {
+      type: "quota.exceeded",
+      cursor: "q-1",
+      runId: "run/acme/42",
+      quota,
+      message: "Исчерпан бюджет отдела",
+    };
+    const s = run([ev, ev]);
+    expect(s.items).toHaveLength(1);
+    expect(s.items[0]).toEqual({
+      kind: "quota_exceeded",
+      id: "q-1",
+      runId: "run/acme/42",
+      quota,
+      message: "Исчерпан бюджет отдела",
+    });
+  });
+
+  it("space-context-ui: сохраняет citations на assistant.message / stream.snapshot и reason=untrusted_context на approval.request", () => {
+    const cit = {
+      index: 1,
+      citationId: "c1",
+      sourceId: "docs/reglament.pdf",
+      scope: "shared:spc_1",
+      spaceId: "spc_1",
+      filePath: "docs/reglament.pdf",
+      title: "reglament.pdf",
+      snippet: "Скидка свыше 5% требует акцепта CFO",
+      anchor: { kind: "pdf" as const, page: 4, quote: "акцепта CFO" },
+    };
+
+    const parsedMsg = withExtensions(
+      { type: "assistant.message", cursor: "c1", responseId: "r-cit", text: "Скидка 7% требует акцепта [1]" },
+      { type: "assistant.message", cursor: "c1", responseId: "r-cit", text: "Скидка 7% требует акцепта [1]", citations: [cit] },
+    ) as DialogEvent;
+    const parsedApp = withExtensions(
+      { type: "approval.request", cursor: "c2", requestId: "req-u1", tool: "mcp_mail_send", args: { to: "ext@test" }, runId: "run/1", scope: "call" as const },
+      {
+        type: "approval.request",
+        cursor: "c2",
+        requestId: "req-u1",
+        tool: "mcp_mail_send",
+        args: { to: "ext@test" },
+        runId: "run/1",
+        scope: "call",
+        reason: "untrusted_context",
+      },
+    ) as DialogEvent;
+
+    const s = run([parsedMsg, parsedApp]);
+    const assistant = s.items.find((x) => x.kind === "assistant" && x.id === "r-cit");
+    expect(assistant && assistant.kind === "assistant" ? assistant.citations : undefined).toEqual([cit]);
+    expect(s.approvals["req-u1"]?.reason).toBe("untrusted_context");
+
+    const parsedSnap = withExtensions(
+      {
+        type: "stream.snapshot",
+        cursor: "c3",
+        messages: [{ role: "assistant" as const, id: "m-1", text: "Ответ [1]" }],
+        pendingApprovals: [{ requestId: "req-u2", tool: "mcp_mail_send", args: {}, runId: "run/2", scope: "call" as const }],
+        tasks: [],
+      },
+      {
+        type: "stream.snapshot",
+        cursor: "c3",
+        messages: [{ role: "assistant", id: "m-1", text: "Ответ [1]", citations: [cit] }],
+        pendingApprovals: [{ requestId: "req-u2", tool: "mcp_mail_send", args: {}, runId: "run/2", scope: "call", reason: "untrusted_context" }],
+        tasks: [],
+      },
+    ) as DialogEvent;
+    const snapState = run([parsedSnap]);
+    const snapAssistant = snapState.items.find((x) => x.kind === "assistant" && x.id === "m-1");
+    expect(snapAssistant && snapAssistant.kind === "assistant" ? snapAssistant.citations : undefined).toEqual([cit]);
+    expect(snapState.approvals["req-u2"]?.reason).toBe("untrusted_context");
   });
 });

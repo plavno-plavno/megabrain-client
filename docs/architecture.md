@@ -33,6 +33,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `openSpaceFile` | `space.open` | Скачать файл пространства во временный каталог и открыть; исполняемые типы только сохраняются |
 | `readSpaceMarkdown` | `space.readMarkdown` | Скачать и декодировать Markdown-файл (`.md`) пространства для предпросмотра в приложении |
 | `readSpacePreview` | `space.readPreview` | Показать справа растровое изображение или текст из PDF, DOCX или XLSX. Файлы до 10 МБ, только чтение. Исполнитель извлекает текст, после чего клиент удаляет временную копию |
+| `readSpaceBlocks` | `space.readBlocks` | Получить постраничные структурные блоки документа (PDF) для встроенного предпросмотра с цитатами без кэширования на диск |
 | `readSpaceText` | `space.readText` | Скачать и декодировать текстовый или кодовый файл пространства для редактора и предпросмотра |
 | `writeSpaceText` | `space.writeText` | Сохранить изменённый текстовый или кодовый файл в пространство новой версией |
 | `saveSpaceFile` | `space.save` | Сохранить файл пространства в место, выбранное в системном диалоге |
@@ -72,6 +73,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `confirmPhone` | `settings.confirmPhone` | Подтвердить номер кодом |
 | `removePhone` | `settings.removePhone` | Удалить номер |
 | `requestTestNotification` | `settings.testNotification` | Пробное уведомление по настроенному каналу |
+| `setLanguage` | `settings.setLanguage` | Сохраняет язык пользователя через `PUT /api/v1/me/settings`. После подтверждения Cortex обновляет окна клиента. |
 | `getLanguage` | `settings.getLanguage` | Язык интерфейса `{language, rtl}`: из профиля cortex, до входа — последний известный или язык ОС; смена приходит событием `language` |
 | `openApproval` | `approval.open` | Показать ожидающий запрос согласования в окне согласования |
 | `openLink` | `link.open` | Открыть ссылку из диалога во внешнем браузере (только `http`/`https`) |
@@ -90,6 +92,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `readDocx` | `files.readDocx` | Скачать `.docx` в main (до 10 МБ с защитой от ZIP-бомб) и разобрать в Zod-валидированный `DocBlueprint` v1 (`lossless` / `imported`) |
 | `writeDocx` | `files.writeDocx` | Скомпилировать `DocBlueprint` v1 в `.docx` в main (до 10 МБ) и сохранить через `files.write` (`encoding: "base64"`, опциональный `expectedSha256`) |
 | `createDocx` | `files.createDocx` | Создать новый документ Word `docs/<safe-slug>.docx` по стартовому шаблону в main и вернуть `DocBlueprint` и `sha256` |
+| `getQuotas` | `quotas.get` | Получить снимок возобновляемых квот токенов пользователя из Cortex (`GET /api/v1/me/quotas`) |
 | `onEvent` | `ui.event` (main → renderer) | Подписка на события диалога и состояния |
 
 ### window.megabrainApproval (только окно согласования)

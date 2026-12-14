@@ -1,7 +1,9 @@
 /** Events from main to renderer and UI state. Tokens and opened folder paths outside the folders screen are omitted here. */
+import type { ApprovalReason, IndexStatus } from "./context.js";
 import type { DialogEvent, DialogState } from "./dialog.js";
 import type { Language } from "./i18n.js";
 import type { PagePreviewState } from "./page-agent.js";
+import type { QuotaExceededDetail } from "./quotas.js";
 import type {
   SpaceRole,
   SpaceUnreadSummary,
@@ -36,7 +38,7 @@ export type UiEvent =
   | { readonly kind: "spaces.updated"; readonly spaceId?: string; readonly reason?: string }
   | { readonly kind: "space.revoked"; readonly spaceId: string; readonly reason: "member_removed" | "role_changed" | "archived" | "forbidden"; readonly role?: SpaceRole }
   | { readonly kind: "roots"; readonly roots: readonly RootView[]; readonly filesEnabled: boolean }
-  | { readonly kind: "error"; readonly code: string; readonly message: string }
+  | { readonly kind: "error"; readonly code: string; readonly message: string; readonly quota?: QuotaExceededDetail }
   | { readonly kind: "language"; readonly language: Language; readonly rtl: boolean }
   | { readonly kind: "unread.snapshot"; readonly spaces: readonly SpaceUnreadSummary[] }
   | { readonly kind: "thread.activity"; readonly event: ThreadActivityEvent }
@@ -44,6 +46,7 @@ export type UiEvent =
   | { readonly kind: "navigate"; readonly spaceId: string; readonly threadId?: string; readonly focusMessageId?: string }
   | { readonly kind: "pagePreview.state"; readonly previewId: string; readonly state: PagePreviewState; readonly reason?: string }
   | { readonly kind: "pagePreview.escape"; readonly previewId: string }
+  | { readonly kind: "context.indexing"; readonly spaceId?: string; readonly path: string; readonly status: IndexStatus; readonly error?: string }
   | { readonly kind: "shortcut.search" }
   | AttachmentEvent;
 
@@ -91,6 +94,8 @@ export type ApprovalView =
       readonly args: string;
       readonly scope: "call" | "session";
       readonly runId: string;
+      /** Reason why approval was triggered (`untrusted_context` shows a Space-document warning banner). */
+      readonly reason?: ApprovalReason;
       /** Agent that requested the call (ID and version). */
       readonly agent?: string;
       readonly spaceId?: string;

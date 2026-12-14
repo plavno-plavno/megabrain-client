@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDown, Bot, History } from "lucide-react";
 import { displaySpaceMemberName, resolveSpaceMember, type SpaceMemberView } from "../../src/shared/spaces";
-import type { SearchContextResult, SearchFileSection } from "@/lib/api";
+import type { CitationRef, SearchContextResult, SearchFileSection } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { Markdown } from "@/lib/markdown";
+import { CitationList, Markdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
@@ -125,12 +125,14 @@ export function HistoricalContextView({
   state,
   members,
   openLink,
+  onOpenCitation,
   onReturn,
   focusNonce,
 }: {
   state: HistoricalContextState;
   members?: readonly SpaceMemberView[];
   openLink: (url: string) => void;
+  onOpenCitation?: (citation: CitationRef) => void;
   onReturn: () => void;
   focusNonce: number;
 }) {
@@ -234,7 +236,8 @@ export function HistoricalContextView({
                       {timeLabel ? <span className="ms-auto text-[11px]">{timeLabel}</span> : null}
                     </div>
                   ) : null}
-                  <Markdown text={m.text} openLink={openLink} />
+                  <Markdown text={m.text} openLink={openLink} citations={m.citations} onOpenCitation={onOpenCitation} />
+                  <CitationList citations={m.citations} onOpenCitation={onOpenCitation} />
                 </div>
               </div>
             );

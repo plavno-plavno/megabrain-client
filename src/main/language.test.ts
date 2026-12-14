@@ -9,6 +9,14 @@ import { LanguageService } from "./language.js";
 const file = () => join(mkdtempSync(join(tmpdir(), "mb-lang-")), "language.json");
 
 describe("Язык интерфейса: выбор в main", () => {
+  it("поздний ответ профиля не откатывает новый выбор пользователя", async () => {
+    const s = new LanguageService({ file: file(), osLocale: () => "ru", fetchProfile: async () => "en" });
+    const previous = s.refresh();
+    s.set("ar");
+    await previous;
+    expect(s.view()).toEqual({ language: "ar", rtl: true });
+  });
+
   it("до входа: последний известный язык, иначе язык ОС, иначе русский", () => {
     const f = file();
     expect(new LanguageService({ file: f, osLocale: () => "de-DE", fetchProfile: () => undefined }).language).toBe("de");

@@ -82,8 +82,14 @@ test("conversation: Инструмент выполняется; conversation: �
   gw.publish(USER, { type: "assistant.message", responseId: "r1", text: "Остаток: **140** шт." });
   await expect(a).toHaveAttribute("data-final", "true");
   await expect(a).toHaveText("Остаток: 140 шт.");
-  await expect(t.page.getByTestId("tool").nth(0)).toHaveAttribute("data-outcome", "ok");
-  await expect(t.page.getByTestId("tool").nth(1)).toHaveAttribute("data-outcome", "failed");
+  const group = t.page.getByTestId("tool").filter({ hasText: "Остатки на складе" });
+  await expect(group).toHaveAttribute("data-outcome", "failed");
+  await group.click();
+  const steps = t.page.getByTestId("tool-details").getByTestId("tool-step");
+  await expect(steps).toHaveCount(2);
+  await expect(steps.filter({ hasText: "erp.stock" })).toHaveAttribute("data-outcome", "ok");
+  await expect(steps.filter({ hasText: "erp.price" })).toHaveAttribute("data-outcome", "failed");
+  await group.click();
 });
 
 test("conversation: Пользователь отменяет задачу; conversation: Задача фермы завершилась — задача, её статус и отмена по кнопке — task.cancel", async () => {

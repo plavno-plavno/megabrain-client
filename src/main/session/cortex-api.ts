@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UserQuotaSnapshot } from "../../shared/quotas.js";
 import {
   SpaceDirectory,
   SpaceRole,
@@ -157,8 +158,24 @@ export class CortexApi {
   }
 
   /** UI language from the user profile (translations live on the client; cortex stores the code). */
+  setLanguage(token: string, language: string) {
+    return this.call("/api/v1/me/settings", {
+      method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ language }),
+    }, UserSettings);
+  }
+
   getSettings(token: string) {
     return this.call("/api/v1/me/settings", { method: "GET", headers: { authorization: `Bearer ${token}` } }, UserSettings);
+  }
+
+  /** Renewable weighted token quotas snapshot; returns `null` when Cortex does not expose `/api/v1/me/quotas` (HTTP 404). */
+  async getQuotas(token: string): Promise<UserQuotaSnapshot | null> {
+    try {
+      return await this.call("/api/v1/me/quotas", { method: "GET", headers: { authorization: `Bearer ${token}` } }, UserQuotaSnapshot);
+    } catch (e) {
+      if (e instanceof CortexError && e.status === 404) return null;
+      throw e;
+    }
   }
 
   requestTestNotification(token: string) {
@@ -276,6 +293,9 @@ const CortexSpaceCard = z.object({
     .array(
       z.object({
         userId: z.union([z.number(), z.string()]),
+        departmentId: z.number().int().positive().nullable().optional(),
+        departmentName: z.string().nullable().optional(),
+        departmentPath: z.string().nullable().optional(),
         ref: z.string().optional(),
         email: z.string().optional(),
         name: z.string().nullable().optional(),
@@ -315,6 +335,9 @@ const CortexSpaceMutation = z.union([CortexSpaceCard, z.record(z.string(), z.unk
 function toSpaceDetails(r: z.infer<typeof CortexSpaceCard>): SpaceDetails {
   const members: SpaceMemberView[] = r.members.map((m) => ({
     userId: m.ref ?? String(m.userId),
+    departmentId: m.departmentId,
+    departmentName: m.departmentName,
+    departmentPath: m.departmentPath,
     ...(m.ref ? { ref: m.ref } : {}),
     ...(m.email ? { email: m.email } : {}),
     name: m.name ?? m.email ?? m.ref ?? String(m.userId),

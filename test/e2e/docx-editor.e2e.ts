@@ -191,9 +191,12 @@ test("e2e: Word-артефакт в личном диалоге — 60% спли
   await expect(pane).toHaveAttribute("data-docx-editor", "true");
   await expect(t.page.getByTestId("docx-sheet")).toBeVisible();
 
+  await expect(t.page.getByTestId("docx-outline")).toHaveCount(0);
+
   // Strictly inline 60% split view: no modal dialogs or fixed inset-0 overlays
   await expect(t.page.locator('[role="dialog"]')).toHaveCount(0);
   await expect(t.page.locator(".fixed.inset-0")).toHaveCount(0);
+  await expect(t.page.locator(".preview-surface")).toHaveAttribute("data-phase", "open");
   const paneBox = (await pane.boundingBox())!;
   const leftBox = (await dialogMain.boundingBox())!;
   const totalWidth = paneBox.width + leftBox.width;
@@ -210,6 +213,16 @@ test("e2e: Word-артефакт в личном диалоге — 60% спли
   await expect(t.page.getByTestId("md-preview-path")).toHaveText("docs/summary.docx");
   await expect(t.page.getByTestId("docx-save-status")).toBeVisible();
   expect(gw.getFile("docs/summary.docx")).toBeDefined();
+
+  const updated = createBlueprintFromTemplate("report", "После правки агента");
+  const changed = await compileDocx({ ...updated, headerFooter: { ...updated.headerFooter, headerText: "Редакция агента" } });
+  gw.putFile("docs/summary.docx", changed.bytes);
+  gw.publishExtended(USER, {
+    type: "tool.finished", toolCallId: "tc-docx-edit", tool: "doc.edit@1", outcome: "ok",
+    artifact: { path: "docs/summary.docx", title: "После правки агента",
+      mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  });
+  await expect(t.page.getByTestId("docx-header-input")).toHaveValue("Редакция агента");
 
   // Close restores left pane width
   await t.page.getByTestId("md-preview-close").click();

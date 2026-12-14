@@ -4,7 +4,18 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { AtSign, Bell, BellOff, Bot, FolderKanban, MessageSquare, Plus, Trash2, Users } from "lucide-react";
 import { emptyDialog } from "../../src/shared/dialog";
 import { computeOtherReadWatermark, spaceStreamKey, type ThreadNotifyMode } from "../../src/shared/spaces";
-import { api, type AttachmentEvent, type DialogState, type SpaceDetails, type SpaceRole, type ThreadSummary } from "@/lib/api";
+import {
+  api,
+  type AttachmentEvent,
+  type CitationRef,
+  type DialogState,
+  type IndexStatus,
+  type QuotaExceededDetail,
+  type SpaceDetails,
+  type SpaceRole,
+  type SpaceSummary,
+  type ThreadSummary,
+} from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { SpaceFilesPage } from "@/components/space-files";
@@ -39,6 +50,8 @@ export interface SpaceThreadNavTarget {
 /** Workspace for the selected shared space: threads, files, agent/MCP registry, members. */
 export function SpaceWorkspace({
   compact = false,
+  spaces,
+  onSelectSpace,
   spaceId,
   online,
   dialogs,
@@ -52,8 +65,15 @@ export function SpaceWorkspace({
   onThreadLoaded,
   onRemoveAttachment,
   onSent,
+  indexStatusByKey,
+  onNavigateCitation,
+  quotaBlockedBy = null,
+  quotaChecking = false,
+  onCheckQuota,
 }: {
   compact?: boolean;
+  spaces?: readonly SpaceSummary[];
+  onSelectSpace?: (id: string) => void;
   spaceId: string;
   online: boolean;
   dialogs: Readonly<Record<string, DialogState>>;
@@ -67,8 +87,14 @@ export function SpaceWorkspace({
   onThreadLoaded: (streamKey: string, dialog: DialogState) => void;
   onRemoveAttachment: (id: string) => void;
   onSent: (streamKey: string) => void;
+  indexStatusByKey?: Readonly<Record<string, IndexStatus>>;
+  onNavigateCitation?: (citation: CitationRef) => void;
+  quotaBlockedBy?: QuotaExceededDetail | null;
+  quotaChecking?: boolean;
+  onCheckQuota?: () => void;
 }) {
   const t = useT();
+  const [focusUserId, setFocusUserId] = useState<string>();
   const [tab, setTab] = useState<SpaceTab>("threads");
   const [space, setSpace] = useState<SpaceDetails | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -118,6 +144,7 @@ export function SpaceWorkspace({
   }, [spaceId, t]);
 
   useEffect(() => {
+    setFocusUserId(undefined);
     setActiveThreadId(null);
     setLoadedStreamKey(null);
     setThreads([]);
@@ -363,7 +390,7 @@ export function SpaceWorkspace({
             role="tab"
             aria-selected={tab === "members"}
             data-testid="space-tab-members"
-            onClick={() => setTab("members")}
+            onClick={() => { setFocusUserId(undefined); setTab("members"); }}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
               tab === "members" ? "bg-primary text-primary-foreground" : "text-foreground dark:text-foreground/70 hover:bg-accent hover:text-foreground",
@@ -575,6 +602,15 @@ export function SpaceWorkspace({
                     )
                   }
                   members={space.members}
+                  threads={threads}
+                  spaces={spaces}
+                  onOpenReference={(ref) => {
+                    if (ref.kind === "user") {
+                      setFocusUserId(ref.id);
+                      setTab("members");
+                    } else if (ref.kind === "thread") setActiveThreadId(ref.id);
+                    else if (ref.kind === "space") onSelectSpace?.(ref.id);
+                  }}
                   agents={space.agents}
                   dialog={currentDialog}
                   attachments={attachments}
@@ -584,6 +620,11 @@ export function SpaceWorkspace({
                   threadLoaded={currentStreamKey !== null && loadedStreamKey === currentStreamKey}
                   onRemoveAttachment={onRemoveAttachment}
                   onSent={onSent}
+                  indexStatusByKey={indexStatusByKey}
+                  onNavigateCitation={onNavigateCitation}
+                  quotaBlockedBy={quotaBlockedBy}
+                  quotaChecking={quotaChecking}
+                  onCheckQuota={onCheckQuota}
                 />
               ) : (
                 <div className="grid h-full place-items-center p-6 text-sm text-muted-foreground" data-testid="thread-unselected">
@@ -596,11 +637,14 @@ export function SpaceWorkspace({
 
         {tab === "files" ? (
           <SpaceFilesPage
+            key={spaceId}
+            threads={threads}
             online={online}
             spaceId={spaceId}
             spaceRole={space.role}
             members={space.members}
             targetFile={targetFile}
+            indexStatusByKey={indexStatusByKey}
             onReviseWithAgent={
               space.role !== "viewer"
                 ? (docPath) => {
@@ -613,7 +657,7 @@ export function SpaceWorkspace({
           />
         ) : null}
         {tab === "roster" ? <SpaceRosterPage spaceId={spaceId} agents={space.agents} connections={space.connections} /> : null}
-        {tab === "members" ? <SpaceMembersPage spaceId={spaceId} role={space.role} members={space.members} onUpdated={setSpace} /> : null}
+        {tab === "members" ? <SpaceMembersPage key={spaceId} focusUserId={focusUserId} spaceId={spaceId} role={space.role} members={space.members} onUpdated={setSpace} /> : null}
       </div>
     </div>
   );

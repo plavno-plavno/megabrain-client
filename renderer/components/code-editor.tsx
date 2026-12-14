@@ -207,6 +207,7 @@ export function CodeEditor({
   readOnly = false,
   largeFile = false,
   highlightQuery,
+  jumpToLine,
   onChange,
   onSave,
   className,
@@ -216,6 +217,7 @@ export function CodeEditor({
   readOnly?: boolean;
   largeFile?: boolean;
   highlightQuery?: string;
+  jumpToLine?: number;
   onChange?: (next: string) => void;
   onSave?: () => void;
   className?: string;
@@ -335,6 +337,18 @@ export function CodeEditor({
     }
   }, [highlightQuery, value, path]);
 
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !jumpToLine || !Number.isFinite(jumpToLine) || jumpToLine < 1) return;
+    const totalLines = view.state.doc.lines;
+    const targetLine = Math.min(Math.max(1, Math.trunc(jumpToLine)), totalLines);
+    const line = view.state.doc.line(targetLine);
+    view.dispatch({
+      selection: { anchor: line.from, head: line.to },
+      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    });
+  }, [jumpToLine, value, path]);
+
   return (
     <div
       ref={hostRef}
@@ -343,6 +357,7 @@ export function CodeEditor({
       data-readonly={String(readOnly)}
       data-light-mode={String(lightReadOnly)}
       data-highlight-query={highlightQuery?.trim() ?? ""}
+      data-jump-line={jumpToLine ? String(jumpToLine) : ""}
       className={className ?? "h-full min-h-0 w-full"}
     />
   );

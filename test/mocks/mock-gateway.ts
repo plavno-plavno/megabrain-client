@@ -12,6 +12,7 @@ import { generate } from "selfsigned";
 import { WebSocketServer, type WebSocket } from "ws";
 import { parseClientMessage, ServerMessage, type ClientMessage, type DeviceCall, type StreamEvent, type StreamEventDraft, type StreamSnapshot } from "@megabrain/contracts";
 import type { ShownMessage } from "../../src/shared/conversations.js";
+import { QuotaErrorMessage, QuotaExceededEvent, type QuotaExceededDetail } from "../../src/shared/quotas.js";
 import type { SearchContextMessage, SearchHit, SearchHitKind, SearchTotalByCategory } from "../../src/shared/search.js";
 import type { SpaceFile } from "../../src/shared/space-files.js";
 
@@ -101,6 +102,14 @@ export interface MockGateway {
   setThreadRetainFrom(spaceId: string, threadId: string, cursorIndex: number, snapshot: Record<string, unknown>): void;
   /** Send a raw message to all connections of the user. */
   sendToUser(userId: string, payload: Record<string, unknown>): void;
+  /** Publish a `quota.exceeded` stream event to personal chat or a Space thread. */
+  publishQuotaExceeded(
+    userId: string,
+    quota: QuotaExceededDetail,
+    opts?: { runId?: string; message?: string; spaceId?: string; threadId?: string },
+  ): Record<string, unknown>;
+  /** Send an immediate gateway `error { code: "quota_exceeded", quota }` frame to the user. */
+  sendQuotaError(userId: string, quota: QuotaExceededDetail, opts?: { message?: string; ref?: string }): void;
   /** Targeted command to a device. */
   deviceCall(deviceId: string, call: Omit<DeviceCall, "type">): boolean;
   /** Drop all connections (without a close code, simulating a network failure). */
@@ -229,6 +238,7 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
       t === "artifacts.pin" ||
       t === "search.query" ||
       t === "search.context" ||
+      t === "context.blocks" ||
       (typeof t === "string" && (t.startsWith("files.") || t.startsWith("conversations.")))
     ) {
       return true;
@@ -587,6 +597,30 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
     },
     sendToUser(userId, payload) {
       for (const c of conns) if (c.session.userId === userId) sendRaw(c.ws, payload);
+    },
+    publishQuotaExceeded(userId, quota, qOpts) {
+      const draft: Record<string, unknown> = {
+        type: "quota.exceeded",
+        quota,
+        ...(qOpts?.runId ? { runId: qOpts.runId } : {}),
+        ...(qOpts?.message ? { message: qOpts.message } : {}),
+      };
+      const out =
+        qOpts?.spaceId && qOpts?.threadId
+          ? mock.publishThread(qOpts.spaceId, qOpts.threadId, draft)
+          : mock.publishExtended(userId, draft);
+      QuotaExceededEvent.parse(out);
+      return out;
+    },
+    sendQuotaError(userId, quota, qOpts) {
+      const frame = QuotaErrorMessage.parse({
+        type: "error",
+        code: "quota_exceeded",
+        message: qOpts?.message ?? "Quota exceeded",
+        ...(qOpts?.ref ? { ref: qOpts.ref } : {}),
+        quota,
+      });
+      mock.sendToUser(userId, frame);
     },
     deviceCall(deviceId, call) {
       let sent = false;

@@ -141,4 +141,50 @@ describe("Переводы интерфейса", () => {
       }
     }
   });
+
+  it("quota-indicator-ui: Полный словарь переводов и RTL-раскладка", async () => {
+    const dir = join(process.cwd(), "renderer/lib/i18n");
+    const keysObj = JSON.parse(readFileSync(join(dir, "keys.json"), "utf8")) as Record<string, string>;
+    const allKeys = Object.keys(keysObj);
+    const quotaKeys = [
+      "Квота",
+      "Квота токенов",
+      "Квота токенов: {percent}%",
+      "Сессионное окно",
+      "Сессионное окно ({h} ч)",
+      "Недельный лимит",
+      "Бюджет отдела «{name}»",
+      "Лимит организации",
+      "Отсчёт с первого запроса",
+      "Сброс: {time}",
+      "Исчерпана ваша квота токенов",
+      "Исчерпан бюджет отдела «{name}»",
+      "Исчерпан общий лимит организации",
+      "Отправка доступна после {time}",
+      "Проверить статус",
+    ];
+    for (const qk of quotaKeys) expect(allKeys).toContain(qk);
+
+    const vars = (s: string) =>
+      [...s.matchAll(/\{(\w+)\}/g)]
+        .map((m) => m[1])
+        .sort()
+        .join(",");
+
+    for (const lang of ["en", "de", "es", "sv", "fi", "pl", "ar", "ur"] as const) {
+      const dict = JSON.parse(readFileSync(join(dir, `${lang}.json`), "utf8")) as Record<string, string>;
+      for (const qk of quotaKeys) {
+        expect(dict[qk], `missing quota key "${qk}" in ${lang}.json`).toBeTruthy();
+        expect(vars(dict[qk]!), `mismatched placeholders for "${qk}" in ${lang}.json`).toBe(vars(qk));
+      }
+    }
+
+    render(
+      <I18nProvider lang="ur">
+        <Probe />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("probe").dataset.lang).toBe("ur"));
+    expect(document.documentElement.dir).toBe("rtl");
+  });
 });

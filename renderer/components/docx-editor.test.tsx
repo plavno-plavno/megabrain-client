@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildCsp } from "../../src/main/csp";
 import { DocBlueprint, type DocxReadResult, type DocxWriteResult } from "../../src/shared/docx";
-import type { MegabrainApi } from "@/lib/api";
+import type { MegabrainApi, UiEvent } from "@/lib/api";
 import { I18nProvider } from "@/lib/i18n";
 import { DocxEditorPane } from "./docx-editor";
 import { PagePreviewOcclusionProvider, usePagePreviewOcclude } from "./page-preview-occlusion";
@@ -75,6 +75,30 @@ describe("DocxEditorPane: встроенный редактор Word в 60% сп
     cleanup();
     vi.restoreAllMocks();
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
+  });
+
+  it("обновляет Word после doc.edit и показывает конфликт при локальных изменениях", async () => {
+    const readDocx = vi.fn(async () => ({ ok: true as const, value: makeReadResult() }));
+    let emit!: (event: UiEvent) => void;
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      readDocx, onEvent: (listener) => { emit = listener; return () => undefined; },
+    };
+    const publish = (id: string) => act(() => emit({ kind: "dialog", event: {
+      type: "tool.finished", cursor: "c1", tool: "doc.edit@1", toolCallId: id, outcome: "ok",
+      artifact: { path: "docs/report.docx", title: "Report", mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+    } } as UiEvent));
+    render(<DocxEditorPane path="docs/report.docx" onClose={vi.fn()} />);
+    await screen.findByTestId("docx-sheet");
+    publish("word-1");
+    await waitFor(() => expect(readDocx).toHaveBeenCalledTimes(2));
+    await screen.findByTestId("docx-sheet");
+    fireEvent.click(screen.getByTestId("docx-page-setup-toggle"));
+    fireEvent.change(screen.getByTestId("docx-page-size"), { target: { value: "Letter" } });
+    await screen.findByTestId("docx-dirty-badge");
+    publish("word-2");
+    expect(screen.getByTestId("docx-conflict-reload")).toBeTruthy();
+    expect(readDocx).toHaveBeenCalledTimes(2);
+    expect((screen.getByTestId("docx-page-size") as HTMLSelectElement).value).toBe("Letter");
   });
 
   it("docx-editor-ui: Отсутствие модальных окон и восстановление ширины левой панели при закрытии", async () => {
@@ -222,7 +246,8 @@ describe("DocxEditorPane: встроенный редактор Word в 60% сп
     render(<DocxEditorPane path="docs/report.docx" onClose={vi.fn()} />);
     await screen.findByTestId("docx-sheet");
 
-    // Outline auto-opens for >= 2 headings and lists H1-H3
+    expect(screen.queryByTestId("docx-outline")).toBeNull();
+    fireEvent.click(screen.getByTestId("docx-outline-toggle"));
     const items = screen.getAllByTestId("docx-outline-item");
     expect(items.map((x) => x.textContent)).toEqual(["Введение", "Финансовые итоги", "Детализация"]);
 
@@ -595,6 +620,7 @@ describe("DocxEditorPane: встроенный редактор Word в 60% сп
     expect(pane.className).toContain("border-s");
     expect(screen.getByTestId("docx-header-input").getAttribute("dir")).toBe("auto");
     expect(screen.getByTestId("docx-footer-input").getAttribute("dir")).toBe("auto");
+    fireEvent.click(screen.getByTestId("docx-outline-toggle"));
     expect(screen.getByTestId("docx-outline").className).toContain("border-e");
     document.documentElement.dir = "ltr";
   });

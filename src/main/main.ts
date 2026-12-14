@@ -22,6 +22,7 @@ import type { DocBlueprint, DocTemplateId } from "../shared/docx.js";
 import type { SearchContextInput, SearchQueryInput } from "../shared/search.js";
 import { Conversations, ConversationsError } from "./conversations.js";
 import { tr } from "./i18n.js";
+import { type Language } from "../shared/i18n.js";
 import { LanguageService } from "./language.js";
 import { fileCursorStore } from "./gateway/cursor-store.js";
 import { RootsManager } from "./roots.js";
@@ -450,24 +451,26 @@ handle("space.list", (a) => {
   return fileResult(() => spaceFiles.list(m.prefix, m.spaceId));
 });
 handle("space.attachPick", (a) => {
-  const opt = Array.isArray(a) && a.length > 0 ? first<{ spaceId?: string; streamKey?: string }>(a) : undefined;
+  const opt = Array.isArray(a) && a.length > 0 ? first<{ spaceId?: string; streamKey?: string; originThreadId?: string }>(a) : undefined;
   logAttach(`[attach] ipc space.attachPick space=${Boolean(opt?.spaceId)} stream=${Boolean(opt?.streamKey)}`);
   return spaceActions.attachPicked(opt);
 });
 handle("space.attachPaths", (a) => {
-  const m = first<{ paths: string[]; spaceId?: string; streamKey?: string }>(a);
+  const m = first<{ paths: string[]; spaceId?: string; streamKey?: string; originThreadId?: string }>(a);
   logAttach(`[attach] ipc space.attachPaths count=${m.paths.length} space=${Boolean(m.spaceId)} stream=${Boolean(m.streamKey)}`);
   return spaceActions.attachPaths(m.paths, {
     ...(m.spaceId ? { spaceId: m.spaceId } : {}),
     ...(m.streamKey ? { streamKey: m.streamKey } : {}),
+    ...(m.originThreadId ? { originThreadId: m.originThreadId } : {}),
   });
 });
 handle("space.attachBuffers", (a) => {
-  const m = first<{ files: { name: string; data: Uint8Array }[]; spaceId?: string; streamKey?: string }>(a);
+  const m = first<{ files: { name: string; data: Uint8Array }[]; spaceId?: string; streamKey?: string; originThreadId?: string }>(a);
   logAttach(`[attach] ipc space.attachBuffers count=${m.files.length} space=${Boolean(m.spaceId)} stream=${Boolean(m.streamKey)}`);
   return spaceActions.attachBuffers(m.files, {
     ...(m.spaceId ? { spaceId: m.spaceId } : {}),
     ...(m.streamKey ? { streamKey: m.streamKey } : {}),
+    ...(m.originThreadId ? { originThreadId: m.originThreadId } : {}),
   });
 });
 handle("space.open", (a) => {
@@ -481,6 +484,10 @@ handle("space.readMarkdown", (a) => {
 handle("space.readPreview", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
   return fileResult(() => spaceActions.readPreview(m.path, m.spaceId));
+});
+handle("space.readBlocks", (a) => {
+  const m = first<{ path: string; spaceId?: string }>(a);
+  return fileResult(() => spaceActions.readBlocks(m.path, m.spaceId));
 });
 handle("space.readText", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
@@ -665,6 +672,14 @@ handle("settings.confirmPhone", (a) => {
 handle("settings.removePhone", () => withToken((t) => cortex.removePhone(t)));
 handle("settings.testNotification", () => withToken((t) => cortex.requestTestNotification(t)));
 handle("settings.getLanguage", () => language.view());
+handle("settings.setLanguage", (args) => withToken(async (token) => {
+  const selected = first<Language>(args);
+  const saved = await cortex.setLanguage(token, selected);
+  if (session.token !== token || saved.language !== selected) throw new Error("language not confirmed");
+  language.set(selected);
+  languageCheckedAt = Date.now();
+  return language.view();
+}));
 handle("approval.open", (a) => {
   const id = first<{ requestId: string }>(a).requestId;
   const pending = core.pendingApprovals().find((x) => x.requestId === id);
@@ -732,6 +747,15 @@ handle("files.writeDocx", (a) => {
 handle("files.createDocx", (a) => {
   const m = first<{ name: string; title?: string; template?: DocTemplateId; spaceId?: string }>(a);
   return fileResult(() => spaceActions.createDocx(m));
+});
+handle("quotas.get", async () => {
+  const token = session.token;
+  if (!token) return null;
+  try {
+    return await cortex.getQuotas(token);
+  } catch {
+    return null;
+  }
 });
 
 const approvalHandlers: Record<ApprovalChannel, (args: unknown) => unknown> = {

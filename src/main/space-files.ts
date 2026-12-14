@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
-import { FilesReply, isExtractableDocument, type SpaceFile } from "../shared/space-files.js";
+import { FilesReply, isExtractableDocument, type ContextBlocksResponse, type SpaceFile } from "../shared/space-files.js";
 
 /** File operation error for the UI: code and message. */
 export class SpaceFilesError extends Error {
@@ -45,10 +45,10 @@ export class SpaceFiles {
 
   constructor(private readonly o: SpaceFilesOptions) {}
 
-  /** Gateway message: `files.*` response to a pending request. Returns true if handled. */
+  /** Gateway message: `files.*` or `context.blocks.result` response to a pending request. Returns true if handled. */
   onRaw(raw: unknown): boolean {
     const type = (raw as { type?: unknown } | null)?.type;
-    if (typeof type !== "string" || !type.startsWith("files.")) return false;
+    if (typeof type !== "string" || (!type.startsWith("files.") && type !== "context.blocks.result")) return false;
     const r = FilesReply.safeParse(raw);
     if (!r.success) return true;
     const p = this.pending.get(r.data.requestId);
@@ -130,17 +130,48 @@ export class SpaceFiles {
     return (await this.request({ type: "files.download", path, ...(spaceId ? { spaceId } : {}) }, "files.download.ready")).url;
   }
 
+  /** Reads extracted per-page structural blocks from the gateway (`context.blocks` → `context.blocks.result`). */
+  async readBlocks(path: string, spaceId?: string): Promise<ContextBlocksResponse> {
+    const res = await this.request(
+      { type: "context.blocks", path, ...(spaceId ? { spaceId } : {}) },
+      "context.blocks.result",
+    );
+    return {
+      path: res.path,
+      mediaType: res.mediaType,
+      ...(res.totalPages !== undefined ? { totalPages: res.totalPages } : {}),
+      blocks: res.blocks,
+    };
+  }
+
+  /** Extracts per-page PDF text inside the isolated executor without writing temporary files to disk. */
+  async extractPdfPages(data: Uint8Array): Promise<{ pages: { page: number; text: string }[]; totalPages: number }> {
+    const res = await this.o.executor.request({
+      kind: "run",
+      tool: "internal.extractPdfPages",
+      args: { base64: Buffer.from(data).toString("base64") },
+      roots: [],
+      timeoutMs: 60_000,
+    });
+    if (res.kind !== "result") throw new SpaceFilesError("failed", "executor did not answer");
+    if (!res.ok) throw new SpaceFilesError(res.error.code, res.error.message);
+    return res.result as { pages: { page: number; text: string }[]; totalPages: number };
+  }
+
   /**
    * Uploads a user-selected file (picker dialog or drag-and-drop): gateway URL, worker upload
    * with denylist, type, and signature checks, document text, and size and hash verification.
    */
-  async upload(absPath: string, size: number, spaceId?: string): Promise<SpaceFile> {
+  async upload(absPath: string, size: number, spaceId?: string, originThreadId?: string): Promise<SpaceFile> {
     const resolvedPath = await realpath(absPath).catch(() => absPath);
     const roots = [{ id: ROOT_ID, path: dirname(resolvedPath) }];
     const name = basename(absPath);
     const execPath = basename(resolvedPath);
     const types = this.o.uploadFileTypes();
-    const ready = await this.request({ type: "files.upload", name, size, ...(spaceId ? { spaceId } : {}) }, "files.upload.ready");
+    const ready = await this.request(
+      { type: "files.upload", name, size, ...(spaceId ? { spaceId } : {}), ...(spaceId && originThreadId ? { originThreadId } : {}) },
+      "files.upload.ready",
+    );
     const up = await this.o.executor.request({
       kind: "run",
       tool: "fs.upload",

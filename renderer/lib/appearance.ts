@@ -35,7 +35,13 @@ export function useAppearanceFlag(key: "megabrain.lightTheme" | "megabrain.compa
 export function useLightTheme() {
   const [light, setLight] = useAppearanceFlag("megabrain.lightTheme");
   useLayoutEffect(() => {
-    document.documentElement.classList.toggle("dark", !light);
+    const root = document.documentElement;
+    if (root.classList.contains("dark") === !light) return;
+    // Apply text and background colors together, even on long hover transitions.
+    root.classList.add("theme-change");
+    root.classList.toggle("dark", !light);
+    void root.offsetWidth;
+    root.classList.remove("theme-change");
   }, [light]);
   return [light, setLight] as const;
 }

@@ -452,3 +452,47 @@ test("Враждебный HTML: zero-network, подавление диалог
   await t.page.getByTestId("md-preview-close").click();
   await expect(t.page.getByTestId("file-preview-pane")).toBeHidden();
 });
+
+test("открытый HTML обновляется после публикации правки и плавно переключается между файлами", async () => {
+  const oldPath = "artifacts/page-builder/r1/deck.html";
+  const path = "artifacts/page-builder/revised/updated.html";
+  const body = Buffer.from("<!doctype html><html><body><h1>Обновлено</h1></body></html>");
+  fixturesByPath.set(path, { body, contentType: "text/html; charset=utf-8" });
+  const cards = t.page.getByTestId("artifact");
+  await cards.first().click();
+  await expect.poll(async () => (await getPreviewDebug())?.visible).toBe(true);
+  const original = await getPreviewDebug();
+  gw.publishExtended(USER, {
+    type: "tool.finished", toolCallId: "tc-revision", tool: "page.create@1", outcome: "ok",
+    artifact: {
+      path, title: "Обновлено", mediaType: "text/html",
+      page: { revisionOf: oldPath, sha256: sha256Of(body), status: "passed", electron: "45.7.0" },
+    },
+  });
+  await expect(t.page.getByTestId("md-preview-title")).toHaveText("updated.html");
+  await expect.poll(async () => (await getPreviewDebug())?.visible).toBe(true);
+  expect((await getPreviewDebug())?.previewId).not.toBe(original?.previewId);
+  expect(await evalInPreview("document.querySelector('h1').textContent")).toBe("Обновлено");
+
+  const tray = t.page.locator(".preview-surface");
+  await expect(tray).toHaveAttribute("data-phase", "open");
+  const chat = t.page.getByTestId("dialog-main");
+  const chatWidth = (await chat.boundingBox())!.width;
+  await cards.first().click();
+  await expect(tray).toHaveAttribute("data-phase", "leaving");
+  await expect(t.page.getByTestId("md-preview-title")).toHaveText("updated.html");
+  await expect(tray).toHaveAttribute("data-phase", "entering");
+  await expect(t.page.getByTestId("md-preview-title")).toHaveText("deck.html");
+  expect((await chat.boundingBox())!.width).toBe(chatWidth);
+  await expect(tray).toHaveAttribute("data-phase", "open");
+  await expect.poll(async () => (await getPreviewDebug())?.visible).toBe(true);
+  await cards.last().click();
+  await cards.first().click();
+  await cards.last().click();
+  await expect(t.page.getByTestId("md-preview-title")).toHaveText("updated.html");
+  await expect(tray).toHaveAttribute("data-phase", "open");
+  await expect.poll(async () => (await getPreviewDebug())?.visible).toBe(true);
+  expect(await evalInPreview("document.querySelector('h1').textContent")).toBe("Обновлено");
+  await t.page.getByTestId("md-preview-close").click();
+  await expect(tray).toHaveCount(0);
+});

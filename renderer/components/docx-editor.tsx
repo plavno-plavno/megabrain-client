@@ -68,6 +68,7 @@ import {
   tiptapToBlueprint,
   type DocHeadingOutlineItem,
 } from "@/components/docx-blueprint-tiptap";
+import { useArtifactUpdate } from "./use-artifact-update";
 import { usePagePreviewOccluded } from "@/components/page-preview-occlusion";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
@@ -77,6 +78,8 @@ export interface DocxEditorPaneProps {
   readonly spaceId?: string;
   readonly canEdit?: boolean;
   readonly highlightQuery?: string;
+  readonly anchorHeading?: string;
+  readonly anchorQuote?: string;
   readonly onClose: () => void;
   readonly onSave?: () => void;
   readonly onSaved?: (file: SpaceFileView) => void;
@@ -130,6 +133,8 @@ export function DocxEditorPane({
   spaceId,
   canEdit = true,
   highlightQuery,
+  anchorHeading,
+  anchorQuote,
   onClose,
   onSave,
   onSaved,
@@ -184,7 +189,8 @@ export function DocxEditorPane({
   const dirtyRef = useRef(dirty);
   const activePathRef = useRef(activePath);
   const lastPropPathRef = useRef(path);
-  const highlightQueryRef = useRef(highlightQuery);
+  const effectiveHighlight = (anchorQuote?.trim() || highlightQuery?.trim() || "");
+  const highlightQueryRef = useRef(effectiveHighlight);
   const skipNextLoadPathRef = useRef<string | null>(null);
 
   baseBlueprintRef.current = baseBlueprint;
@@ -194,7 +200,7 @@ export function DocxEditorPane({
   headerFooterRef.current = headerFooter;
   dirtyRef.current = dirty;
   activePathRef.current = activePath;
-  highlightQueryRef.current = highlightQuery;
+  highlightQueryRef.current = effectiveHighlight;
 
   const extensions = useMemo(
     () =>
@@ -258,6 +264,11 @@ export function DocxEditorPane({
     }
   }, [canEdit, editor]);
 
+  useArtifactUpdate(activePath, spaceId, () => {
+    if (dirty || saving) setConflictActive(true);
+    else setLoadNonce((n) => n + 1);
+  });
+
   // Intercept prop path changes when dirty to show the inline unsaved-changes guard (no window.confirm).
   useEffect(() => {
     if (path === lastPropPathRef.current) return;
@@ -270,6 +281,8 @@ export function DocxEditorPane({
       setActivePath(path);
     }
   }, [path]);
+
+  useEffect(() => setOutlineOpen(false), [activePath, spaceId]);
 
   // Load `.docx` blueprint from main process (raw bytes never touch renderer).
   useEffect(() => {
@@ -319,9 +332,7 @@ export function DocxEditorPane({
         setLoadStatus("ready");
 
         const tiptapDoc = blueprintToTiptap(bp);
-        const initialOutline = extractOutlineHeadings(tiptapDoc);
-        setOutline(initialOutline);
-        setOutlineOpen(initialOutline.length >= 2);
+        setOutline(extractOutlineHeadings(tiptapDoc));
 
         editor.commands.setContent(tiptapDoc, { emitUpdate: false });
         const normalized = tiptapToBlueprint(editor.getJSON(), bp);
@@ -347,17 +358,30 @@ export function DocxEditorPane({
     };
   }, [activePath, spaceId, editor, loadNonce]);
 
-  // Synchronize search highlight decorations & scroll to first match.
+  // Synchronize search/citation highlight decorations & scroll to matching quote or heading anchor.
   useEffect(() => {
     if (!editor || loadStatus !== "ready") return;
-    editor.view.dispatch(editor.state.tr.setMeta(SEARCH_HIGHLIGHT_PLUGIN_KEY, highlightQuery ?? ""));
-    if (!highlightQuery?.trim()) return;
+    editor.view.dispatch(editor.state.tr.setMeta(SEARCH_HIGHLIGHT_PLUGIN_KEY, effectiveHighlight));
+    const headingTarget = anchorHeading?.trim().toLowerCase();
+    if (!effectiveHighlight && !headingTarget) return;
     const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb: () => void) => setTimeout(cb, 0);
     raf(() => {
-      const firstMatch = sheetRef.current?.querySelector<HTMLElement>('[data-search-match="true"]');
-      firstMatch?.scrollIntoView?.({ block: "center" });
+      if (effectiveHighlight) {
+        const firstMatch = sheetRef.current?.querySelector<HTMLElement>('[data-search-match="true"]');
+        if (firstMatch) {
+          firstMatch.scrollIntoView?.({ block: "center" });
+          return;
+        }
+      }
+      if (headingTarget) {
+        const headings = sheetRef.current?.querySelectorAll<HTMLElement>("h1, h2, h3, h4");
+        const matched = headings
+          ? Array.from(headings).find((el) => (el.textContent ?? "").trim().toLowerCase().includes(headingTarget))
+          : undefined;
+        matched?.scrollIntoView?.({ block: "center" });
+      }
     });
-  }, [editor, highlightQuery, loadStatus]);
+  }, [anchorHeading, editor, effectiveHighlight, loadStatus]);
 
   // Recalculate dirty/stats when page setup, theme, or header/footer change.
   const applyMetaUpdate = useCallback(
@@ -651,6 +675,7 @@ export function DocxEditorPane({
       data-docx-editor="true"
       data-path={activePath}
       data-fidelity={fidelity}
+      data-anchor-heading={anchorHeading ?? ""}
       className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 flex-col border-s border-border bg-card"
     >
       {/* Header */}

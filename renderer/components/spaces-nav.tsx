@@ -16,16 +16,19 @@ export function SpacesNav({
   version = 0,
   unreadBySpace,
   onSelect,
+  onSpacesChange,
 }: {
   online: boolean;
   activeSpaceId: string | null;
   canCreate: boolean;
   version?: number;
   unreadBySpace?: Readonly<Record<string, { unreadCount: number; unreadMentions: number }>>;
+  onSpacesChange?: (spaces: SpaceSummary[]) => void;
   onSelect: (spaceId: string) => void;
 }) {
   const t = useT();
   const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
+  useEffect(() => { onSpacesChange?.(spaces); }, [onSpacesChange, spaces]);
   const [modalOpen, setModalOpen] = useState(false);
   usePagePreviewOcclude(modalOpen);
   const [title, setTitle] = useState("");
