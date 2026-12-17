@@ -90,4 +90,50 @@ describe("PdfPagesPreviewPane и якорный PDF-просмотр в FilePrev
     await waitFor(() => expect(getByTestId("md-preview-error")).toBeTruthy());
     expect(getByTestId("md-preview-error").textContent).toContain("Не удалось загрузить страницы документа.");
   });
+
+  it("Сканированная страница в постраничном предпросмотре PDF показывает пометку Распознано со скана и подсвечивает цитату (Stage 2)", async () => {
+    const readSpaceBlocks = vi.fn().mockResolvedValue({
+      ok: true,
+      value: {
+        path: "docs/scanned-contract.pdf",
+        mediaType: "application/pdf",
+        totalPages: 2,
+        blocks: [
+          { blockIndex: 0, parentId: "p1", sectionPath: "Стр. 1", text: "Титульный лист договора.", anchor: { kind: "pdf", page: 1 } },
+          {
+            blockIndex: 1,
+            parentId: "p2",
+            sectionPath: "Стр. 2 · Условия",
+            text: "Скидка 7% требует обязательный акцепт CFO.",
+            modality: "ocr",
+            anchor: { kind: "image", page: 2, bbox: [0.1, 0.2, 0.85, 0.4], quote: "акцепт CFO" },
+          },
+        ],
+      } satisfies ContextBlocksResponse,
+    });
+    Element.prototype.scrollIntoView = vi.fn();
+    (globalThis as { megabrain?: unknown }).megabrain = {
+      readSpaceBlocks,
+      onEvent: () => () => {},
+    };
+
+    const { container, getByTestId, queryByTestId } = render(
+      <FilePreviewPane
+        path="docs/scanned-contract.pdf"
+        spaceId="spc_1"
+        anchor={{ kind: "image", page: 2, quote: "акцепт CFO" }}
+        onClose={() => {}}
+      />,
+    );
+
+    await waitFor(() => expect(getByTestId("pdf-page-text")).toBeTruthy());
+    expect(getByTestId("pdf-page-indicator").textContent).toContain("Стр. 2 / 2");
+    expect(getByTestId("pdf-scanned-badge").textContent).toContain("Распознано со скана");
+    expect(container.textContent).not.toMatch(/\b(vlm|ocr|rag)\b/i);
+    expect(container.querySelector('mark[data-search-match="true"]')?.textContent).toBe("акцепт CFO");
+
+    // Native page 1 does NOT display the scanned badge
+    fireEvent.click(getByTestId("pdf-page-prev"));
+    expect(queryByTestId("pdf-scanned-badge")).toBeNull();
+  });
 });

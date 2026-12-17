@@ -37,7 +37,7 @@ import {
   type SpaceFileView,
 } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { cn, fileName, isDocxPath, isHtmlPath, isPdfPath } from "@/lib/utils";
+import { cn, fileName, isDocxPath, isHtmlPath, isImagePath, isPdfPath, isTabularPath } from "@/lib/utils";
 import { contextIndexKey } from "../../src/shared/context";
 import { DOC_VISUAL_STATUS_LABELS } from "../../src/shared/docx";
 import { PAGE_STATUS_LABELS, pageKindLabel } from "../../src/shared/page-agent";
@@ -768,7 +768,7 @@ export function SpaceFilesPage({
                     <button
                       type="button"
                       onClick={() => {
-                        if (isTextPreviewablePath(f.path) || isDocxPath(f.path) || isPdfPath(f.path) || f.path.startsWith("artifacts/")) {
+                        if (isTextPreviewablePath(f.path) || isDocxPath(f.path) || isPdfPath(f.path) || isImagePath(f.path) || isTabularPath(f.path) || f.path.startsWith("artifacts/")) {
                           const paired = findPairedReportPath(f.path);
                           setPreviewTarget({ path: f.path, ...(paired ? { reportPath: paired } : {}) });
                         } else {

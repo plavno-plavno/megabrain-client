@@ -21,14 +21,31 @@ import type {
   PageVerificationReport,
 } from "../../src/shared/page-agent";
 import type {
+  ActiveContextChip,
+  ActiveContextsResponse,
   ApprovalReason,
   CitationRef,
   ContextAnchor,
   ContextBlock,
+  ContextBlocksReadOptions,
   ContextBlocksResponse,
+  ContextTableResponse,
   ContextIndexingEvent,
+  ContextLevel,
+  ContextSensitivity,
+  ContextMember,
+  ContextMemberInput,
+  ContextMemberRefType,
+  ContextShareMode,
+  ContextShareRecord,
+  ContextShareTargetType,
+  ContextSnapshotMember,
+  ContextSnapshotRecord,
   IndexStatus,
+  NamedContextDetail,
+  NamedContextSummary,
   PreviewAnchor,
+  SharedViaInfo,
 } from "../../src/shared/context";
 import type { SpaceFile, SpaceFilePreview } from "../../src/shared/space-files";
 import type { ConversationList, ConversationSummary, ShownMessage } from "../../src/shared/conversations";
@@ -77,6 +94,8 @@ import type {
 import type { OpEntry } from "../../src/main/device/oplog";
 
 export type {
+  ActiveContextChip,
+  ActiveContextsResponse,
   ApprovalReason,
   ApprovalView,
   ArtifactDocMeta,
@@ -87,8 +106,20 @@ export type {
   CitationRef,
   ContextAnchor,
   ContextBlock,
+  ContextBlocksReadOptions,
   ContextBlocksResponse,
+  ContextTableResponse,
   ContextIndexingEvent,
+  ContextLevel,
+  ContextSensitivity,
+  ContextMember,
+  ContextMemberInput,
+  ContextMemberRefType,
+  ContextShareMode,
+  ContextShareRecord,
+  ContextShareTargetType,
+  ContextSnapshotMember,
+  ContextSnapshotRecord,
   DialogState,
   DirectoryDepartment,
   DirectoryUser,
@@ -102,6 +133,8 @@ export type {
   IndexStatus,
   LanguageView,
   MessageAuthor,
+  NamedContextDetail,
+  NamedContextSummary,
   OpEntry,
   PagePreviewBounds,
   PagePreviewOpenResult,
@@ -109,6 +142,7 @@ export type {
   PagePreviewState,
   PageVerificationReport,
   PreviewAnchor,
+  SharedViaInfo,
   SpaceAgentView,
   SpaceConnectionView,
   SpaceDetails,
@@ -177,7 +211,17 @@ export interface MegabrainApi {
   openSpaceFile(path: string, spaceId?: string): Promise<Result<void>>;
   readSpaceMarkdown(path: string, spaceId?: string): Promise<Result<string>>;
   readSpacePreview(path: string, spaceId?: string): Promise<Result<SpaceFilePreview>>;
-  readSpaceBlocks(path: string, spaceId?: string): Promise<Result<ContextBlocksResponse>>;
+  readSpaceBlocks(path: string, spaceId?: string, opts?: ContextBlocksReadOptions): Promise<Result<ContextBlocksResponse>>;
+  readSpaceTable(path: string, spaceId?: string, opts?: ContextBlocksReadOptions): Promise<Result<ContextTableResponse>>;
+  listContexts(req?: { spaceId?: string; includeShared?: boolean }): Promise<Result<NamedContextSummary[]>>;
+  getActiveContexts(req?: { spaceId?: string; threadId?: string; conversationId?: string }): Promise<Result<ActiveContextsResponse>>;
+  getContext(req: { contextId: string; spaceId?: string; threadId?: string; conversationId?: string }): Promise<Result<NamedContextDetail>>;
+  createContext(req: { spaceId?: string; name: string; description?: string; threadId?: string; members?: ContextMemberInput[] }): Promise<Result<NamedContextDetail>>;
+  updateContext(req: { contextId: string; spaceId?: string; name?: string; description?: string; archive?: boolean }): Promise<Result<NamedContextSummary>>;
+  addContextMembers(req: { contextId: string; spaceId?: string; members: ContextMemberInput[] }): Promise<Result<ContextMember[]>>;
+  removeContextMember(req: { contextId: string; spaceId?: string; refType: ContextMemberRefType; refScope: string; refId: string }): Promise<Result<ContextMember[]>>;
+  shareContext(req: { contextId: string; spaceId?: string; mode: ContextShareMode; targetType: ContextShareTargetType; targetId: string; expiresAt?: string }): Promise<Result<ContextShareRecord>>;
+  revokeContextShare(req: { contextId: string; shareId: string; spaceId?: string }): Promise<Result<{ contextId: string; shareId: string }>>;
   readSpaceText(path: string, spaceId?: string): Promise<Result<string>>;
   writeSpaceText(path: string, content: string, spaceId?: string): Promise<Result<SpaceFile>>;
   /** User dialogs: active and archived, newest first. */

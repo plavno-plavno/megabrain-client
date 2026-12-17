@@ -596,4 +596,376 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
     expect(created.file.path).toBe("docs/kvartalnyy-otchet-2.docx");
     expect(created.blueprint.blocks.some((b) => b.type === "callout")).toBe(true);
   });
+
+  it("SpaceActions.readPreview поддерживает BMP по сигнатуре байтов и отклоняет подмененный BMP (Stage 2)", async () => {
+    const bmpBytes = new Uint8Array([0x42, 0x4d, 0x36, 0x00, 0x00, 0x00]);
+    const badBytes = new TextEncoder().encode("not a bmp");
+    const store = new Map<string, Uint8Array>([
+      ["inbox/scan.bmp", bmpBytes],
+      ["inbox/fake.bmp", badBytes],
+    ]);
+    const actions = new SpaceActions({
+      files: {
+        upload: async () => file,
+        downloadUrl: async (p) => `http://127.0.0.1:18333/${encodeURIComponent(p)}`,
+      },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+      fetch: (async (url: string) => {
+        const key = decodeURIComponent(new URL(url).pathname.slice(1));
+        const body = store.get(key);
+        return body ? new Response(new Uint8Array(body)) : new Response(null, { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+
+    const ok = await actions.readPreview("inbox/scan.bmp");
+    expect(ok.kind).toBe("image");
+    if (ok.kind === "image") {
+      expect(ok.dataUrl.startsWith("data:image/bmp;base64,")).toBe(true);
+    }
+    await expect(actions.readPreview("inbox/fake.bmp")).rejects.toMatchObject({ code: "unsupported" });
+  });
+
+  it("SpaceFiles поддерживает команды contexts.* и проброс sourceScope/versionId в readBlocks (Stage 3)", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const now = "2026-12-15T00:00:00.000Z";
+    const summary = {
+      id: "ctx_1",
+      level: "space" as const,
+      scopeId: "shared:spc_a",
+      spaceId: "spc_a",
+      name: "Тендер Ромашка",
+      description: "Документы тендера",
+      isDefault: false,
+      verified: false,
+      memberCount: 1,
+      shareCount: 0,
+      createdBy: "u1",
+      updatedAt: now,
+    };
+    const member = {
+      refType: "file" as const,
+      refScope: "shared:spc_a",
+      refId: "docs/contract.pdf",
+      addedBy: "u1",
+      addedAt: now,
+    };
+    const share = {
+      id: "shr_1",
+      contextId: "ctx_1",
+      mode: "snapshot" as const,
+      snapshotId: "snap_1",
+      snapshotAt: now,
+      targetType: "space" as const,
+      targetId: "spc_b",
+      permissions: ["search", "read"] as const,
+      canReshare: false,
+      grantedBy: "u1",
+      createdAt: now,
+    };
+
+    const sf: SpaceFiles = new SpaceFiles({
+      send: (m) => {
+        sent.push(m);
+        const reqId = String(m.requestId);
+        queueMicrotask(() => {
+          if (m.type === "contexts.list") sf.onRaw({ type: "contexts.listing", requestId: reqId, contexts: [summary] });
+          else if (m.type === "contexts.active")
+            sf.onRaw({
+              type: "contexts.active.result",
+              requestId: reqId,
+              items: [{ kind: "named", id: "ctx_1", label: "Тендер Ромашка", contextId: "ctx_1", shareId: "shr_1", mode: "snapshot", snapshotAt: now }],
+              hasDepartmentContext: false,
+              hasCompanyContext: true,
+            });
+          else if (m.type === "contexts.get")
+            sf.onRaw({ type: "contexts.detail", requestId: reqId, context: { ...summary, members: [member], shares: [share], readOnly: false } });
+          else if (m.type === "contexts.create")
+            sf.onRaw({ type: "contexts.created", requestId: reqId, context: { ...summary, members: [member], shares: [], readOnly: false } });
+          else if (m.type === "contexts.update")
+            sf.onRaw({ type: "contexts.updated", requestId: reqId, context: { ...summary, name: "Тендер 2026" } });
+          else if (m.type === "contexts.members.add" || m.type === "contexts.members.remove")
+            sf.onRaw({ type: "contexts.members.updated", requestId: reqId, contextId: "ctx_1", members: m.type === "contexts.members.add" ? [member] : [] });
+          else if (m.type === "contexts.share")
+            sf.onRaw({ type: "contexts.shared", requestId: reqId, share });
+          else if (m.type === "contexts.share.revoke")
+            sf.onRaw({ type: "contexts.share.revoked", requestId: reqId, contextId: "ctx_1", shareId: "shr_1" });
+          else if (m.type === "context.blocks")
+            sf.onRaw({
+              type: "context.blocks.result",
+              requestId: reqId,
+              path: "docs/contract.pdf",
+              mediaType: "application/pdf",
+              totalPages: 2,
+              blocks: [{ blockIndex: 0, parentId: "p1", sectionPath: "Page 1", text: "Цена 100", anchor: { kind: "pdf", page: 1 } }],
+            });
+        });
+        return true;
+      },
+      executor: { request: async () => ({ id: "1", kind: "result", ok: true, result: {} }) },
+      uploadFileTypes: () => undefined,
+    });
+
+    const list = await sf.listContexts({ spaceId: "spc_a", includeShared: true });
+    expect(list).toHaveLength(1);
+    const active = await sf.activeContexts({ spaceId: "spc_b", threadId: "thr_1" });
+    expect(active.hasDepartmentContext).toBe(false);
+    expect(active.hasCompanyContext).toBe(true);
+    expect(active.items[0]!.mode).toBe("snapshot");
+
+    const created = await sf.createContext({ spaceId: "spc_a", name: "Тендер Ромашка", members: [{ refType: "file", refId: "docs/contract.pdf" }] });
+    expect(created.id).toBe("ctx_1");
+    const detail = await sf.getContext({ contextId: "ctx_1", spaceId: "spc_a" });
+    expect(detail.members).toHaveLength(1);
+    const updated = await sf.updateContext({ contextId: "ctx_1", spaceId: "spc_a", name: "Тендер 2026" });
+    expect(updated.name).toBe("Тендер 2026");
+    expect(await sf.addContextMembers({ contextId: "ctx_1", spaceId: "spc_a", members: [{ refType: "file", refId: "docs/contract.pdf" }] })).toHaveLength(1);
+    expect(await sf.removeContextMember({ contextId: "ctx_1", spaceId: "spc_a", refType: "file", refScope: "shared:spc_a", refId: "docs/contract.pdf" })).toEqual([]);
+    const shared = await sf.shareContext({ contextId: "ctx_1", spaceId: "spc_a", mode: "snapshot", targetType: "space", targetId: "spc_b" });
+    expect(shared.id).toBe("shr_1");
+    const revoked = await sf.revokeContextShare({ contextId: "ctx_1", shareId: "shr_1", spaceId: "spc_a" });
+    expect(revoked).toEqual({ contextId: "ctx_1", shareId: "shr_1" });
+
+    const blocks = await sf.readBlocks("docs/contract.pdf", "spc_b", { sourceScope: "shared:spc_a", versionId: "v1", threadId: "thr_1" });
+    expect(blocks.blocks[0]!.text).toBe("Цена 100");
+    expect(sent.find((m) => m.type === "context.blocks")).toMatchObject({
+      path: "docs/contract.pdf",
+      spaceId: "spc_b",
+      sourceScope: "shared:spc_a",
+      versionId: "v1",
+      threadId: "thr_1",
+    });
+
+    // Cross-scope readBlocks never falls back to downloading from the wrong space
+    const actions = new SpaceActions({
+      files: {
+        upload: async () => file,
+        downloadUrl: async () => {
+          throw new Error("must not download from wrong space");
+        },
+        readBlocks: async () => {
+          throw new SpaceFilesError("forbidden", "share revoked");
+        },
+        extractPdfPages: async () => ({ pages: [], totalPages: 0 }),
+      },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+    });
+    await expect(actions.readBlocks("docs/contract.pdf", "spc_b", { sourceScope: "shared:spc_a" })).rejects.toMatchObject({
+      code: "forbidden",
+    });
+  });
+
+  it("space-context-stage-4: SpaceFiles.readTable и SpaceActions.readTable (gateway + in-memory fallback без cross-scope утечки)", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const sf = new SpaceFiles({
+      send: (m) => {
+        sent.push(m);
+        const reqId = m.requestId as string;
+        queueMicrotask(() => {
+          if (m.type === "context.table") {
+            sf.onRaw({
+              type: "context.table.result",
+              requestId: reqId,
+              path: "docs/sales.xlsx",
+              format: "xlsx",
+              sheets: [
+                {
+                  name: "Продажи",
+                  columns: ["Region", "Amount"],
+                  rows: [{ Region: "Север", Amount: 120 }],
+                  totalRows: 1,
+                  truncated: false,
+                },
+              ],
+            });
+          }
+        });
+        return true;
+      },
+      executor: { request: async () => ({ id: "1", kind: "result", ok: true, result: {} }) },
+      uploadFileTypes: () => undefined,
+    });
+
+    const remote = await sf.readTable("docs/sales.xlsx", "spc_b", {
+      sourceScope: "shared:spc_a",
+      versionId: "v1",
+      threadId: "thr_1",
+    });
+    expect(remote.format).toBe("xlsx");
+    expect(remote.sheets[0]?.name).toBe("Продажи");
+    expect(sent[0]).toMatchObject({
+      type: "context.table",
+      path: "docs/sales.xlsx",
+      spaceId: "spc_b",
+      sourceScope: "shared:spc_a",
+      versionId: "v1",
+      threadId: "thr_1",
+    });
+
+    // Same-scope fallback when gateway does not support context.table: parses CSV in memory in main
+    const csvBytes = Buffer.from("\uFEFFРегион;Выручка\nСевер;150\nЮг;200\n", "utf8");
+    const actionsFallback = new SpaceActions({
+      files: {
+        upload: async () => file,
+        downloadUrl: async () => "https://s3.local/sales.csv",
+        readTable: async () => {
+          throw new SpaceFilesError("unknown_type", "unsupported");
+        },
+      },
+      fetch: async () => new Response(new Uint8Array(csvBytes), { status: 200 }),
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+    });
+    const parsedCsv = await actionsFallback.readTable("docs/sales.csv", "spc_a");
+    expect(parsedCsv.format).toBe("csv");
+    expect(parsedCsv.sheets[0]).toMatchObject({
+      columns: ["Регион", "Выручка"],
+      totalRows: 2,
+      truncated: false,
+      rows: [
+        { Регион: "Север", Выручка: 150 },
+        { Регион: "Юг", Выручка: 200 },
+      ],
+    });
+
+    // Cross-scope MUST NEVER fall back to downloading from the caller's space
+    const actionsCrossScope = new SpaceActions({
+      files: {
+        upload: async () => file,
+        downloadUrl: async () => {
+          throw new Error("must not download cross-scope file");
+        },
+        readTable: async () => {
+          throw new SpaceFilesError("unavailable", "gateway offline");
+        },
+      },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+    });
+    await expect(
+      actionsCrossScope.readTable("docs/sales.xlsx", "spc_b", { sourceScope: "shared:spc_a" }),
+    ).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("space-context-stage-5: проброс verified, expiresAt, expired, sensitivity, level и departmentName через SpaceFiles и withExtensions", async () => {
+    const expires = "2027-06-01T00:00:00.000Z";
+    const past = "2025-01-01T00:00:00.000Z";
+    const sf = new SpaceFiles({
+      send: (m) => {
+        const reqId = m.requestId as string;
+        queueMicrotask(() => {
+          if (m.type === "contexts.active") {
+            sf.onRaw({
+              type: "contexts.active.result",
+              requestId: reqId,
+              items: [
+                {
+                  kind: "department",
+                  id: "ctx_dept_sales",
+                  contextId: "ctx_dept_sales",
+                  label: "Продажи",
+                  level: "department",
+                  departmentName: "Продажи",
+                  sourceScope: "dept:7",
+                  verified: true,
+                  expiresAt: expires,
+                  sensitivity: "internal",
+                },
+              ],
+              hasDepartmentContext: true,
+              hasCompanyContext: true,
+            });
+          } else if (m.type === "context.blocks") {
+            sf.onRaw({
+              type: "context.blocks.result",
+              requestId: reqId,
+              path: "docs/policy.docx",
+              mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              blocks: [{ blockIndex: 0, parentId: "p1", sectionPath: "Регламент", text: "Текст", anchor: { kind: "doc", heading: "Регламент" } }],
+              verified: true,
+              expiresAt: expires,
+              sensitivity: "internal",
+            });
+          } else if (m.type === "context.table") {
+            sf.onRaw({
+              type: "context.table.result",
+              requestId: reqId,
+              path: "docs/kpi.xlsx",
+              format: "xlsx",
+              sheets: [{ name: "KPI", columns: ["A"], rows: [{ A: 1 }], totalRows: 1, truncated: false }],
+              verified: true,
+              expiresAt: expires,
+              sensitivity: "confidential",
+            });
+          }
+        });
+        return true;
+      },
+      executor: { request: async () => ({ id: "1", kind: "result", ok: true, result: {} }) },
+      uploadFileTypes: () => undefined,
+    });
+
+    const active = await sf.activeContexts({ spaceId: "spc_1", threadId: "thr_1" });
+    expect(active.items[0]).toMatchObject({
+      kind: "department",
+      level: "department",
+      departmentName: "Продажи",
+      verified: true,
+      expiresAt: expires,
+      sensitivity: "internal",
+    });
+
+    const blocks = await sf.readBlocks("docs/policy.docx", "spc_1", { sourceScope: "company:acme" });
+    expect(blocks).toMatchObject({ verified: true, expiresAt: expires, sensitivity: "internal" });
+
+    const table = await sf.readTable("docs/kpi.xlsx", "spc_1", { sourceScope: "dept:7" });
+    expect(table).toMatchObject({ verified: true, expiresAt: expires, sensitivity: "confidential" });
+
+    const msg = withExtensions(
+      { type: "assistant.message", cursor: "1-0", responseId: "r1", text: "Ответ [1]" } satisfies DialogEvent as DialogEvent,
+      {
+        citations: [
+          {
+            index: 1,
+            citationId: "c1",
+            sourceId: "docs/policy.pdf",
+            scope: "company:acme",
+            filePath: "docs/policy.pdf",
+            title: "Политика",
+            snippet: "Выдержка",
+            anchor: { kind: "pdf", page: 2 },
+            verified: true,
+            level: "company",
+            expiresAt: past,
+            expired: true,
+            sensitivity: "internal",
+          },
+        ],
+      },
+    ) as DialogEvent & { citations?: Array<Record<string, unknown>> };
+    expect(msg.citations?.[0]).toMatchObject({
+      verified: true,
+      level: "company",
+      expiresAt: past,
+      expired: true,
+      sensitivity: "internal",
+    });
+  });
 });

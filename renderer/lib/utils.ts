@@ -23,6 +23,14 @@ const PDF_EXT = /\.pdf$/i;
 
 export const isPdfPath = (path: string): boolean => PDF_EXT.test(path);
 
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i;
+
+export const isImagePath = (path: string): boolean => IMAGE_EXT.test(path);
+
+const TABULAR_EXT = /\.(xlsx|csv|tsv)$/i;
+
+export const isTabularPath = (path: string): boolean => TABULAR_EXT.test(path);
+
 export function inferSearchFileSection(path: string | undefined): "inbox/" | "docs/" | "artifacts/" | undefined {
   if (!path) return undefined;
   if (path.startsWith("inbox/")) return "inbox/";

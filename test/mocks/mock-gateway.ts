@@ -239,7 +239,8 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
       t === "search.query" ||
       t === "search.context" ||
       t === "context.blocks" ||
-      (typeof t === "string" && (t.startsWith("files.") || t.startsWith("conversations.")))
+      t === "context.table" ||
+      (typeof t === "string" && (t.startsWith("files.") || t.startsWith("conversations.") || t.startsWith("contexts.")))
     ) {
       return true;
     }

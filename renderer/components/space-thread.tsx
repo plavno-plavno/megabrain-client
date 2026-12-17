@@ -10,6 +10,7 @@ import {
   type ArtifactPageMeta,
   type AttachmentEvent,
   type CitationRef,
+  type ContextLevel,
   type DialogState,
   type IndexStatus,
   type PreviewAnchor,
@@ -23,15 +24,16 @@ import {
 } from "@/lib/api";
 import { useI18n, useT } from "@/lib/i18n";
 import { editReferences, encodeReferences, referenceIndex, ReferenceText, useReferencePicker, type DraftReference, type Reference } from "./thread-references";
-import { CitationList, Markdown } from "@/lib/markdown";
+import { CitationList, DbCitationNotice, Markdown } from "@/lib/markdown";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
-import { cn, isDocxPath, isPdfPath } from "@/lib/utils";
+import { cn, isDocxPath, isImagePath, isPdfPath, isTabularPath } from "@/lib/utils";
 import {
   HistoricalContextView,
   useMessageFocus,
   type HistoricalContextState,
   type MessageFocusTarget,
 } from "@/components/historical-context";
+import { ContextBar } from "@/components/context-bar";
 import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
 import { usePageBuildPreview } from "@/components/page-build-pane";
 import { PageProgressCard } from "@/components/page-progress-card";
@@ -113,8 +115,10 @@ function taskStatusLabel(status: string, t: ReturnType<typeof useT>): string {
 /** Multi-user space thread feed, @agent mentions, and role restrictions for viewer. */
 export function SpaceThreadView({
   spaceId,
+  spaceTitle,
   threadId,
   threadTitle,
+  threadTitleText,
   spaceRole,
   selfUserId,
   latestSeq,
@@ -137,13 +141,18 @@ export function SpaceThreadView({
   onSent,
   indexStatusByKey,
   onNavigateCitation,
+  onOpenContextsTab,
+  contextsRefreshNonce = 0,
+  onContextsChanged,
   quotaBlockedBy = null,
   quotaChecking = false,
   onCheckQuota,
 }: {
   spaceId: string;
+  spaceTitle?: string;
   threadId: string;
   threadTitle: ReactNode;
+  threadTitleText?: string;
   spaceRole: SpaceRole;
   selfUserId?: string;
   latestSeq?: number;
@@ -166,6 +175,9 @@ export function SpaceThreadView({
   onSent: (streamKey: string) => void;
   indexStatusByKey?: Readonly<Record<string, IndexStatus>>;
   onNavigateCitation?: (citation: CitationRef) => void;
+  onOpenContextsTab?: (contextId?: string) => void;
+  contextsRefreshNonce?: number;
+  onContextsChanged?: () => void;
   quotaBlockedBy?: QuotaExceededDetail | null;
   quotaChecking?: boolean;
   onCheckQuota?: () => void;
@@ -193,14 +205,22 @@ export function SpaceThreadView({
   };
   const setTargetAgent = (agent: TargetAgent | null) => setDrafts((prev) => ({ ...prev, [streamKey]: { text, refs, targetAgent: agent } }));
   const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [dbCitationNotice, setDbCitationNotice] = useState<CitationRef | null>(null);
   const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
   const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
   const [previewTarget, setPreviewTarget] = useState<{
     path: string;
     spaceId?: string;
+    sourceScope?: string;
+    versionId?: string;
     page?: ArtifactPageMeta;
     doc?: ArtifactDocMeta;
     anchor?: PreviewAnchor;
+    verified?: boolean;
+    contextLevel?: ContextLevel;
+    departmentName?: string;
+    expiresAt?: string;
+    expired?: boolean;
   } | null>(null);
   const lastReviseNonceRef = useRef<number | null>(null);
   const build = usePageBuildPreview(dialog.items);
@@ -224,16 +244,42 @@ export function SpaceThreadView({
     t,
   });
   const openAttachment = (path: string) =>
-    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) ? setPreviewTarget({ path }) : files.open(path);
+    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) || isImagePath(path) || isTabularPath(path)
+      ? setPreviewTarget({ path })
+      : files.open(path);
+  useEffect(() => {
+    setDbCitationNotice(null);
+  }, [spaceId, threadId]);
   const handleOpenCitation = useCallback(
     (c: CitationRef) => {
       if (c.anchor.kind === "message") {
         onNavigateCitation?.(c);
         return;
       }
+      if (c.anchor.kind === "db") {
+        setDbCitationNotice(c);
+        return;
+      }
+      setDbCitationNotice(null);
       const targetPath = c.filePath ?? c.sourceId;
-      const targetSpaceId = c.spaceId ?? (c.scope.startsWith("shared:") ? c.scope.slice("shared:".length) : spaceId);
-      setPreviewTarget({ path: targetPath, spaceId: targetSpaceId, anchor: c.anchor });
+      const currentScope = `shared:${spaceId}`;
+      const isCrossScope = Boolean(c.scope && c.scope !== currentScope);
+      const sourceScope = isCrossScope || c.versionId || c.contextId ? c.scope : undefined;
+      const targetSpaceId = sourceScope
+        ? spaceId
+        : (c.spaceId ?? (c.scope.startsWith("shared:") ? c.scope.slice("shared:".length) : spaceId));
+      setPreviewTarget({
+        path: targetPath,
+        spaceId: targetSpaceId,
+        ...(sourceScope ? { sourceScope } : {}),
+        ...(c.versionId ? { versionId: c.versionId } : {}),
+        anchor: c.anchor,
+        ...(c.verified !== undefined ? { verified: c.verified } : {}),
+        ...(c.level ? { contextLevel: c.level } : {}),
+        ...(c.departmentName ? { departmentName: c.departmentName } : {}),
+        ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}),
+        ...(c.expired !== undefined ? { expired: c.expired } : {}),
+      });
     },
     [onNavigateCitation, spaceId],
   );
@@ -961,9 +1007,44 @@ export function SpaceThreadView({
         ) : null}
       </div>
 
+      {dbCitationNotice ? (
+        <div className="px-6 pt-2">
+          <DbCitationNotice citation={dbCitationNotice} onClose={() => setDbCitationNotice(null)} />
+        </div>
+      ) : null}
+
       {isViewer ? (
-        <div className="border-t border-border bg-sidebar/50 px-6 py-3 text-xs text-muted-foreground" data-testid="viewer-readonly-notice">
-          {t("Режим только чтения: отправка сообщений и запуск агентов недоступны.")}
+        <div className="border-t border-border bg-sidebar/50 px-6 py-3">
+          <div className="mx-auto w-full max-w-chat">
+            <ContextBar
+              spaceId={spaceId}
+              spaceTitle={spaceTitle}
+              threadId={threadId}
+              threadTitle={threadTitleText ?? (typeof threadTitle === "string" ? threadTitle : undefined)}
+              selfUserId={selfUserId}
+              online={online}
+              canAttach={false}
+              spaces={spaces}
+              refreshNonce={contextsRefreshNonce}
+              onOpenContextsTab={onOpenContextsTab}
+              onOpenFile={(req) =>
+                setPreviewTarget({
+                  path: req.path,
+                  spaceId: req.spaceId ?? spaceId,
+                  ...(req.sourceScope && req.sourceScope !== `shared:${spaceId}` ? { sourceScope: req.sourceScope } : {}),
+                  ...(req.versionId ? { versionId: req.versionId } : {}),
+                  ...(req.verified !== undefined ? { verified: req.verified } : {}),
+                  ...(req.contextLevel ? { contextLevel: req.contextLevel } : {}),
+                  ...(req.departmentName ? { departmentName: req.departmentName } : {}),
+                  ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
+                  ...(req.expired !== undefined ? { expired: req.expired } : {}),
+                })
+              }
+            />
+            <p className="text-xs text-muted-foreground" data-testid="viewer-readonly-notice">
+              {t("Режим только чтения: отправка сообщений и запуск агентов недоступны.")}
+            </p>
+          </div>
         </div>
       ) : (
         <form
@@ -971,6 +1052,32 @@ export function SpaceThreadView({
           className="chat-composer relative mx-auto w-full max-w-chat px-6 pb-5 pt-2"
           data-testid="thread-composer"
         >
+          <ContextBar
+            spaceId={spaceId}
+            spaceTitle={spaceTitle}
+            threadId={threadId}
+            threadTitle={threadTitleText ?? (typeof threadTitle === "string" ? threadTitle : undefined)}
+            selfUserId={selfUserId}
+            online={online}
+            canAttach={!isViewer}
+            spaces={spaces}
+            refreshNonce={contextsRefreshNonce}
+            onOpenContextsTab={onOpenContextsTab}
+            onAttached={onContextsChanged}
+            onOpenFile={(req) =>
+              setPreviewTarget({
+                path: req.path,
+                spaceId: req.spaceId ?? spaceId,
+                ...(req.sourceScope && req.sourceScope !== `shared:${spaceId}` ? { sourceScope: req.sourceScope } : {}),
+                ...(req.versionId ? { versionId: req.versionId } : {}),
+                ...(req.verified !== undefined ? { verified: req.verified } : {}),
+                ...(req.contextLevel ? { contextLevel: req.contextLevel } : {}),
+                ...(req.departmentName ? { departmentName: req.departmentName } : {}),
+                ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
+                ...(req.expired !== undefined ? { expired: req.expired } : {}),
+              })
+            }
+          />
           {ctrlPickerOpen ? (
             <div
               data-testid="ctrl-agent-picker"
@@ -1193,14 +1300,22 @@ export function SpaceThreadView({
         <FilePreviewPane
           path={previewTarget.path}
           spaceId={previewTarget.spaceId ?? spaceId}
-          canEdit={!isViewer}
+          sourceScope={previewTarget.sourceScope}
+          versionId={previewTarget.versionId}
+          threadId={threadId}
+          canEdit={!isViewer && !previewTarget.sourceScope && !previewTarget.versionId}
           page={previewTarget.page}
           anchor={previewTarget.anchor}
+          verified={previewTarget.verified}
+          contextLevel={previewTarget.contextLevel}
+          departmentName={previewTarget.departmentName}
+          expiresAt={previewTarget.expiresAt}
+          expired={previewTarget.expired}
           onClose={() => { setPreviewTarget(null); build.close(); }}
           onOpenExternal={() => void api()?.openSpaceFile(previewTarget.path, previewTarget.spaceId ?? spaceId)}
           onSave={() => void api()?.saveSpaceFile(previewTarget.path, previewTarget.spaceId ?? spaceId)}
           onPathChange={(nextPath, page) => setPreviewTarget({ path: nextPath, spaceId: previewTarget.spaceId, page })}
-          onReviseWithAgent={!isViewer ? handleReviseWithAgent : undefined}
+          onReviseWithAgent={!isViewer && !previewTarget.sourceScope ? handleReviseWithAgent : undefined}
         />
       ) : build.item ? (
         <FilePreviewPane progress={build.item} spaceId={spaceId} onClose={build.close} />

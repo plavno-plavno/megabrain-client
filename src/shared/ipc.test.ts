@@ -290,4 +290,147 @@ describe("IPC: фиксированный набор и проверка выз�
       validateInvoke(MAIN_INVOKE, "space.attachPick", [{ spaceId: "spc_01", streamKey: "space:spc_01:thr_1", originThreadId: "thr_1" }]),
     ).toEqual([{ spaceId: "spc_01", streamKey: "space:spc_01:thr_1", originThreadId: "thr_1" }]);
   });
+
+  it("space-context-stage-3: 9 каналов contexts.* и расширенный space.readBlocks валидируются строго", () => {
+    expect(
+      validateInvoke(MAIN_INVOKE, "space.readBlocks", [
+        {
+          path: "docs/contract.pdf",
+          spaceId: "spc_b",
+          sourceScope: "shared:spc_a",
+          versionId: "v1",
+          threadId: "thr_1",
+        },
+      ]),
+    ).toEqual([
+      {
+        path: "docs/contract.pdf",
+        spaceId: "spc_b",
+        sourceScope: "shared:spc_a",
+        versionId: "v1",
+        threadId: "thr_1",
+      },
+    ]);
+    expect(validateInvoke(MAIN_INVOKE, "contexts.list", [])).toEqual([]);
+    expect(validateInvoke(MAIN_INVOKE, "contexts.list", [{ spaceId: "spc_a", includeShared: true }])).toEqual([
+      { spaceId: "spc_a", includeShared: true },
+    ]);
+    expect(validateInvoke(MAIN_INVOKE, "contexts.active", [])).toEqual([]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "contexts.active", [{ spaceId: "spc_b", threadId: "thr_2" }]),
+    ).toEqual([{ spaceId: "spc_b", threadId: "thr_2" }]);
+    expect(validateInvoke(MAIN_INVOKE, "contexts.get", [{ contextId: "ctx_1", spaceId: "spc_a" }])).toEqual([
+      { contextId: "ctx_1", spaceId: "spc_a" },
+    ]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "contexts.create", [
+        {
+          spaceId: "spc_a",
+          name: "Тендер Ромашка",
+          description: "Договоры и прайс",
+          members: [{ refType: "file", refId: "docs/contract.pdf" }],
+        },
+      ]),
+    ).toEqual([
+      {
+        spaceId: "spc_a",
+        name: "Тендер Ромашка",
+        description: "Договоры и прайс",
+        members: [{ refType: "file", refId: "docs/contract.pdf" }],
+      },
+    ]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "contexts.update", [{ contextId: "ctx_1", spaceId: "spc_a", name: "Тендер 2026" }]),
+    ).toEqual([{ contextId: "ctx_1", spaceId: "spc_a", name: "Тендер 2026" }]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "contexts.addMembers", [
+        { contextId: "ctx_1", spaceId: "spc_a", members: [{ refType: "thread", refId: "thr_1", label: "#pricing" }] },
+      ]),
+    ).toEqual([
+      { contextId: "ctx_1", spaceId: "spc_a", members: [{ refType: "thread", refId: "thr_1", label: "#pricing" }] },
+    ]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "contexts.removeMember", [
+        { contextId: "ctx_1", spaceId: "spc_a", refType: "file", refScope: "shared:spc_a", refId: "docs/contract.pdf" },
+      ]),
+    ).toEqual([
+      { contextId: "ctx_1", spaceId: "spc_a", refType: "file", refScope: "shared:spc_a", refId: "docs/contract.pdf" },
+    ]);
+    expect(
+      validateInvoke(MAIN_INVOKE, "contexts.share", [
+        {
+          contextId: "ctx_1",
+          spaceId: "spc_a",
+          mode: "snapshot",
+          targetType: "space",
+          targetId: "spc_b",
+          expiresAt: "2026-12-31T23:59:59.000Z",
+        },
+      ]),
+    ).toEqual([
+      {
+        contextId: "ctx_1",
+        spaceId: "spc_a",
+        mode: "snapshot",
+        targetType: "space",
+        targetId: "spc_b",
+        expiresAt: "2026-12-31T23:59:59.000Z",
+      },
+    ]);
+    expect(validateInvoke(MAIN_INVOKE, "contexts.revokeShare", [{ contextId: "ctx_1", shareId: "shr_1", spaceId: "spc_a" }])).toEqual([
+      { contextId: "ctx_1", shareId: "shr_1", spaceId: "spc_a" },
+    ]);
+
+    // Invalid payloads rejected by .strict(), path rules, and traversal guards
+    expect(() => validateInvoke(MAIN_INVOKE, "contexts.create", [{ name: "   " }])).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "contexts.create", [{ name: "Bad", members: [{ refType: "file", refId: ".derived/docs/a.pdf" }] }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "contexts.addMembers", [{ contextId: "ctx_1", members: [] }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "contexts.share", [{ contextId: "ctx_1", mode: "mirror", targetType: "space", targetId: "spc_b" }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "contexts.share", [{ contextId: "ctx_1", mode: "live", targetType: "space", targetId: "../escape" }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "contexts.revokeShare", [{ contextId: "ctx_1", shareId: "shr_1", extra: 1 }]),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateInvoke(MAIN_INVOKE, "space.readBlocks", [{ path: "docs/a.pdf", sourceScope: "../bad" }]),
+    ).toThrow(IpcValidationError);
+  });
+
+  it("space-context-stage-4: space.readTable валидируется строго", () => {
+    expect(
+      validateInvoke(MAIN_INVOKE, "space.readTable", [
+        {
+          path: "docs/sales.xlsx",
+          spaceId: "spc_b",
+          sourceScope: "shared:spc_a",
+          versionId: "v1",
+          threadId: "thr_1",
+        },
+      ]),
+    ).toEqual([
+      {
+        path: "docs/sales.xlsx",
+        spaceId: "spc_b",
+        sourceScope: "shared:spc_a",
+        versionId: "v1",
+        threadId: "thr_1",
+      },
+    ]);
+    expect(() => validateInvoke(MAIN_INVOKE, "space.readTable", [{ path: ".derived/docs/sales.xlsx.schema.json" }])).toThrow(
+      IpcValidationError,
+    );
+    expect(() => validateInvoke(MAIN_INVOKE, "space.readTable", [{ path: "docs/sales.xlsx", extra: true }])).toThrow(
+      IpcValidationError,
+    );
+    expect(() => validateInvoke(MAIN_INVOKE, "space.readTable", [{ path: "docs/sales.xlsx", sourceScope: "../bad" }])).toThrow(
+      IpcValidationError,
+    );
+  });
 });

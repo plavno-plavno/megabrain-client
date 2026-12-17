@@ -3,8 +3,13 @@
  * Raw HTML is not interpreted (rendered as text); links allow http(s) only and open exclusively via main (`link.open`).
  */
 import { Fragment, type ReactNode } from "react";
-import { FileText, MessageSquare } from "lucide-react";
+import { Database, FileText, Image as ImageIcon, MessageSquare, Table2, X } from "lucide-react";
 import type { CitationRef, ContextAnchor } from "../../src/shared/context";
+import {
+  ContextMetaBadges,
+  inferContextLevelFromScope,
+  isContextExpired,
+} from "@/components/context-meta-badges";
 import { useT, type T } from "./i18n";
 import { findQueryRanges, HighlightedText } from "./search-highlight";
 
@@ -293,11 +298,25 @@ export function formatCitationLocation(anchor: ContextAnchor, t: T): string | nu
     case "message":
       return t("сообщение");
     case "image":
-      return anchor.page ? t("стр. {page}", { page: anchor.page }) : null;
+      if (anchor.page) return t("стр. {page}", { page: anchor.page });
+      return anchor.bbox ? t("область") : t("изображение");
     case "table":
-      return anchor.sheet;
+      if (anchor.rowStart && anchor.rowEnd && anchor.rowEnd > anchor.rowStart) {
+        return t("Лист «{sheet}», стр. {start}–{end}", {
+          sheet: anchor.sheet,
+          start: anchor.rowStart,
+          end: anchor.rowEnd,
+        });
+      }
+      if (anchor.rowStart) {
+        return t("Лист «{sheet}», стр. {start}", {
+          sheet: anchor.sheet,
+          start: anchor.rowStart,
+        });
+      }
+      return t("Лист «{sheet}»", { sheet: anchor.sheet });
     case "db":
-      return anchor.table;
+      return t("БД · {table}", { table: anchor.table });
     case "audio":
       return null;
   }
@@ -319,26 +338,111 @@ export function CitationList({
       <div className="flex flex-wrap gap-1.5">
         {citations.map((c) => {
           const loc = formatCitationLocation(c.anchor, t);
-          const isMsg = c.anchor.kind === "message";
+          const resolvedLevel = inferContextLevelFromScope(c.scope, c.level);
+          const expired = isContextExpired(c.expiresAt, c.expired);
           return (
             <button
               key={`${c.index}-${c.citationId}`}
               type="button"
               data-testid="citation-source-item"
               data-citation-index={String(c.index)}
+              data-citation-kind={c.anchor.kind}
+              data-citation-level={resolvedLevel}
+              data-citation-expired={expired ? "true" : undefined}
               onClick={() => onOpenCitation?.(c)}
               title={c.snippet || c.title}
               aria-label={t("Открыть источник: {title}", { title: c.title })}
-              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-secondary/60 px-2.5 py-1 text-start text-xs text-foreground/90 transition-colors hover:border-brand/50 hover:bg-accent"
+              className={
+                expired
+                  ? "inline-flex max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/5 px-2.5 py-1 text-start text-xs text-foreground/75 transition-colors hover:border-amber-500/60 hover:bg-amber-500/10"
+                  : "inline-flex max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-xl border border-border bg-secondary/60 px-2.5 py-1 text-start text-xs text-foreground/90 transition-colors hover:border-brand/50 hover:bg-accent"
+              }
             >
               <span className="shrink-0 font-mono text-[11px] font-semibold text-brand">[{c.index}]</span>
-              {isMsg ? <MessageSquare className="size-3 shrink-0 text-muted-foreground" /> : <FileText className="size-3 shrink-0 text-muted-foreground" />}
+              {c.anchor.kind === "message" ? (
+                <MessageSquare className="size-3 shrink-0 text-muted-foreground" />
+              ) : c.anchor.kind === "image" ? (
+                <ImageIcon className="size-3 shrink-0 text-muted-foreground" />
+              ) : c.anchor.kind === "table" ? (
+                <Table2 className="size-3 shrink-0 text-muted-foreground" />
+              ) : c.anchor.kind === "db" ? (
+                <Database className="size-3 shrink-0 text-muted-foreground" />
+              ) : (
+                <FileText className="size-3 shrink-0 text-muted-foreground" />
+              )}
               <span className="truncate font-medium">{c.title}</span>
               {loc ? <span className="shrink-0 text-muted-foreground">· {loc}</span> : null}
+              <ContextMetaBadges
+                level={resolvedLevel}
+                scope={c.scope}
+                departmentName={c.departmentName}
+                verified={c.verified}
+                expiresAt={c.expiresAt}
+                expired={expired}
+                compact
+                testIdPrefix="citation"
+              />
             </button>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** Compact inline notice shown when clicking a database citation (`anchor.kind === "db"`). */
+export function DbCitationNotice({
+  citation,
+  onClose,
+}: {
+  citation: CitationRef;
+  onClose: () => void;
+}) {
+  const t = useT();
+  if (citation.anchor.kind !== "db") return null;
+  return (
+    <div
+      role="status"
+      data-testid="db-citation-notice"
+      data-db-connection={citation.anchor.connectionId}
+      data-db-table={citation.anchor.table}
+      className="mx-auto mb-2 flex w-full max-w-chat items-start gap-2.5 rounded-2xl border border-border bg-card px-4 py-2.5 text-start text-xs shadow-xs"
+    >
+      <Database className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className="font-medium text-foreground">
+            {t("Источник базы данных: {title} · таблица {table}", {
+              title: citation.title,
+              table: citation.anchor.table,
+            })}
+          </p>
+          <ContextMetaBadges
+            level={citation.level}
+            scope={citation.scope}
+            departmentName={citation.departmentName}
+            verified={citation.verified}
+            expiresAt={citation.expiresAt}
+            expired={citation.expired}
+            showExpiryDate
+            compact
+            testIdPrefix="citation"
+          />
+        </div>
+        {citation.snippet ? (
+          <p className="mt-0.5 line-clamp-2 text-muted-foreground">{citation.snippet}</p>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={onClose}
+        data-testid="db-citation-notice-close"
+        aria-label={t("Закрыть")}
+        title={t("Закрыть")}
+        className="shrink-0 rounded-full p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
     </div>
   );
 }

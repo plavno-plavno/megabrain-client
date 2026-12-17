@@ -23,15 +23,18 @@ import {
   type PagePreviewState,
   type PageVerificationReport,
 } from "../../src/shared/page-agent";
-import type { PreviewAnchor } from "../../src/shared/context";
+import type { ContextLevel, PreviewAnchor } from "../../src/shared/context";
 import type { SpaceFilePreview } from "../../src/shared/space-files";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { ContextMetaBadges } from "@/components/context-meta-badges";
+import { ImagePreviewPane } from "@/components/image-preview";
 import { PageBuildPane, type PageBuildPaneProps } from "@/components/page-build-pane";
 import { PdfPagesPreviewPane } from "@/components/pdf-pages-preview";
+import { TablePreviewPane } from "@/components/table-preview";
 import { Markdown } from "@/lib/markdown";
 import { findQueryRanges, HighlightedText } from "@/lib/search-highlight";
-import { cn, fileName, isDocxPath, isHtmlPath, isPdfPath, isTextPreviewablePath } from "@/lib/utils";
+import { cn, fileName, isDocxPath, isHtmlPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
 import { CodeEditor, languageForPath } from "@/components/code-editor";
 import type { Artifact } from "../../src/shared/space-files";
 import { useArtifactUpdate } from "./use-artifact-update";
@@ -42,7 +45,7 @@ import { SpiralMark } from "@/components/ui/spring-logo";
 
 const LazyDocxEditorPane = lazy(() => import("@/components/docx-editor").then((m) => ({ default: m.DocxEditorPane })));
 
-export { isDocxPath, isHtmlPath, isPdfPath, isTextPreviewablePath };
+export { isDocxPath, isHtmlPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath };
 
 /** Whether the file can be displayed in rendered Markdown mode. */
 export function isMarkdownPath(path: string): boolean {
@@ -93,7 +96,10 @@ type HtmlSourceState =
  */
 type PreviewProps = PageBuildPaneProps | Omit<Parameters<typeof StoredFilePreviewPane>[0], "moving">;
 type PreviewPhase = "opening" | "open" | "leaving" | "entering" | "closing";
-const previewKey = (p: PreviewProps) => ("progress" in p ? "build:" + p.progress.runId : `file:${p.spaceId ?? ""}:${p.path}`);
+const previewKey = (p: PreviewProps) =>
+  "progress" in p
+    ? "build:" + p.progress.runId
+    : `file:${p.spaceId ?? ""}:${p.sourceScope ?? ""}:${p.versionId ?? ""}:${p.path}`;
 const motionEnabled = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
 
 export function FilePreviewPane(props: PreviewProps) {
@@ -154,11 +160,20 @@ function StoredFilePreviewPane({
   moving,
   path,
   spaceId,
+  sourceScope,
+  versionId,
+  threadId,
+  conversationId,
   canEdit = true,
   page,
   reportPath,
   highlightQuery,
   anchor,
+  verified,
+  contextLevel,
+  departmentName,
+  expiresAt,
+  expired,
   onClose,
   onOpenExternal,
   onSave,
@@ -169,11 +184,20 @@ function StoredFilePreviewPane({
   moving: boolean;
   path: string;
   spaceId?: string;
+  sourceScope?: string;
+  versionId?: string;
+  threadId?: string;
+  conversationId?: string;
   canEdit?: boolean;
   page?: ArtifactPageMeta;
   reportPath?: string;
   highlightQuery?: string;
   anchor?: PreviewAnchor;
+  verified?: boolean;
+  contextLevel?: ContextLevel;
+  departmentName?: string;
+  expiresAt?: string;
+  expired?: boolean;
   onClose: () => void;
   onOpenExternal?: () => void;
   onSave?: () => void;
@@ -181,6 +205,9 @@ function StoredFilePreviewPane({
   onPathChange?: (nextPath: string, page?: ArtifactPageMeta) => void;
   onReviseWithAgent?: (docPath: string) => void;
 }) {
+  const safeOpenExternal = !sourceScope ? onOpenExternal : undefined;
+  const safeSave = !sourceScope ? onSave : undefined;
+
   if (isHtmlPath(path)) {
     return (
       <HtmlFilePreviewPane
@@ -192,25 +219,78 @@ function StoredFilePreviewPane({
         page={page}
         reportPath={reportPath}
         onClose={onClose}
-        onSave={onSave}
+        onSave={safeSave}
         onSaved={onSaved}
       />
     );
   }
-  if (isPdfPath(path) && (anchor?.kind === "pdf" || typeof api()?.readSpaceBlocks === "function" || typeof api()?.readSpacePreview !== "function")) {
+  if (isPdfPath(path) && (anchor?.kind === "pdf" || anchor?.kind === "image" || typeof api()?.readSpaceBlocks === "function" || typeof api()?.readSpacePreview !== "function")) {
     return (
       <PdfPagesPreviewPane
         path={path}
         spaceId={spaceId}
+        sourceScope={sourceScope}
+        versionId={versionId}
+        threadId={threadId}
+        conversationId={conversationId}
         anchor={anchor}
         highlightQuery={highlightQuery}
+        verified={verified}
+        contextLevel={contextLevel}
+        departmentName={departmentName}
+        expiresAt={expiresAt}
+        expired={expired}
         onClose={onClose}
-        onOpenExternal={onOpenExternal}
-        onSave={onSave}
+        onOpenExternal={safeOpenExternal}
+        onSave={safeSave}
       />
     );
   }
-  if (isDocxPath(path)) {
+  if (isImagePath(path)) {
+    return (
+      <ImagePreviewPane
+        path={path}
+        spaceId={spaceId}
+        sourceScope={sourceScope}
+        versionId={versionId}
+        threadId={threadId}
+        conversationId={conversationId}
+        anchor={anchor}
+        highlightQuery={highlightQuery}
+        verified={verified}
+        contextLevel={contextLevel}
+        departmentName={departmentName}
+        expiresAt={expiresAt}
+        expired={expired}
+        onClose={onClose}
+        onOpenExternal={safeOpenExternal}
+        onSave={safeSave}
+      />
+    );
+  }
+  if (isTabularPath(path)) {
+    return (
+      <TablePreviewPane
+        path={path}
+        spaceId={spaceId}
+        sourceScope={sourceScope}
+        versionId={versionId}
+        threadId={threadId}
+        conversationId={conversationId}
+        anchor={anchor}
+        highlightQuery={highlightQuery}
+        verified={verified}
+        contextLevel={contextLevel}
+        departmentName={departmentName}
+        expiresAt={expiresAt}
+        expired={expired}
+        onClose={onClose}
+        onOpenExternal={safeOpenExternal}
+        onSave={safeSave}
+      />
+    );
+  }
+  if (isDocxPath(path) && !sourceScope && !versionId) {
     const docAnchor = anchor?.kind === "doc" ? anchor : undefined;
     return (
       <Suspense
@@ -233,7 +313,7 @@ function StoredFilePreviewPane({
           anchorHeading={docAnchor?.heading}
           anchorQuote={docAnchor?.quote}
           onClose={onClose}
-          onSave={onSave}
+          onSave={safeSave}
           onSaved={onSaved}
           onPathChange={onPathChange}
           onReviseWithAgent={onReviseWithAgent}
@@ -243,15 +323,24 @@ function StoredFilePreviewPane({
   }
   return (
     <FileContentPane
-      key={path}
+      key={`${path}:${sourceScope ?? ""}:${versionId ?? ""}`}
       path={path}
       spaceId={spaceId}
-      canEdit={canEdit && isTextPreviewablePath(path)}
+      sourceScope={sourceScope}
+      versionId={versionId}
+      threadId={threadId}
+      conversationId={conversationId}
+      canEdit={canEdit && !sourceScope && !versionId && isTextPreviewablePath(path)}
       highlightQuery={highlightQuery}
       anchor={anchor}
+      verified={verified}
+      contextLevel={contextLevel}
+      departmentName={departmentName}
+      expiresAt={expiresAt}
+      expired={expired}
       onClose={onClose}
-      onOpenExternal={onOpenExternal}
-      onSave={onSave}
+      onOpenExternal={safeOpenExternal}
+      onSave={safeSave}
       onSaved={onSaved}
     />
   );
@@ -949,9 +1038,18 @@ function HtmlFilePreviewPane({
 function FileContentPane({
   path,
   spaceId,
+  sourceScope,
+  versionId,
+  threadId,
+  conversationId,
   canEdit = true,
   highlightQuery,
   anchor,
+  verified,
+  contextLevel,
+  departmentName,
+  expiresAt,
+  expired,
   onClose,
   onOpenExternal,
   onSave,
@@ -959,9 +1057,18 @@ function FileContentPane({
 }: {
   path: string;
   spaceId?: string;
+  sourceScope?: string;
+  versionId?: string;
+  threadId?: string;
+  conversationId?: string;
   canEdit?: boolean;
   highlightQuery?: string;
   anchor?: PreviewAnchor;
+  verified?: boolean;
+  contextLevel?: ContextLevel;
+  departmentName?: string;
+  expiresAt?: string;
+  expired?: boolean;
   onClose: () => void;
   onOpenExternal?: () => void;
   onSave?: () => void;
@@ -979,6 +1086,7 @@ function FileContentPane({
   const effectiveHighlightQuery = anchorQuote ?? (anchor?.kind === "doc" ? anchor.heading : undefined) ?? highlightQuery;
 
   const [state, setState] = useState<PreviewState>({ status: "loading" });
+  const [blocksMeta, setBlocksMeta] = useState<{ verified?: boolean; expiresAt?: string } | null>(null);
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<"preview" | "edit">(isMd && !jumpToLine ? "preview" : "edit");
   const [saving, setSaving] = useState(false);
@@ -1018,6 +1126,44 @@ function FileContentPane({
     let cancelled = false;
     setState({ status: "loading" });
     setDraft("");
+    setBlocksMeta(null);
+    const crossScope = Boolean(
+      (sourceScope && sourceScope !== (spaceId ? `shared:${spaceId}` : undefined)) || versionId,
+    );
+    if (crossScope && api()?.readSpaceBlocks) {
+      void api()!
+        .readSpaceBlocks(path, spaceId, {
+          ...(sourceScope ? { sourceScope } : {}),
+          ...(versionId ? { versionId } : {}),
+          ...(threadId ? { threadId } : {}),
+          ...(conversationId ? { conversationId } : {}),
+        })
+        .then(
+          (r) => {
+            if (cancelled) return;
+            if (!r.ok) {
+              setState({ status: "error", code: r.error.code });
+            } else {
+              const joined = r.value.blocks.map((b) => b.text).filter(Boolean).join("\n\n");
+              if (r.value.verified !== undefined || r.value.expiresAt !== undefined) {
+                setBlocksMeta({ verified: r.value.verified, expiresAt: r.value.expiresAt });
+              }
+              if (!isTextPreviewablePath(path)) {
+                setState({ status: "readonly", preview: { kind: "document", text: joined } });
+              } else {
+                setState({ status: "ready", text: joined });
+                setDraft(joined);
+              }
+            }
+          },
+          () => {
+            if (!cancelled) setState({ status: "error", code: "failed" });
+          },
+        );
+      return () => {
+        cancelled = true;
+      };
+    }
     const req = isTextPreviewablePath(path)
       ? api()?.readSpaceText?.(path, spaceId) ?? api()?.readSpaceMarkdown?.(path, spaceId)
       : api()?.readSpacePreview?.(path, spaceId);
@@ -1046,7 +1192,7 @@ function FileContentPane({
     return () => {
       cancelled = true;
     };
-  }, [path, spaceId, revision]);
+  }, [conversationId, path, revision, sourceScope, spaceId, threadId, versionId]);
 
   useEffect(() => {
     if (!effectiveHighlightQuery?.trim()) return;
@@ -1107,17 +1253,26 @@ function FileContentPane({
     <aside
       aria-label={fileName(path)}
       data-testid="file-preview-pane"
-      className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 flex-col border-l border-border bg-card"
+      className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 flex-col border-s border-border bg-card"
     >
       <div className="flex max-h-[45%] shrink-0 flex-wrap items-center justify-between gap-2 overflow-y-auto border-b border-border px-4 py-3">
         <div className="min-w-0 flex-1 basis-44">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-sm font-semibold tracking-tight" data-testid="md-preview-title">
               {fileName(path)}
             </h2>
             <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 font-mono text-[11px] text-muted-foreground" data-testid="editor-language">
               {isTextPreviewablePath(path) ? lang.label : fileName(path).split(".").pop()?.toUpperCase()}
             </span>
+            <ContextMetaBadges
+              level={contextLevel}
+              scope={sourceScope}
+              departmentName={departmentName}
+              verified={verified ?? blocksMeta?.verified}
+              expiresAt={expiresAt ?? blocksMeta?.expiresAt}
+              expired={expired}
+              showExpiryDate
+            />
             {!canEdit ? (
               <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="editor-readonly-badge">
                 {t("Только чтение")}

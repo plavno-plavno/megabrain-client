@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CitationRef } from "../../src/shared/context";
-import { CitationList, Markdown } from "./markdown";
+import { CitationList, DbCitationNotice, Markdown } from "./markdown";
 
 afterEach(cleanup);
 
@@ -85,5 +85,140 @@ describe("space-context-ui: безопасный рендер цитат и бл
 
     fireEvent.click(items[1]!);
     expect(onOpenCitation).toHaveBeenCalledWith(CITATIONS[1]);
+  });
+
+  it("форматирует цитаты изображений (область, стр. N, изображение) и выжимок тредов без ML-жаргона (Stage 2)", () => {
+    const stage2Citations: readonly CitationRef[] = [
+      {
+        index: 1,
+        citationId: "cit-img-bbox",
+        sourceId: "inbox/addendum-scan.png",
+        scope: "shared:spc_1",
+        spaceId: "spc_1",
+        filePath: "inbox/addendum-scan.png",
+        title: "addendum-scan.png",
+        snippet: "Скидка 7% при предоплате",
+        anchor: { kind: "image", bbox: [0.1, 0.2, 0.8, 0.4], quote: "Скидка 7%" },
+      },
+      {
+        index: 2,
+        citationId: "cit-scan-pdf",
+        sourceId: "docs/scan.pdf",
+        scope: "shared:spc_1",
+        spaceId: "spc_1",
+        filePath: "docs/scan.pdf",
+        title: "scan.pdf",
+        snippet: "Отсрочка 30 дней",
+        anchor: { kind: "image", page: 2 },
+      },
+      {
+        index: 3,
+        citationId: "cit-img-plain",
+        sourceId: "docs/diagram.png",
+        scope: "shared:spc_1",
+        spaceId: "spc_1",
+        filePath: "docs/diagram.png",
+        title: "diagram.png",
+        snippet: "Архитектурная схема",
+        anchor: { kind: "image" },
+      },
+      {
+        index: 4,
+        citationId: "cit-thread-summary",
+        sourceId: "thread:pricing",
+        scope: "shared:spc_1",
+        spaceId: "spc_1",
+        title: "#pricing",
+        snippet: "CFO утвердил скидку 7%",
+        anchor: { kind: "message", threadId: "pricing", messageId: "m-42", seq: 15 },
+      },
+    ];
+
+    const onOpenCitation = vi.fn();
+    const { getByTestId, getAllByTestId } = render(
+      <CitationList citations={stage2Citations} onOpenCitation={onOpenCitation} />,
+    );
+
+    const list = getByTestId("citation-list");
+    expect(list.textContent).not.toMatch(/\b(vlm|ocr|rag)\b|вектор|чанк|эмбеддинг/i);
+
+    const items = getAllByTestId("citation-source-item");
+    expect(items).toHaveLength(4);
+    expect(items[0]?.getAttribute("data-citation-kind")).toBe("image");
+    expect(items[0]?.textContent).toContain("addendum-scan.png");
+    expect(items[0]?.textContent).toContain("область");
+    expect(items[1]?.textContent).toContain("стр. 2");
+    expect(items[2]?.textContent).toContain("изображение");
+    expect(items[3]?.getAttribute("data-citation-kind")).toBe("message");
+    expect(items[3]?.textContent).toContain("#pricing");
+    expect(items[3]?.textContent).toContain("сообщение");
+
+    fireEvent.click(items[3]!);
+    expect(onOpenCitation).toHaveBeenCalledWith(stage2Citations[3]);
+  });
+
+  it("отображает бейджи «Проверено», уровня («Компания»/«Департамент») и «Устарело» в CitationList и DbCitationNotice (Stage 5)", () => {
+    const stage5Citations: readonly CitationRef[] = [
+      {
+        index: 1,
+        citationId: "cit-co",
+        sourceId: "docs/hr-policy.pdf",
+        scope: "company:acme",
+        filePath: "docs/hr-policy.pdf",
+        title: "hr-policy.pdf",
+        snippet: "Отпуск оформляется за 14 дней",
+        anchor: { kind: "pdf", page: 2 },
+        verified: true,
+        level: "company",
+      },
+      {
+        index: 2,
+        citationId: "cit-expired",
+        sourceId: "docs/old-price.pdf",
+        scope: "dept:7",
+        filePath: "docs/old-price.pdf",
+        title: "old-price.pdf",
+        snippet: "Прайс 2024",
+        anchor: { kind: "pdf", page: 1 },
+        verified: true,
+        level: "department",
+        departmentName: "Продажи",
+        expiresAt: "2024-01-01T00:00:00.000Z",
+      },
+      {
+        index: 3,
+        citationId: "cit-db-co",
+        sourceId: "mcp:erp/customers",
+        scope: "company:acme",
+        title: "ERP",
+        snippet: "Справочник клиентов",
+        anchor: { kind: "db", connectionId: "erp", table: "customers" },
+        verified: true,
+      },
+    ];
+
+    const { container, getAllByTestId, getByTestId } = render(
+      <>
+        <CitationList citations={stage5Citations} onOpenCitation={() => {}} />
+        <DbCitationNotice citation={stage5Citations[2]!} onClose={() => {}} />
+      </>,
+    );
+
+    const items = getAllByTestId("citation-source-item");
+    expect(items[0]?.getAttribute("data-citation-level")).toBe("company");
+    expect(items[0]?.textContent).toContain("Компания");
+    expect(items[0]?.textContent).toContain("Проверено");
+    expect(items[0]?.textContent).not.toContain("Устарело");
+
+    expect(items[1]?.getAttribute("data-citation-level")).toBe("department");
+    expect(items[1]?.getAttribute("data-citation-expired")).toBe("true");
+    expect(items[1]?.textContent).toContain("Продажи");
+    expect(items[1]?.textContent).toContain("Устарело");
+    expect(items[1]?.textContent).not.toContain("Проверено");
+
+    const dbNotice = getByTestId("db-citation-notice");
+    expect(dbNotice.textContent).toContain("Компания");
+    expect(dbNotice.textContent).toContain("Проверено");
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 });

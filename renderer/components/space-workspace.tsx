@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { AtSign, Bell, BellOff, Bot, FolderKanban, MessageSquare, Plus, Trash2, Users } from "lucide-react";
+import { AtSign, Bell, BellOff, Bot, FolderKanban, Layers, MessageSquare, Plus, Trash2, Users } from "lucide-react";
 import { emptyDialog } from "../../src/shared/dialog";
 import { computeOtherReadWatermark, spaceStreamKey, type ThreadNotifyMode } from "../../src/shared/spaces";
 import {
@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { SpaceContextsPage } from "@/components/space-contexts";
 import { SpaceFilesPage } from "@/components/space-files";
 import { SpaceMembersPage } from "@/components/space-members";
 import { SpaceRosterPage } from "@/components/space-roster";
@@ -26,7 +27,7 @@ import type { FileNavigationTarget, MessageFocusTarget } from "@/components/hist
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 
-type SpaceTab = "threads" | "files" | "roster" | "members";
+type SpaceTab = "threads" | "files" | "contexts" | "roster" | "members";
 
 function roleTitle(role: SpaceRole, t: ReturnType<typeof useT>): string {
   if (role === "owner") return t("Владелец");
@@ -95,6 +96,8 @@ export function SpaceWorkspace({
 }) {
   const t = useT();
   const [focusUserId, setFocusUserId] = useState<string>();
+  const [focusContextId, setFocusContextId] = useState<string>();
+  const [contextsRefreshNonce, setContextsRefreshNonce] = useState(0);
   const [tab, setTab] = useState<SpaceTab>("threads");
   const [space, setSpace] = useState<SpaceDetails | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -145,6 +148,7 @@ export function SpaceWorkspace({
 
   useEffect(() => {
     setFocusUserId(undefined);
+    setFocusContextId(undefined);
     setActiveThreadId(null);
     setLoadedStreamKey(null);
     setThreads([]);
@@ -375,6 +379,19 @@ export function SpaceWorkspace({
           <button
             type="button"
             role="tab"
+            aria-selected={tab === "contexts"}
+            data-testid="space-tab-contexts"
+            onClick={() => { setFocusContextId(undefined); setTab("contexts"); }}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
+              tab === "contexts" ? "bg-primary text-primary-foreground" : "text-foreground dark:text-foreground/70 hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <Layers className="h-3.5 w-3.5" /> {t("Контексты")}
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={tab === "roster"}
             data-testid="space-tab-roster"
             onClick={() => setTab("roster")}
@@ -563,7 +580,9 @@ export function SpaceWorkspace({
               {currentThread ? (
                 <SpaceThreadView
                   spaceId={spaceId}
+                  spaceTitle={space.title}
                   threadId={currentThread.id}
+                  threadTitleText={currentThread.title}
                   threadTitle={showThreadPicker ? (
                     <select
                       data-testid="thread-picker"
@@ -622,6 +641,12 @@ export function SpaceWorkspace({
                   onSent={onSent}
                   indexStatusByKey={indexStatusByKey}
                   onNavigateCitation={onNavigateCitation}
+                  onOpenContextsTab={(ctxId) => {
+                    setFocusContextId(ctxId);
+                    setTab("contexts");
+                  }}
+                  contextsRefreshNonce={contextsRefreshNonce}
+                  onContextsChanged={() => setContextsRefreshNonce((n) => n + 1)}
                   quotaBlockedBy={quotaBlockedBy}
                   quotaChecking={quotaChecking}
                   onCheckQuota={onCheckQuota}
@@ -654,6 +679,19 @@ export function SpaceWorkspace({
                   }
                 : undefined
             }
+          />
+        ) : null}
+        {tab === "contexts" ? (
+          <SpaceContextsPage
+            key={spaceId}
+            spaceId={spaceId}
+            spaceRole={space.role}
+            online={online}
+            threads={threads}
+            spaces={spaces}
+            selfUserId={selfUserId}
+            focusContextId={focusContextId}
+            onContextsChanged={() => setContextsRefreshNonce((n) => n + 1)}
           />
         ) : null}
         {tab === "roster" ? <SpaceRosterPage spaceId={spaceId} agents={space.agents} connections={space.connections} /> : null}

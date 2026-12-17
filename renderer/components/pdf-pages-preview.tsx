@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, X } from "lucide-react";
-import type { ContextBlocksResponse, PreviewAnchor } from "../../src/shared/context";
+import type { ContextBlocksResponse, ContextLevel, PreviewAnchor } from "../../src/shared/context";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { findQueryRanges, HighlightedText } from "@/lib/search-highlight";
 import { fileName } from "@/lib/utils";
+import { ContextMetaBadges } from "@/components/context-meta-badges";
 import { usePagePreviewOccluded } from "@/components/page-preview-occlusion";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
@@ -19,14 +20,19 @@ type BlocksState =
 interface PageEntry {
   readonly page: number;
   readonly text: string;
+  readonly fromScan: boolean;
 }
 
 function groupBlocksByPage(data: ContextBlocksResponse): { pages: PageEntry[]; totalPages: number } {
   const byPage = new Map<number, string[]>();
+  const scannedPages = new Set<number>();
+  const nativePages = new Set<number>();
   let maxPage = data.totalPages ?? 0;
   for (const b of data.blocks) {
     const p = b.anchor.kind === "pdf" ? b.anchor.page : b.anchor.kind === "image" && b.anchor.page ? b.anchor.page : 1;
     if (p > maxPage) maxPage = p;
+    if (b.anchor.kind === "image") scannedPages.add(p);
+    else if (b.anchor.kind === "pdf" && b.text.trim().length > 0) nativePages.add(p);
     const list = byPage.get(p);
     if (list) list.push(b.text);
     else byPage.set(p, [b.text]);
@@ -34,7 +40,11 @@ function groupBlocksByPage(data: ContextBlocksResponse): { pages: PageEntry[]; t
   const totalPages = Math.max(1, maxPage, byPage.size);
   const pages: PageEntry[] = [];
   for (let p = 1; p <= totalPages; p += 1) {
-    pages.push({ page: p, text: (byPage.get(p) ?? []).join("\n\n").trim() });
+    pages.push({
+      page: p,
+      text: (byPage.get(p) ?? []).join("\n\n").trim(),
+      fromScan: scannedPages.has(p) && !nativePages.has(p),
+    });
   }
   return { pages, totalPages };
 }
@@ -61,16 +71,34 @@ function quoteFromAnchor(anchor: PreviewAnchor | undefined): string | undefined 
 export function PdfPagesPreviewPane({
   path,
   spaceId,
+  sourceScope,
+  versionId,
+  threadId,
+  conversationId,
   anchor,
   highlightQuery,
+  verified,
+  contextLevel,
+  departmentName,
+  expiresAt,
+  expired,
   onClose,
   onOpenExternal,
   onSave,
 }: {
   path: string;
   spaceId?: string;
+  sourceScope?: string;
+  versionId?: string;
+  threadId?: string;
+  conversationId?: string;
   anchor?: PreviewAnchor;
   highlightQuery?: string;
+  verified?: boolean;
+  contextLevel?: ContextLevel;
+  departmentName?: string;
+  expiresAt?: string;
+  expired?: boolean;
   onClose: () => void;
   onOpenExternal?: () => void;
   onSave?: () => void;
@@ -104,7 +132,15 @@ export function PdfPagesPreviewPane({
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    const req = api()?.readSpaceBlocks?.(path, spaceId);
+    const hasOpts = Boolean(sourceScope || versionId || threadId || conversationId);
+    const req = hasOpts
+      ? api()?.readSpaceBlocks?.(path, spaceId, {
+          ...(sourceScope ? { sourceScope } : {}),
+          ...(versionId ? { versionId } : {}),
+          ...(threadId ? { threadId } : {}),
+          ...(conversationId ? { conversationId } : {}),
+        })
+      : api()?.readSpaceBlocks?.(path, spaceId);
     if (!req) {
       setState({ status: "error", code: "unavailable" });
       return undefined;
@@ -125,7 +161,7 @@ export function PdfPagesPreviewPane({
     return () => {
       cancelled = true;
     };
-  }, [path, spaceId]);
+  }, [conversationId, path, sourceScope, spaceId, threadId, versionId]);
 
   const { pages, totalPages } = useMemo(() => {
     if (state.status !== "ready") return { pages: [] as PageEntry[], totalPages: 1 };
@@ -180,7 +216,7 @@ export function PdfPagesPreviewPane({
     >
       <div className="flex max-h-[45%] shrink-0 flex-wrap items-center justify-between gap-2 overflow-y-auto border-b border-border px-4 py-3">
         <div className="min-w-0 flex-1 basis-44">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <FileText className="h-4 w-4 shrink-0 text-brand" />
             <h2 className="truncate text-sm font-semibold tracking-tight" data-testid="md-preview-title">
               {fileName(path)}
@@ -188,6 +224,23 @@ export function PdfPagesPreviewPane({
             <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 font-mono text-[11px] text-muted-foreground" data-testid="editor-language">
               PDF
             </span>
+            <ContextMetaBadges
+              level={contextLevel}
+              scope={sourceScope}
+              departmentName={departmentName}
+              verified={verified ?? (state.status === "ready" ? state.data.verified : undefined)}
+              expiresAt={expiresAt ?? (state.status === "ready" ? state.data.expiresAt : undefined)}
+              expired={expired}
+              showExpiryDate
+            />
+            {activePageEntry?.fromScan ? (
+              <span
+                data-testid="pdf-scanned-badge"
+                className="shrink-0 rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 text-[11px] font-medium text-brand"
+              >
+                {t("Распознано со скана")}
+              </span>
+            ) : null}
           </div>
           <p className="truncate text-xs text-muted-foreground" title={path} data-testid="md-preview-path">
             {path}

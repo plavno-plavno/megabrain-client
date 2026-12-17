@@ -486,8 +486,98 @@ handle("space.readPreview", (a) => {
   return fileResult(() => spaceActions.readPreview(m.path, m.spaceId));
 });
 handle("space.readBlocks", (a) => {
-  const m = first<{ path: string; spaceId?: string }>(a);
-  return fileResult(() => spaceActions.readBlocks(m.path, m.spaceId));
+  const m = first<{
+    path: string;
+    spaceId?: string;
+    sourceScope?: string;
+    versionId?: string;
+    threadId?: string;
+    conversationId?: string;
+  }>(a);
+  return fileResult(() =>
+    spaceActions.readBlocks(m.path, m.spaceId, {
+      ...(m.sourceScope ? { sourceScope: m.sourceScope } : {}),
+      ...(m.versionId ? { versionId: m.versionId } : {}),
+      ...(m.threadId ? { threadId: m.threadId } : {}),
+      ...(m.conversationId ? { conversationId: m.conversationId } : {}),
+    }),
+  );
+});
+handle("space.readTable", (a) => {
+  const m = first<{
+    path: string;
+    spaceId?: string;
+    sourceScope?: string;
+    versionId?: string;
+    threadId?: string;
+    conversationId?: string;
+  }>(a);
+  return fileResult(() =>
+    spaceActions.readTable(m.path, m.spaceId, {
+      ...(m.sourceScope ? { sourceScope: m.sourceScope } : {}),
+      ...(m.versionId ? { versionId: m.versionId } : {}),
+      ...(m.threadId ? { threadId: m.threadId } : {}),
+      ...(m.conversationId ? { conversationId: m.conversationId } : {}),
+    }),
+  );
+});
+handle("contexts.list", (a) => {
+  const m = Array.isArray(a) && a.length > 0 ? first<{ spaceId?: string; includeShared?: boolean }>(a) : undefined;
+  return fileResult(() => spaceFiles.listContexts(m));
+});
+handle("contexts.active", (a) => {
+  const m =
+    Array.isArray(a) && a.length > 0
+      ? first<{ spaceId?: string; threadId?: string; conversationId?: string }>(a)
+      : undefined;
+  return fileResult(() => spaceFiles.activeContexts(m));
+});
+handle("contexts.get", (a) => {
+  const m = first<{ contextId: string; spaceId?: string; threadId?: string; conversationId?: string }>(a);
+  return fileResult(() => spaceFiles.getContext(m));
+});
+handle("contexts.create", (a) => {
+  const m = first<{
+    spaceId?: string;
+    name: string;
+    description?: string;
+    threadId?: string;
+    members?: import("../shared/context.js").ContextMemberInput[];
+  }>(a);
+  return fileResult(() => spaceFiles.createContext(m));
+});
+handle("contexts.update", (a) => {
+  const m = first<{ contextId: string; spaceId?: string; name?: string; description?: string; archive?: boolean }>(a);
+  return fileResult(() => spaceFiles.updateContext(m));
+});
+handle("contexts.addMembers", (a) => {
+  const m = first<{ contextId: string; spaceId?: string; members: import("../shared/context.js").ContextMemberInput[] }>(a);
+  return fileResult(() => spaceFiles.addContextMembers(m));
+});
+handle("contexts.removeMember", (a) => {
+  const m = first<{
+    contextId: string;
+    spaceId?: string;
+    refType: import("../shared/context.js").ContextMemberRefType;
+    refScope: string;
+    refId: string;
+  }>(a);
+  return fileResult(() => spaceFiles.removeContextMember(m));
+});
+handle("contexts.share", (a) => {
+  const m = first<{
+    contextId: string;
+    spaceId?: string;
+    mode: import("../shared/context.js").ContextShareMode;
+    targetType: import("../shared/context.js").ContextShareTargetType;
+    targetId: string;
+    expiresAt?: string;
+  }>(a);
+  return fileResult(() => spaceFiles.shareContext(m));
+});
+handle("contexts.revokeShare", (a) => {
+  const m = first<{ contextId: string; shareId: string; spaceId?: string }>(a);
+  return fileResult(() => spaceFiles.revokeContextShare(m));
 });
 handle("space.readText", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);

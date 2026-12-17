@@ -1,5 +1,12 @@
 import { LANGUAGES } from "./i18n.js";
 import { z } from "zod";
+import {
+  ContextEntityId,
+  ContextMemberInput,
+  ContextMemberRefType,
+  ContextShareMode,
+  ContextShareTargetType,
+} from "./context.js";
 import { DocxCreateInput, DocxReadInput, DocxWriteInput } from "./docx.js";
 import { PagePreviewBounds, PagePreviewId, SpacePath } from "./page-agent.js";
 import { SearchContextInput, SearchQueryInput } from "./search.js";
@@ -104,7 +111,128 @@ export const MAIN_INVOKE = {
   "space.readMarkdown": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readText": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.readPreview": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
-  "space.readBlocks": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
+  "space.readBlocks": z.tuple([
+    z
+      .object({
+        path: spacePath,
+        spaceId: SpaceId.optional(),
+        sourceScope: ContextEntityId.optional(),
+        versionId: ContextEntityId.optional(),
+        threadId: ThreadId.optional(),
+        conversationId: ContextEntityId.optional(),
+      })
+      .strict(),
+  ]),
+  "space.readTable": z.tuple([
+    z
+      .object({
+        path: spacePath,
+        spaceId: SpaceId.optional(),
+        sourceScope: ContextEntityId.optional(),
+        versionId: ContextEntityId.optional(),
+        threadId: ThreadId.optional(),
+        conversationId: ContextEntityId.optional(),
+      })
+      .strict(),
+  ]),
+  /** Named contexts and live/snapshot sharing (`space-context-stage-3`). */
+  "contexts.list": z.union([
+    z.tuple([]),
+    z.tuple([z.object({ spaceId: SpaceId.optional(), includeShared: z.boolean().optional() }).strict()]),
+  ]),
+  "contexts.active": z.union([
+    z.tuple([]),
+    z.tuple([
+      z
+        .object({
+          spaceId: SpaceId.optional(),
+          threadId: ThreadId.optional(),
+          conversationId: ContextEntityId.optional(),
+        })
+        .strict(),
+    ]),
+  ]),
+  "contexts.get": z.tuple([
+    z
+      .object({
+        contextId: ContextEntityId,
+        spaceId: SpaceId.optional(),
+        threadId: ThreadId.optional(),
+        conversationId: ContextEntityId.optional(),
+      })
+      .strict(),
+  ]),
+  "contexts.create": z.tuple([
+    z
+      .object({
+        spaceId: SpaceId.optional(),
+        name: shortText,
+        description: z.string().max(2000).optional(),
+        threadId: ThreadId.optional(),
+        members: z.array(ContextMemberInput).max(200).optional(),
+      })
+      .strict(),
+  ]),
+  "contexts.update": z.tuple([
+    z
+      .object({
+        contextId: ContextEntityId,
+        spaceId: SpaceId.optional(),
+        name: shortText.optional(),
+        description: z.string().max(2000).optional(),
+        archive: z.boolean().optional(),
+      })
+      .strict(),
+  ]),
+  "contexts.addMembers": z.tuple([
+    z
+      .object({
+        contextId: ContextEntityId,
+        spaceId: SpaceId.optional(),
+        members: z.array(ContextMemberInput).min(1).max(200),
+      })
+      .strict(),
+  ]),
+  "contexts.removeMember": z.tuple([
+    z
+      .object({
+        contextId: ContextEntityId,
+        spaceId: SpaceId.optional(),
+        refType: ContextMemberRefType,
+        refScope: ContextEntityId,
+        refId: z
+          .string()
+          .min(1)
+          .max(1024)
+          .refine((v) => !v.includes("..") && !v.includes("\0")),
+      })
+      .strict(),
+  ]),
+  "contexts.share": z.tuple([
+    z
+      .object({
+        contextId: ContextEntityId,
+        spaceId: SpaceId.optional(),
+        mode: ContextShareMode,
+        targetType: ContextShareTargetType,
+        targetId: z
+          .string()
+          .min(1)
+          .max(300)
+          .refine((v) => !v.includes("..") && !v.includes("\0")),
+        expiresAt: z.iso.datetime().optional(),
+      })
+      .strict(),
+  ]),
+  "contexts.revokeShare": z.tuple([
+    z
+      .object({
+        contextId: ContextEntityId,
+        shareId: ContextEntityId,
+        spaceId: SpaceId.optional(),
+      })
+      .strict(),
+  ]),
   "space.writeText": z.tuple([z.object({ path: spacePath, content: z.string().max(2_000_000), spaceId: SpaceId.optional() }).strict()]),
   "conversations.list": z.tuple([]),
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),

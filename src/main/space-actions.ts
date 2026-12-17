@@ -24,13 +24,17 @@ import {
   fileName,
   isExtractableDocument,
   isPdfPath,
+  isTabularPath,
   isTextPreviewablePath,
+  type ContextBlocksReadOptions,
   type ContextBlocksResponse,
+  type ContextTableResponse,
   type SpaceFile,
   type SpaceFilePreview,
 } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
 import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
+import { parseTabularPreviewInMain } from "./tabular-preview.js";
 
 /** Attachments per message — no more than what the gateway accepts. */
 export const MAX_ATTACHMENTS = 10;
@@ -43,13 +47,13 @@ const MAX_BINARY_PREVIEW = 10 * 1024 * 1024;
  * File types safe to open with the system default app immediately after download. Executables and scripts
  * (which the agent might save) are only saved: opening them would execute them.
  */
-const OPENABLE = /\.(pdf|txt|md|csv|json|xml|html?|docx?|xlsx?|pptx?|odt|ods|odp|rtf|png|jpe?g|gif|webp|svg)$/i;
+const OPENABLE = /\.(pdf|txt|md|csv|json|xml|html?|docx?|xlsx?|pptx?|odt|ods|odp|rtf|png|jpe?g|gif|webp|bmp|svg)$/i;
 
 export const canOpen = (path: string): boolean => OPENABLE.test(path);
 
 export interface SpaceActionsDeps {
   readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> &
-    Partial<Pick<SpaceFiles, "write" | "previewDocument" | "list" | "readBlocks" | "extractPdfPages">>;
+    Partial<Pick<SpaceFiles, "write" | "previewDocument" | "list" | "readBlocks" | "readTable" | "extractPdfPages">>;
   readonly emit: (e: UiEvent) => void;
   /** Directory for files to be opened (temporary). */
   readonly tempDir: () => string;
@@ -185,7 +189,7 @@ export class SpaceActions {
   /** A read-only artifact preview. Never hand the original document to the renderer. */
   async readPreview(path: string, spaceId?: string): Promise<SpaceFilePreview> {
     const ext = extname(path).slice(1).toLowerCase();
-    if (/^(png|jpe?g|webp|gif)$/.test(ext)) {
+    if (/^(png|jpe?g|webp|gif|bmp)$/.test(ext)) {
       const data = await this.download(path, spaceId, MAX_BINARY_PREVIEW);
       const mime = detectRasterImageMime(data) ?? (/^GIF8[79]a$/.test(Buffer.from(data.subarray(0, 6)).toString("latin1")) ? "image/gif" : null);
       if (!mime) throw new SpaceFilesError("unsupported", "invalid image");
@@ -208,17 +212,21 @@ export class SpaceActions {
    * Prefers gateway `context.blocks` (`.derived/{path}.blocks.json`); if unavailable or not yet indexed,
    * falls back to in-memory per-page extraction inside the isolated executor without writing any disk cache.
    */
-  async readBlocks(path: string, spaceId?: string): Promise<ContextBlocksResponse> {
+  async readBlocks(path: string, spaceId?: string, opts?: ContextBlocksReadOptions): Promise<ContextBlocksResponse> {
+    const crossScope = Boolean(opts?.sourceScope && opts.sourceScope !== (spaceId ? `shared:${spaceId}` : undefined));
     if (this.d.files.readBlocks) {
       try {
-        const remote = await this.d.files.readBlocks(path, spaceId);
-        if (remote.blocks.length > 0 || !isPdfPath(path)) return remote;
+        const remote = await this.d.files.readBlocks(path, spaceId, opts);
+        if (remote.blocks.length > 0 || !isPdfPath(path) || crossScope) return remote;
       } catch (e) {
         const code = e instanceof SpaceFilesError ? e.code : "failed";
-        if (!isPdfPath(path) || (code !== "not_found" && code !== "unavailable" && code !== "unknown_type")) {
+        if (crossScope || !isPdfPath(path) || (code !== "not_found" && code !== "unavailable" && code !== "unknown_type")) {
           throw e;
         }
       }
+    }
+    if (crossScope) {
+      throw new SpaceFilesError("unavailable", "structured blocks for shared context are unavailable");
     }
     if (!isPdfPath(path)) {
       throw new SpaceFilesError("unsupported", "structured blocks are not available for this file type");
@@ -240,6 +248,37 @@ export class SpaceActions {
         anchor: { kind: "pdf" as const, page: p.page },
       })),
     };
+  }
+
+  /**
+   * Loads tabular sheets/columns/rows (<= 500 rows/sheet) for inline `TablePreviewPane`.
+   * Prefers gateway `context.table`; for same-scope files when gateway doesn't support `context.table`,
+   * downloads in memory (<= 10 MiB, zero disk cache) and parses in `main`. Never falls back on cross-scope files.
+   */
+  async readTable(path: string, spaceId?: string, opts?: ContextBlocksReadOptions): Promise<ContextTableResponse> {
+    if (!isTabularPath(path)) {
+      throw new SpaceFilesError("unsupported", "table preview supports .xlsx, .csv, and .tsv files");
+    }
+    const crossScope = Boolean(opts?.sourceScope && opts.sourceScope !== (spaceId ? `shared:${spaceId}` : undefined));
+    if (this.d.files.readTable) {
+      try {
+        return await this.d.files.readTable(path, spaceId, opts);
+      } catch (e) {
+        const code = e instanceof SpaceFilesError ? e.code : "failed";
+        if (crossScope || (code !== "not_found" && code !== "unavailable" && code !== "unknown_type")) {
+          throw e;
+        }
+      }
+    }
+    if (crossScope) {
+      throw new SpaceFilesError("unavailable", "table preview for shared context is unavailable");
+    }
+    const data = await this.download(path, spaceId, MAX_BINARY_PREVIEW);
+    try {
+      return await parseTabularPreviewInMain(path, data);
+    } catch {
+      throw new SpaceFilesError("invalid_tabular", "failed to parse tabular file");
+    }
   }
 
   /** Downloads and decodes a Markdown file (`.md`) for in-app preview. */
@@ -440,8 +479,8 @@ export function toSafeDocxSlug(raw: string): string {
   return slug || "document";
 }
 
-/** Magic-byte signature check for raster thumbnails (PNG, JPEG, WebP). Rejects SVG and arbitrary data. */
-export function detectRasterImageMime(data: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | null {
+/** Magic-byte signature check for raster images (PNG, JPEG, WebP, BMP). Rejects SVG and arbitrary data. */
+export function detectRasterImageMime(data: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | "image/bmp" | null {
   if (
     data.byteLength >= 8 &&
     data[0] === 0x89 &&
@@ -470,6 +509,13 @@ export function detectRasterImageMime(data: Uint8Array): "image/png" | "image/jp
     data[11] === 0x50
   ) {
     return "image/webp";
+  }
+  if (
+    data.byteLength >= 2 &&
+    data[0] === 0x42 &&
+    data[1] === 0x4d
+  ) {
+    return "image/bmp";
   }
   return null;
 }

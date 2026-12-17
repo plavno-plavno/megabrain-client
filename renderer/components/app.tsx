@@ -7,6 +7,7 @@ import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/share
 import type { SearchFileSection } from "../../src/shared/search";
 import { PERSONAL_STREAM_KEY, type SpaceSummary } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
+import { ContextBar } from "@/components/context-bar";
 import { ConversationsNav } from "@/components/conversations";
 import {
   HistoricalContextView,
@@ -28,7 +29,7 @@ import { SpaceWorkspace } from "@/components/space-workspace";
 import { WorkspaceSearchPalette } from "@/components/workspace-search";
 import { Button } from "@/components/ui/button";
 import { api, type ArtifactDocMeta, type ArtifactPageMeta, type OpEntry, type QuotaExceededDetail, type SearchHit, type UiEvent, type UiSnapshot, type UserQuotaSnapshot } from "@/lib/api";
-import { CitationList, Markdown } from "@/lib/markdown";
+import { CitationList, DbCitationNotice, Markdown } from "@/lib/markdown";
 import { useI18n, useT } from "@/lib/i18n";
 import { MaskedHeading } from "@/components/ui/rolling-text";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
@@ -37,7 +38,7 @@ import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
-import { cn, inferSearchFileSection, isDocxPath, isPdfPath } from "@/lib/utils";
+import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabularPath } from "@/lib/utils";
 import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
   ArrowUp,
@@ -883,6 +884,8 @@ export function App() {
               dialog={s.dialog}
               attachments={s.attachments.filter((x) => !x.spaceId && (!x.streamKey || x.streamKey === PERSONAL_STREAM_KEY))}
               online={s.status.connection === "online"}
+              spaces={spaces}
+              selfUserId={s.status.session.userId}
               focusTarget={personalFocus}
               historical={personalHistory}
               navNotice={personalNavNotice}
@@ -1108,6 +1111,8 @@ function Dialog({
   dialog,
   attachments,
   online,
+  spaces,
+  selfUserId,
   focusTarget,
   historical,
   navNotice,
@@ -1126,6 +1131,8 @@ function Dialog({
   dialog: DialogState;
   attachments: readonly AttachmentEvent[];
   online: boolean;
+  spaces?: readonly SpaceSummary[];
+  selfUserId?: string;
   focusTarget?: MessageFocusTarget | null;
   historical?: { state: HistoricalContextState; nonce: number } | null;
   navNotice?: string | null;
@@ -1144,12 +1151,20 @@ function Dialog({
   const t = useT();
   const [text, setText] = useState("");
   const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [dbCitationNotice, setDbCitationNotice] = useState<CitationRef | null>(null);
   const [previewTarget, setPreviewTarget] = useState<{
     path: string;
     spaceId?: string;
+    sourceScope?: string;
+    versionId?: string;
     page?: ArtifactPageMeta;
     doc?: ArtifactDocMeta;
     anchor?: PreviewAnchor;
+    verified?: boolean;
+    contextLevel?: import("@/lib/api").ContextLevel;
+    departmentName?: string;
+    expiresAt?: string;
+    expired?: boolean;
   } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastReviseNonceRef = useRef<number | null>(null);
@@ -1165,16 +1180,38 @@ function Dialog({
     t,
   });
   const openAttachment = (path: string) =>
-    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) ? setPreviewTarget({ path }) : files.open(path);
+    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) || isImagePath(path) || isTabularPath(path)
+      ? setPreviewTarget({ path })
+      : files.open(path);
   const handleOpenCitation = useCallback(
     (c: CitationRef) => {
       if (c.anchor.kind === "message") {
         onNavigateCitation?.(c);
         return;
       }
+      if (c.anchor.kind === "db") {
+        setDbCitationNotice(c);
+        return;
+      }
+      setDbCitationNotice(null);
       const targetPath = c.filePath ?? c.sourceId;
-      const targetSpaceId = c.spaceId ?? (c.scope.startsWith("shared:") ? c.scope.slice("shared:".length) : undefined);
-      setPreviewTarget({ path: targetPath, ...(targetSpaceId ? { spaceId: targetSpaceId } : {}), anchor: c.anchor });
+      const isCrossScope = Boolean(c.scope && !c.scope.startsWith("personal:"));
+      const sourceScope = isCrossScope || c.versionId || c.contextId ? c.scope : undefined;
+      const targetSpaceId = !sourceScope
+        ? (c.spaceId ?? (c.scope.startsWith("shared:") ? c.scope.slice("shared:".length) : undefined))
+        : undefined;
+      setPreviewTarget({
+        path: targetPath,
+        ...(targetSpaceId ? { spaceId: targetSpaceId } : {}),
+        ...(sourceScope ? { sourceScope } : {}),
+        ...(c.versionId ? { versionId: c.versionId } : {}),
+        anchor: c.anchor,
+        ...(c.verified !== undefined ? { verified: c.verified } : {}),
+        ...(c.level ? { contextLevel: c.level } : {}),
+        ...(c.departmentName ? { departmentName: c.departmentName } : {}),
+        ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}),
+        ...(c.expired !== undefined ? { expired: c.expired } : {}),
+      });
     },
     [onNavigateCitation],
   );
@@ -1460,11 +1497,35 @@ function Dialog({
           )}
         </div>
       </div>
+      {dbCitationNotice ? (
+        <div className="px-6 pt-2">
+          <DbCitationNotice citation={dbCitationNotice} onClose={() => setDbCitationNotice(null)} />
+        </div>
+      ) : null}
       <form
         onSubmit={submit}
         className="chat-composer mx-auto w-full max-w-chat px-6 pb-5"
         data-testid="composer"
       >
+        <ContextBar
+          selfUserId={selfUserId}
+          online={online}
+          canAttach={true}
+          spaces={spaces}
+          onOpenFile={(req) =>
+            setPreviewTarget({
+              path: req.path,
+              ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+              ...(req.sourceScope ? { sourceScope: req.sourceScope } : {}),
+              ...(req.versionId ? { versionId: req.versionId } : {}),
+              ...(req.verified !== undefined ? { verified: req.verified } : {}),
+              ...(req.contextLevel ? { contextLevel: req.contextLevel } : {}),
+              ...(req.departmentName ? { departmentName: req.departmentName } : {}),
+              ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
+              ...(req.expired !== undefined ? { expired: req.expired } : {}),
+            })
+          }
+        />
         {quotaBlockedBy && onCheckQuota ? (
           <QuotaLockBanner quota={quotaBlockedBy} onCheckStatus={onCheckQuota} checking={quotaChecking} />
         ) : null}
@@ -1545,14 +1606,21 @@ function Dialog({
         <FilePreviewPane
           path={previewTarget.path}
           spaceId={previewTarget.spaceId}
-          canEdit={online}
+          sourceScope={previewTarget.sourceScope}
+          versionId={previewTarget.versionId}
+          canEdit={online && !previewTarget.sourceScope && !previewTarget.versionId}
           page={previewTarget.page}
           anchor={previewTarget.anchor}
+          verified={previewTarget.verified}
+          contextLevel={previewTarget.contextLevel}
+          departmentName={previewTarget.departmentName}
+          expiresAt={previewTarget.expiresAt}
+          expired={previewTarget.expired}
           onClose={() => { setPreviewTarget(null); build.close(); }}
           onOpenExternal={() => void api()?.openSpaceFile(previewTarget.path, previewTarget.spaceId)}
           onSave={() => void api()?.saveSpaceFile(previewTarget.path, previewTarget.spaceId)}
           onPathChange={(nextPath, page) => setPreviewTarget({ path: nextPath, spaceId: previewTarget.spaceId, page })}
-          onReviseWithAgent={handleReviseWithAgent}
+          onReviseWithAgent={!previewTarget.sourceScope ? handleReviseWithAgent : undefined}
         />
       ) : build.item ? (
         <FilePreviewPane progress={build.item} onClose={build.close} />

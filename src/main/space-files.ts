@@ -2,7 +2,23 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
-import { FilesReply, isExtractableDocument, type ContextBlocksResponse, type SpaceFile } from "../shared/space-files.js";
+import {
+  FilesReply,
+  isExtractableDocument,
+  type ActiveContextsResponse,
+  type ContextBlocksReadOptions,
+  type ContextBlocksResponse,
+  type ContextMember,
+  type ContextMemberInput,
+  type ContextMemberRefType,
+  type ContextShareMode,
+  type ContextShareRecord,
+  type ContextShareTargetType,
+  type ContextTableResponse,
+  type NamedContextDetail,
+  type NamedContextSummary,
+  type SpaceFile,
+} from "../shared/space-files.js";
 
 /** File operation error for the UI: code and message. */
 export class SpaceFilesError extends Error {
@@ -45,10 +61,18 @@ export class SpaceFiles {
 
   constructor(private readonly o: SpaceFilesOptions) {}
 
-  /** Gateway message: `files.*` or `context.blocks.result` response to a pending request. Returns true if handled. */
+  /** Gateway message: `files.*`, `contexts.*`, or `context.blocks.result` response to a pending request. Returns true if handled. */
   onRaw(raw: unknown): boolean {
     const type = (raw as { type?: unknown } | null)?.type;
-    if (typeof type !== "string" || (!type.startsWith("files.") && type !== "context.blocks.result")) return false;
+    if (
+      typeof type !== "string" ||
+      (!type.startsWith("files.") &&
+        !type.startsWith("contexts.") &&
+        type !== "context.blocks.result" &&
+        type !== "context.table.result")
+    ) {
+      return false;
+    }
     const r = FilesReply.safeParse(raw);
     if (!r.success) return true;
     const p = this.pending.get(r.data.requestId);
@@ -131,9 +155,17 @@ export class SpaceFiles {
   }
 
   /** Reads extracted per-page structural blocks from the gateway (`context.blocks` → `context.blocks.result`). */
-  async readBlocks(path: string, spaceId?: string): Promise<ContextBlocksResponse> {
+  async readBlocks(path: string, spaceId?: string, opts?: ContextBlocksReadOptions): Promise<ContextBlocksResponse> {
     const res = await this.request(
-      { type: "context.blocks", path, ...(spaceId ? { spaceId } : {}) },
+      {
+        type: "context.blocks",
+        path,
+        ...(spaceId ? { spaceId } : {}),
+        ...(opts?.sourceScope ? { sourceScope: opts.sourceScope } : {}),
+        ...(opts?.versionId ? { versionId: opts.versionId } : {}),
+        ...(opts?.threadId ? { threadId: opts.threadId } : {}),
+        ...(opts?.conversationId ? { conversationId: opts.conversationId } : {}),
+      },
       "context.blocks.result",
     );
     return {
@@ -141,7 +173,215 @@ export class SpaceFiles {
       mediaType: res.mediaType,
       ...(res.totalPages !== undefined ? { totalPages: res.totalPages } : {}),
       blocks: res.blocks,
+      ...(res.verified !== undefined ? { verified: res.verified } : {}),
+      ...(res.expiresAt !== undefined ? { expiresAt: res.expiresAt } : {}),
+      ...(res.sensitivity !== undefined ? { sensitivity: res.sensitivity } : {}),
     };
+  }
+
+  /** Reads structured tabular preview sheets (`context.table` → `context.table.result`). */
+  async readTable(path: string, spaceId?: string, opts?: ContextBlocksReadOptions): Promise<ContextTableResponse> {
+    const res = await this.request(
+      {
+        type: "context.table",
+        path,
+        ...(spaceId ? { spaceId } : {}),
+        ...(opts?.sourceScope ? { sourceScope: opts.sourceScope } : {}),
+        ...(opts?.versionId ? { versionId: opts.versionId } : {}),
+        ...(opts?.threadId ? { threadId: opts.threadId } : {}),
+        ...(opts?.conversationId ? { conversationId: opts.conversationId } : {}),
+      },
+      "context.table.result",
+    );
+    return {
+      path: res.path,
+      format: res.format,
+      sheets: res.sheets,
+      ...(res.verified !== undefined ? { verified: res.verified } : {}),
+      ...(res.expiresAt !== undefined ? { expiresAt: res.expiresAt } : {}),
+      ...(res.sensitivity !== undefined ? { sensitivity: res.sensitivity } : {}),
+    };
+  }
+
+  /** Lists named contexts in a personal or shared Space (plus incoming shares when `includeShared` is true). */
+  async listContexts(opts?: { spaceId?: string; includeShared?: boolean }): Promise<NamedContextSummary[]> {
+    const res = await this.request(
+      {
+        type: "contexts.list",
+        ...(opts?.spaceId ? { spaceId: opts.spaceId } : {}),
+        ...(opts?.includeShared !== undefined ? { includeShared: opts.includeShared } : {}),
+      },
+      "contexts.listing",
+    );
+    return res.contexts;
+  }
+
+  /** Returns active context chips for the current personal chat or Space thread. */
+  async activeContexts(opts?: {
+    spaceId?: string;
+    threadId?: string;
+    conversationId?: string;
+  }): Promise<ActiveContextsResponse> {
+    const res = await this.request(
+      {
+        type: "contexts.active",
+        ...(opts?.spaceId ? { spaceId: opts.spaceId } : {}),
+        ...(opts?.threadId ? { threadId: opts.threadId } : {}),
+        ...(opts?.conversationId ? { conversationId: opts.conversationId } : {}),
+      },
+      "contexts.active.result",
+    );
+    return {
+      items: res.items,
+      hasDepartmentContext: res.hasDepartmentContext,
+      hasCompanyContext: res.hasCompanyContext,
+    };
+  }
+
+  /** Fetches full details, members, and (for owners/editors) active shares of a named context. */
+  async getContext(req: {
+    contextId: string;
+    spaceId?: string;
+    threadId?: string;
+    conversationId?: string;
+  }): Promise<NamedContextDetail> {
+    const res = await this.request(
+      {
+        type: "contexts.get",
+        contextId: req.contextId,
+        ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+        ...(req.threadId ? { threadId: req.threadId } : {}),
+        ...(req.conversationId ? { conversationId: req.conversationId } : {}),
+      },
+      "contexts.detail",
+    );
+    return res.context;
+  }
+
+  /** Creates a new named context with optional initial member references. */
+  async createContext(req: {
+    spaceId?: string;
+    name: string;
+    description?: string;
+    threadId?: string;
+    members?: ContextMemberInput[];
+  }): Promise<NamedContextDetail> {
+    const res = await this.request(
+      {
+        type: "contexts.create",
+        name: req.name,
+        ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+        ...(req.description !== undefined ? { description: req.description } : {}),
+        ...(req.threadId ? { threadId: req.threadId } : {}),
+        ...(req.members?.length ? { members: req.members } : {}),
+      },
+      "contexts.created",
+    );
+    return res.context;
+  }
+
+  /** Updates name, description, or archive flag of a named context. */
+  async updateContext(req: {
+    contextId: string;
+    spaceId?: string;
+    name?: string;
+    description?: string;
+    archive?: boolean;
+  }): Promise<NamedContextSummary> {
+    const res = await this.request(
+      {
+        type: "contexts.update",
+        contextId: req.contextId,
+        ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+        ...(req.name !== undefined ? { name: req.name } : {}),
+        ...(req.description !== undefined ? { description: req.description } : {}),
+        ...(req.archive !== undefined ? { archive: req.archive } : {}),
+      },
+      "contexts.updated",
+    );
+    return res.context;
+  }
+
+  /** Adds reference-only members (files, threads, nested contexts) to a named context. */
+  async addContextMembers(req: {
+    contextId: string;
+    spaceId?: string;
+    members: ContextMemberInput[];
+  }): Promise<ContextMember[]> {
+    const res = await this.request(
+      {
+        type: "contexts.members.add",
+        contextId: req.contextId,
+        ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+        members: req.members,
+      },
+      "contexts.members.updated",
+    );
+    return res.members;
+  }
+
+  /** Removes a reference from a named context without deleting the underlying source file/thread. */
+  async removeContextMember(req: {
+    contextId: string;
+    spaceId?: string;
+    refType: ContextMemberRefType;
+    refScope: string;
+    refId: string;
+  }): Promise<ContextMember[]> {
+    const res = await this.request(
+      {
+        type: "contexts.members.remove",
+        contextId: req.contextId,
+        ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+        refType: req.refType,
+        refScope: req.refScope,
+        refId: req.refId,
+      },
+      "contexts.members.updated",
+    );
+    return res.members;
+  }
+
+  /** Shares a named context (`live` or `snapshot`) with a Space, thread, conversation, or user. */
+  async shareContext(req: {
+    contextId: string;
+    spaceId?: string;
+    mode: ContextShareMode;
+    targetType: ContextShareTargetType;
+    targetId: string;
+    expiresAt?: string;
+  }): Promise<ContextShareRecord> {
+    const res = await this.request(
+      {
+        type: "contexts.share",
+        contextId: req.contextId,
+        ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+        mode: req.mode,
+        targetType: req.targetType,
+        targetId: req.targetId,
+        ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
+      },
+      "contexts.shared",
+    );
+    return res.share;
+  }
+
+  /** Revokes an active share grant immediately. */
+  async revokeContextShare(req: {
+    contextId: string;
+    shareId: string;
+    spaceId?: string;
+  }): Promise<{ contextId: string; shareId: string }> {
+    const res = await this.request(
+      {
+        type: "contexts.share.revoke",
+        contextId: req.contextId,
+        shareId: req.shareId,
+        ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+      },
+      "contexts.share.revoked",
+    );
+    return { contextId: res.contextId, shareId: res.shareId };
   }
 
   /** Extracts per-page PDF text inside the isolated executor without writing temporary files to disk. */
