@@ -747,7 +747,14 @@ export function SpaceFilesPage({
                 {msg}
               </p>
             ) : null}
-            <FileCollection files={files} key={targetFile?.nonce} online={online} threads={spaceId ? (threads ?? []) : undefined} onFilter={() => setConfirming(null)}>
+            <FileCollection
+              files={files}
+              key={targetFile?.nonce}
+              showStatus={online && !msg}
+              canUploadHere={canWrite && section === "inbox/"}
+              threads={spaceId ? (threads ?? []) : undefined}
+              onFilter={() => setConfirming(null)}
+            >
               {(f, time, thread) => {
                 const author = spaceId && f.author.user ? resolveSpaceMember(members, f.author.user) : undefined;
                 const authorName = spaceId && f.author.user ? displaySpaceMemberName(members, f.author.user, f.author.user) : "";

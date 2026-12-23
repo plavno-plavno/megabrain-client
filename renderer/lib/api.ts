@@ -201,6 +201,11 @@ export type PickResult = { kind: "added"; warnHome: boolean } | { kind: "cancell
 export interface MegabrainApi {
   login(): Promise<{ ok: boolean; reason?: { kind: string; message: string } }>;
   logout(): Promise<unknown>;
+  lockState(): Promise<import("../../src/shared/ui").LockView>;
+  lockNow(): Promise<void>;
+  unlock(password: string): Promise<boolean>;
+  setLock(password: string, next: string, minutes: number): Promise<boolean>;
+  onLock(callback: (state: import("../../src/shared/ui").LockView) => void): () => void;
   getState(): Promise<UiSnapshot>;
   sendMessage(text: string, attachments?: string[], space?: { spaceId?: string; threadId?: string; mentions?: string[] }): Promise<{ clientMessageId: string; sent: boolean }>;
   listSpace(prefix?: "inbox/" | "docs/" | "artifacts/", spaceId?: string): Promise<Result<SpaceFile[]>>;

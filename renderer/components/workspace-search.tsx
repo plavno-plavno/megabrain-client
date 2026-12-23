@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { usePagePreviewOcclude } from "@/components/page-preview-occlusion";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
+import { Noli } from "@/components/ui/noli";
 
 export { splitHighlights };
 
@@ -143,6 +144,7 @@ export function WorkspaceSearchPalette({
   const [category, setCategory] = useState<SearchCategory>("all");
   const [onlyCurrentSpace, setOnlyCurrentSpace] = useState(false);
   const [hits, setHits] = useState<readonly SearchHit[]>([]);
+  const [completedQuery, setCompletedQuery] = useState("");
   const [totalByCategory, setTotalByCategory] = useState<SearchTotalByCategory | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -222,6 +224,7 @@ export function WorkspaceSearchPalette({
             setError({ code: res.error.code, message: msg });
             return;
           }
+          setCompletedQuery(trimmed);
           setTotalByCategory(res.value.totalByCategory);
           setHasMore(res.value.hasMore);
           if (opts.append) {
@@ -323,6 +326,7 @@ export function WorkspaceSearchPalette({
 
   const scheduleQuerySearch = (nextQuery: string) => {
     setQuery(nextQuery);
+    setCompletedQuery("");
     clearDebounce();
     if (!nextQuery.trim()) {
       executeSearch({ query: "", category, onlyCurrentSpace, offset: 0, append: false, spaceId: activeSpaceId });
@@ -588,9 +592,11 @@ export function WorkspaceSearchPalette({
                 <RotateCw className="h-3.5 w-3.5" /> {t("Повторить")}
               </Button>
             </div>
-          ) : orderedHits.length === 0 ? (
+          ) : orderedHits.length === 0 && completedQuery === trimmedQuery ? (
             <div className="px-4 py-10 text-center text-sm text-muted-foreground" data-testid="search-state-no-results">
-              {t("Ничего не найдено")}
+              {online && !revokedNotice && <Noli pose="search" className="mb-3" />}
+              <p className="text-lg font-semibold text-foreground">{t("Ничего не найдено")}</p>
+              {online && !revokedNotice && <p className="mt-1">{t("Под клавиатурой тоже проверил. Попробуйте другое слово.")}</p>}
             </div>
           ) : (
             <div className="space-y-3">

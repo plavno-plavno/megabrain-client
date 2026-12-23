@@ -1,5 +1,8 @@
 "use client";
 
+import { EmojiPicker } from "./ui/mascot-emoji";
+import { Noli } from "@/components/ui/noli";
+
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, AtSign, Bot, Check, CheckCheck, Clock, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, X } from "lucide-react";
 import { contextIndexKey } from "../../src/shared/context";
@@ -664,8 +667,18 @@ export function SpaceThreadView({
       <>
       <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto" data-testid="space-thread-feed">
         {feedItems.length === 0 ? (
-          <div className="grid h-full place-items-center px-6 py-12 text-center text-sm text-muted-foreground" data-testid="space-thread-empty">
-            {t("В этом треде пока нет сообщений. Напишите коллегам или упомяните агента через @.")}
+          <div className="grid min-h-full place-items-center px-6 py-8 text-center text-sm text-muted-foreground" data-testid="space-thread-empty">
+            {isViewer || !online || quotaBlockedBy ? (
+              t("В этом треде пока нет сообщений.")
+            ) : (
+              <div>
+                <Noli pose="team" className="mb-4" />
+                <p className="mb-2 text-xl font-semibold text-foreground">{t("Кто начнёт?")}</p>
+                {agents.some((agent) => agent.status === "active")
+                  ? t("Напишите коллегам или упомяните агента через @.")
+                  : t("Напишите первое сообщение коллегам.")}
+              </div>
+            )}
           </div>
         ) : (
           <div className="chat-column mx-auto w-full max-w-chat space-y-4 px-6 py-6" data-testid="thread-column">
@@ -1184,6 +1197,7 @@ export function SpaceThreadView({
             >
               <Paperclip className="h-4 w-4" />
             </button>
+            <EmojiPicker input={inputRef} onInsert={(value, caret) => { setText(value, caret); picker.update(null); }} />
             <textarea
               ref={inputRef}
               rows={1}

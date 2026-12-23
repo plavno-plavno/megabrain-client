@@ -4,6 +4,7 @@ import type { SpaceFileView, ThreadSummary } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { fileName } from "@/lib/utils";
 import { SpiralMark } from "@/components/ui/spring-logo";
+import { Noli } from "@/components/ui/noli";
 
 import { DateMenu, ThreadFilter, dayKey, type DateFilter } from "./file-filters";
 
@@ -24,13 +25,15 @@ const field =
 export function FileCollection({
   files,
   threads,
-  online,
+  showStatus,
+  canUploadHere,
   children,
   onFilter,
 }: {
   files: readonly SpaceFileView[] | null;
   threads?: readonly ThreadSummary[];
-  online: boolean;
+  showStatus: boolean;
+  canUploadHere: boolean;
   onFilter: () => void;
   children: (file: SpaceFileView, time: string, thread?: string) => ReactNode;
 }) {
@@ -144,11 +147,13 @@ export function FileCollection({
           </div>
         )}
       </div>
-      {!files && online && <SpiralMark spin className="mx-auto size-5" />}
-      {files && !count && (
+      {!files && showStatus && <SpiralMark spin className="mx-auto size-5" />}
+      {showStatus && files && !count && (
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground" data-testid="space-empty">
-          <Files className="size-7" />
-          {isFiltered ? t("Файлы не найдены") : t("Здесь пока пусто.")}
+          {isFiltered ? <Files className="size-7" /> : <Noli pose="nap" />}
+          <p className="px-4">
+            {isFiltered ? t("Файлы не найдены") : canUploadHere ? t("Здесь пока пусто. Добавьте файл, я подвинусь.") : t("Здесь пока пусто.")}
+          </p>
         </div>
       )}
       {Array.from(groups, ([day, rows]) => (

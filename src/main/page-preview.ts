@@ -220,6 +220,12 @@ export interface PagePreviewDebugInfo {
  */
 export class PagePreviewManager {
   private active: ActiveSlot | undefined;
+  private locked = false;
+
+  setLocked(locked: boolean) {
+    this.locked = locked;
+    if (this.active) this.syncVisibilityAndBounds(this.active);
+  }
   private openSeq = 0;
   private readonly electron: PagePreviewElectronAdapter;
   private readonly electronVersion: string;
@@ -725,7 +731,7 @@ export class PagePreviewManager {
       if (slot.state === "hung" || slot.state === "crashed") this.stopHeartbeat(slot);
       return;
     }
-    if (!slot.desiredVisible || !slot.cssBounds) {
+    if (this.locked || !slot.desiredVisible || !slot.cssBounds) {
       slot.currentlyVisible = false;
       slot.view.setVisible(false);
       this.stopHeartbeat(slot);

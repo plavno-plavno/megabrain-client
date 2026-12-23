@@ -12,6 +12,21 @@ const agents: SpaceAgentView[] = [
 ];
 
 describe("SpaceThreadView", () => {
+  it("предлагает позвать агента только при наличии активного агента и права писать", () => {
+    const props = {
+      spaceId: "s", threadId: "t", threadTitle: "План", agents, dialog: emptyDialog(),
+      attachments: [], online: true, onRemoveAttachment: vi.fn(), onSent: vi.fn(),
+    };
+    const { rerender } = render(<SpaceThreadView {...props} spaceRole="editor" />);
+    const empty = screen.getByTestId("space-thread-empty");
+    expect(empty.textContent).toContain("упомяните агента");
+    rerender(<SpaceThreadView {...props} spaceRole="editor" agents={[]} />);
+    expect(empty.textContent).toContain("первое сообщение");
+    rerender(<SpaceThreadView {...props} spaceRole="viewer" />);
+    expect(empty.textContent).toBe("В этом треде пока нет сообщений.");
+    expect(screen.queryByTitle("Нолик")).toBeNull();
+  });
+
   afterEach(() => {
     cleanup();
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;

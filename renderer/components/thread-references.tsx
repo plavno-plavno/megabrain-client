@@ -1,3 +1,4 @@
+import { MascotText } from "./ui/mascot-emoji";
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Bot, Hash, Layers, UserRound } from "lucide-react";
 import type { SpaceAgentView, SpaceMemberView, SpaceSummary, ThreadSummary } from "@/lib/api";
@@ -142,7 +143,7 @@ export function ReferenceText({ text, index, onOpen }: { text: string; index: Re
   return parts.map((part, i) => {
     const token = part.replace(/[.:]+$/, "");
     const ref = i % 2 ? index.get(token) : undefined;
-    if (!ref || !onOpen) return part;
+    if (!ref || !onOpen) return <MascotText key={i} text={part} />;
     return (
       <Fragment key={i}>
         <button

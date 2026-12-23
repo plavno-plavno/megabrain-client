@@ -105,3 +105,11 @@ export type ApprovalView =
       readonly initiatedBy?: string;
     }
   | { readonly kind: "upload"; readonly requestId: string; readonly rootName: string; readonly absPath: string; readonly size: number; readonly target: string };
+
+export interface LockView {
+  signedIn: boolean;
+  locked: boolean;
+  configured: boolean;
+  minutes: number;
+  retryAt: number;
+}

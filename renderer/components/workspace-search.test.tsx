@@ -426,7 +426,9 @@ describe("WorkspaceSearchPalette (3.1)", () => {
     expect(screen.getByTestId("search-state-empty-query")).toBeTruthy();
 
     fireEvent.change(screen.getByTestId("workspace-search-input"), { target: { value: "несуществующее" } });
+    expect(screen.queryByTestId("search-state-no-results")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("search-state-loading")).toBeTruthy());
+    expect(screen.queryByTitle("Нолик")).toBeNull();
 
     await act(async () => {
       resolveSearch({
@@ -439,7 +441,9 @@ describe("WorkspaceSearchPalette (3.1)", () => {
         },
       });
     });
-    expect(screen.getByTestId("search-state-no-results")).toBeTruthy();
+    expect(screen.getByTestId("search-state-no-results").contains(screen.getByTitle("Нолик"))).toBe(true);
+    fireEvent.change(screen.getByTestId("workspace-search-input"), { target: { value: "новое" } });
+    expect(screen.queryByTitle("Нолик")).toBeNull();
   });
 
   it("workspace-search-ui: Обработка отсутствия связи и ошибки сервера в палитре", async () => {
@@ -466,6 +470,7 @@ describe("WorkspaceSearchPalette (3.1)", () => {
     fireEvent.click(screen.getByTestId("search-retry"));
     await waitFor(() => expect(screen.getByTestId("search-state-error").dataset.errorCode).toBe("internal"));
     expect(screen.getByText("search backend failed")).toBeTruthy();
+    expect(screen.queryByTitle("Нолик")).toBeNull();
 
     fireEvent.click(screen.getByTestId("search-retry"));
     await waitFor(() => expect(screen.getByText("Найден после повтора")).toBeTruthy());

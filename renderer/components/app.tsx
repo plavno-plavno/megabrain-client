@@ -1,6 +1,9 @@
 "use client";
 
 import "@/lib/zod-csp";
+import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
+import { LockControl } from "./workspace-lock";
+import { Noli } from "@/components/ui/noli";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { contextIndexKey, type CitationRef, type IndexStatus, type PreviewAnchor } from "../../src/shared/context";
 import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
@@ -852,6 +855,7 @@ export function App() {
               {t(conn.text)}
             </p>
           </div>
+          <LockControl />
           <button
             type="button"
             onClick={() => void api()?.logout()}
@@ -976,7 +980,7 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
 }
 
 /**
- * Large "megabrain" wordmark revealing a wave video through the letters. The wordmark layer uses
+ * Large "meridian0" wordmark revealing a wave video through the letters. The wordmark layer uses
  * a black background and white letters with multiply blend over video: black stays black, video shows through.
  */
 function VideoWordmark({ compact = false }: { compact?: boolean }) {
@@ -1010,7 +1014,7 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
   return (
     <Tag
       className={cn("wordmark relative isolate overflow-hidden select-none", compact ? "inline-block min-w-0" : "w-fit shrink-0 cursor-pointer")}
-      aria-label="megabrain"
+      aria-label="meridian0"
       onClick={compact ? undefined : (e) => void reassemble(e)}
       data-testid={compact ? undefined : "wordmark"}
     >
@@ -1037,12 +1041,12 @@ function VideoWordmark({ compact = false }: { compact?: boolean }) {
           "relative block font-black text-white mix-blend-multiply",
           compact
             ? "bg-black px-0.5 pb-[0.12em] text-[1.4rem] leading-[1.05] tracking-[-0.04em]"
-            : "bg-black px-[0.06em] pt-[0.05em] pb-[0.22em] text-center whitespace-nowrap text-[clamp(3.5rem,12.5vw,9.5rem)] leading-[1] tracking-[-0.045em]",
+            : "bg-black px-[0.06em] pt-[0.05em] pb-[0.22em] text-center whitespace-nowrap text-[min(12.5vw,18vh,9.5rem)] leading-[1] tracking-[-0.045em]",
         )}
       >
         {compact
-          ? "megabrain"
-          : Array.from("megabrain").map((ch, i) => (
+          ? "meridian0"
+          : Array.from("meridian0").map((ch, i) => (
               <span key={i} className="fly-letter">
                 {ch}
               </span>
@@ -1066,10 +1070,11 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
       }
   }, [leaving]);
   return (
-    <main className="flex h-full items-center justify-center bg-background p-6 text-foreground" data-testid="login" data-leaving={String(leaving)}>
-      <div className="flex w-full max-w-sm flex-col items-center text-center">
+    <main className="flex h-full flex-col items-center overflow-y-auto bg-background p-6 text-foreground" data-testid="login" data-leaving={String(leaving)}>
+      <div className="my-auto flex w-full max-w-sm shrink-0 flex-col items-center text-center">
+        <Noli pose="wave" className="login-rest mb-[2vh]" />
         <div className="flex w-max items-center justify-center gap-[1.5vw]">
-          <SpringLogo className="h-[clamp(3.25rem,10vw,7.5rem)] w-[clamp(3.25rem,10vw,7.5rem)] shrink-0" />
+          <SpringLogo className="size-[min(10vw,14.4vh,7.5rem)] shrink-0" />
           <VideoWordmark />
         </div>
         <div className="login-rest flex w-full flex-col items-center">
@@ -1306,13 +1311,14 @@ function Dialog({
         <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
         <div className="flex min-h-full flex-col">
           {empty ? (
-            // my-auto centers the block vertically, while py-8 keeps spacing from top banners when height is tight.
-            <div className="mx-auto my-auto flex w-full max-w-[50rem] flex-col items-center px-6 py-8 text-center">
-              {/* Spiral unfolds on mount and keeps rotating slowly; video masking matches the wordmark. */}
-              <span className="spin-slow mb-4 inline-block">
-                <SpringLogo className="h-16 w-16" />
-              </span>
-              <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
+            <div className="chat-welcome mx-auto my-auto flex w-full max-w-[50rem] flex-col items-center px-6 py-8 text-center">
+              <div className="chat-greeting flex max-w-full flex-col items-center">
+                <Noli pose="hello" />
+                <div>
+                  <p className="mb-1 mt-2 text-sm font-medium text-muted-foreground">{t("Привет, я Нолик!")}</p>
+                  <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
+                </div>
+              </div>
               <p className="anim-rise mt-3 text-[17px] text-muted-foreground [--delay:200ms]">
                 {t("Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.")}
               </p>
@@ -1356,7 +1362,7 @@ function Dialog({
                         )}
                       >
                         <div className="max-w-[80%] rounded-3xl [overflow-wrap:anywhere] bg-secondary px-5 py-2.5 text-lg leading-relaxed" data-testid="msg-user" data-status={it.status}>
-                          <p className="whitespace-pre-wrap">{it.text}</p>
+                          <p className="whitespace-pre-wrap"><MascotText text={it.text} /></p>
                           {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachment} /> : null}
                           {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
                           {it.status === "failed" ? (
@@ -1568,6 +1574,7 @@ function Dialog({
           >
             <Paperclip className="h-4 w-4" />
           </button>
+          <EmojiPicker input={inputRef} onInsert={setText} />
           <textarea
             ref={inputRef}
             value={text}

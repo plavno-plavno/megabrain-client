@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { usePagePreviewOcclude } from "./page-preview-occlusion";
+import { LockControl } from "./workspace-lock";
 
 const languages = LANGUAGES.map((code) => ({ code, name: new Intl.DisplayNames([code], { type: "language" }).of(code) ?? code }));
 
@@ -123,6 +124,7 @@ export function UserSettings({ compact, light, setLight }: { compact: boolean; l
               {t("Не удалось сохранить изменения.")}
             </p>
           )}
+          <LockControl settings />
           <fieldset>
             <legend className="mb-2 text-sm">{t("Тема")}</legend>
             <div className="grid grid-cols-2 gap-2">

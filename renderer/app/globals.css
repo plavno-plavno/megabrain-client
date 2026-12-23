@@ -837,10 +837,19 @@ html.lenis body {
   .otp-shake, .done-pop { animation: none; }
 }
 
-/* Slow continuous spring rotation on the home screen. */
-@keyframes mb-spin-slow { to { transform: rotate(360deg); } }
-.spin-slow { animation: mb-spin-slow 14s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .spin-slow { animation: none; } }
+/* Leave room for suggestions above the composer on short windows. */
+@media (max-height: 700px) {
+  .chat-welcome { padding-block: 0.75rem; }
+  .chat-welcome .stagger { margin-top: 0.75rem; }
+  .chat-welcome .row-hover { padding-block: 0.5rem; }
+  .chat-greeting {
+    flex-direction: row;
+    gap: 0.875rem;
+    text-align: start;
+  }
+  .chat-greeting picture { width: 4.75rem; }
+  .chat-greeting h2 { font-size: 1.875rem; line-height: 1.1; }
+}
 
 /* Soft cyan glow on the thread input border when addressing the agent. */
 @keyframes agent-composer-pulse {
@@ -1322,4 +1331,37 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
 .file-filter-menu {
   transform-origin: top;
   animation: file-filter-in 180ms cubic-bezier(.2, .8, .25, 1);
+}
+
+/* Each strip has four drawings: rest, lift, paw in, paw out. */
+@keyframes noli-wave {
+  0%, 92% { transform: translateX(-25%); }
+  10%, 38%, 66% { transform: translateX(-50%); }
+  24%, 52%, 80% { transform: translateX(-75%); }
+  100% { transform: translateX(0); }
+}
+.noli-wave {
+  animation: noli-wave 1.35s step-end both;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* A single raised paw in response to a deliberate press. */
+  .noli-wave {
+    animation-name: noli-paw;
+    animation-duration: 1s !important;
+  }
+}
+@keyframes noli-paw {
+  from, to { transform: translateX(-50%); }
+}
+
+.noli-lock {
+  background-image: radial-gradient(ellipse at 20% 55%, #9075f21c, transparent 58%);
+}
+@keyframes noli-heart {
+  from { opacity: 0; transform: translateY(12px) scale(.6); }
+  35% { opacity: 1; transform: translateY(0) scale(1.1); }
+  to { opacity: 0; transform: translateY(-16px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .noli-heart { animation: noli-heart 1.07s ease-out infinite; }
 }

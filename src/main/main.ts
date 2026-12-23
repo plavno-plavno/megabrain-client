@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell, type WebContents } from "electron";
+import { AppLock } from "./app-lock.js";
+import { app, powerMonitor, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell, type WebContents } from "electron";
 import { APPROVAL_INVOKE, MAIN_INVOKE, UI_EVENT_CHANNEL, validateInvoke, type ApprovalChannel, type MainChannel } from "../shared/ipc.js";
 import { isHtmlPath, PAGE_EDITABLE_MAX_BYTES, type PagePreviewBounds } from "../shared/page-agent.js";
 import type { UiEvent, UiSnapshot } from "../shared/ui.js";
@@ -71,11 +72,24 @@ const executor = new ExecutorHost(join(root, "dist", "executor", "executor.cjs")
 let mainWindow: BrowserWindow | undefined;
 let approvalWindow: BrowserWindow | undefined;
 
+let restoring = true;
+const notifications = new Set<Notification>();
+const appLock = new AppLock(profile, (state) => {
+  pagePreview.setLocked(state.locked);
+  if (state.locked) {
+    approvalWindow?.hide();
+    for (const n of notifications) n.close();
+    notifications.clear();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("lock.changed", state);
+  if (!state.locked && state.configured) approvals.resume();
+});
+
 const emit = (e: UiEvent) => {
   if (e.kind === "space.revoked" && e.reason !== "role_changed") {
     void pagePreview?.closeForSpace(e.spaceId);
   }
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(UI_EVENT_CHANNEL, e);
+  if (!appLock.locked && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(UI_EVENT_CHANNEL, e);
 };
 const logAttach = (msg: string) => {
   if (!app.isPackaged && !E2E) console.log(msg);
@@ -154,6 +168,7 @@ const session = new SessionManager({
   oidc,
   device: { name: hostname(), platform: process.platform },
   onChange: (s) => {
+    appLock.account(s.state === "signed_in" ? s.account : undefined, restoring);
     const policy = JSON.stringify(s.policy ?? null);
     if (policy !== lastPolicy) {
       lastPolicy = policy;
@@ -201,8 +216,10 @@ const canDecideApproval = (a: { spaceId?: string }): boolean => {
 const approvals = new ApprovalQueue(
   {
     show: () => {
+      if (appLock.locked) return;
       if (approvalWindow && !approvalWindow.isDestroyed()) {
         approvalWindow.webContents.send("approval.changed");
+        approvalWindow.show();
         approvalWindow.focus();
         return;
       }
@@ -213,6 +230,9 @@ const approvals = new ApprovalQueue(
         height: 640,
         title: tr("Согласование — megabrain"),
         ...(mainWindow ? { parent: mainWindow } : {}),
+      });
+      approvalWindow.on("show", () => {
+        if (appLock.locked) approvalWindow?.hide();
       });
       approvalWindow.on("closed", () => {
         approvalWindow = undefined;
@@ -354,9 +374,13 @@ const core: ClientCore = new ClientCore({
   cursorFor: (a) => fileCursorStore(join(profile, `cursor-${Buffer.from(`${a.tenant}:${a.userId}`).toString("base64url")}`)),
   platform: {
     notify: (title, body, onClick) => {
-      if (!Notification.isSupported()) return;
+      if (appLock.locked || !Notification.isSupported()) return;
       const n = new Notification({ title, body });
+      notifications.add(n);
+      n.on("close", () => notifications.delete(n));
+      n.on("failed", () => notifications.delete(n));
       n.on("click", () => {
+        if (appLock.locked) return;
         if (mainWindow?.isMinimized()) mainWindow.restore();
         mainWindow?.show();
         mainWindow?.focus();
@@ -405,6 +429,13 @@ export function handle<C extends MainChannel>(channel: C, fn: (args: unknown) =>
 }
 const first = <T>(args: unknown) => (args as [T])[0];
 
+handle("lock.state", () => appLock.view());
+handle("lock.now", () => appLock.lock());
+handle("lock.unlock", (a) => appLock.verify(first<string>(a)));
+handle("lock.setup", (a) => {
+  const setup = first<{ password: string; next: string; minutes: number }>(a);
+  return appLock.verify(setup.password, setup);
+});
 handle("session.login", async () => {
   try {
     await session.login();
@@ -870,6 +901,8 @@ function registerIpc(): void {
     ipcMain.handle(channel, async (e, ...args: unknown[]) => {
       // Calls are accepted only from the main application window.
       if (!fromApp(e.sender, e.senderFrame?.url) || e.sender.id !== mainWindow?.webContents.id) throw new Error("forbidden sender");
+      appLock.check();
+      if (appLock.locked && !["lock.state", "lock.unlock", "session.logout", "settings.getLanguage"].includes(channel)) throw Error("locked");
       const parsed = validateInvoke(MAIN_INVOKE, channel, args);
       const fn = handlers.get(channel);
       if (!fn) throw new Error(`not available: ${channel}`);
@@ -880,6 +913,8 @@ function registerIpc(): void {
     ipcMain.handle(channel, async (e, ...args: unknown[]) => {
       // Decisions are accepted only from the approval window.
       if (!fromApp(e.sender, e.senderFrame?.url) || e.sender.id !== approvalWindow?.webContents.id) throw new Error("forbidden sender");
+      appLock.check();
+      if (appLock.locked) throw Error("locked");
       return approvalHandlers[channel](validateInvoke(APPROVAL_INVOKE, channel, args));
     });
   }
@@ -935,12 +970,22 @@ void app.whenReady().then(async () => {
     return new Response(typeof r.body === "string" ? r.body : new Uint8Array(r.body), { status: r.status, headers: r.headers });
   });
   registerIpc();
+  app.on("web-contents-created", (_event, contents) => {
+    const activity = () => appLock.activity();
+    contents.on("before-input-event", activity);
+    contents.on("before-mouse-event", activity);
+  });
+  setInterval(() => appLock.check(), 1000).unref();
+  powerMonitor.on("suspend", () => appLock.lock());
+  powerMonitor.on("lock-screen", () => appLock.lock());
   executor.start();
   if (E2E) (globalThis as { __mb?: unknown }).__mb = { executor, core, session, roots, approvals, oplog, pagePreview };
   openMain();
   handleDeepLink(process.argv.find((a) => a.startsWith("megabrain://")));
   // Subsequent launch: saved session — no re-authentication required.
-  if (await session.restore()) await onSignedIn();
+  const restored = await session.restore();
+  restoring = false;
+  if (restored) await onSignedIn();
   else if (E2E && process.env.MB_E2E_AUTOLOGIN === "1") {
     // Only for testing without the Playwright control protocol (verifying no listening ports).
     await session.login().then(onSignedIn, () => undefined);

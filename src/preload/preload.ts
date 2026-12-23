@@ -59,6 +59,15 @@ async function attachDroppedFiles(files: File[], space?: { spaceId?: string; str
 }
 
 const api = {
+  lockState: () => invoke("lock.state"),
+  lockNow: () => invoke("lock.now"),
+  unlock: (password: string) => invoke("lock.unlock", password),
+  setLock: (password: string, next: string, minutes: number) => invoke("lock.setup", { password, next, minutes }),
+  onLock: (callback: (state: unknown) => void) => {
+    const fn = (_e: IpcRendererEvent, state: unknown) => callback(state);
+    ipcRenderer.on("lock.changed", fn);
+    return () => ipcRenderer.removeListener("lock.changed", fn);
+  },
   login: () => invoke("session.login"),
   logout: () => invoke("session.logout"),
   getState: () => invoke("state.get"),

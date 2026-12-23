@@ -24,6 +24,14 @@ const shortText = z.string().trim().min(1).max(200);
 const memberUserId = z.string().min(1).max(200);
 
 export const MAIN_INVOKE = {
+  "lock.state": z.tuple([]),
+  "lock.now": z.tuple([]),
+  "lock.unlock": z.tuple([z.string().min(1).max(256)]),
+  "lock.setup": z.tuple([z.object({
+    password: z.string().max(256),
+    next: z.string().max(256),
+    minutes: z.union([z.literal(0), z.literal(1), z.literal(5), z.literal(15), z.literal(30)]),
+  }).strict()]),
   /** Start SSO sign-in in the system browser. */
   "session.login": z.tuple([]),
   /** Sign out: removes the token from the keychain and closes the connection. */

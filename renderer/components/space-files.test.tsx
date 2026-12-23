@@ -32,6 +32,34 @@ describe("SpaceFilesPage: совместный режим и роли", () => {
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
   });
 
+  it("показывает спящего Нолика только в пустой папке и учитывает право загрузки", async () => {
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace: async () => ({ ok: true, value: [] }),
+      onEvent: () => () => undefined,
+    };
+    const { rerender } = render(<SpaceFilesPage online spaceId="s" spaceRole="editor" />);
+    const empty = await screen.findByTestId("space-empty");
+    expect(empty.textContent).toContain("Добавьте файл");
+    const cat = within(empty).getByTitle("Нолик");
+    expect(cat.getAttribute("src")).toBe("/media/cat-nap.webp");
+    expect(cat.closest("picture")?.querySelector("source")?.media).toBe("(prefers-reduced-motion: no-preference)");
+    rerender(<SpaceFilesPage online spaceId="s" spaceRole="viewer" />);
+    expect(empty.textContent).toBe("Здесь пока пусто.");
+    fireEvent.change(screen.getByTestId("file-search"), { target: { value: "отчёт" } });
+    expect(screen.queryByTitle("Нолик")).toBeNull();
+    expect(empty.textContent).toBe("Файлы не найдены");
+  });
+
+  it("при ошибке списка файлов не показывает пустую папку", async () => {
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      listSpace: async () => ({ ok: false, error: { code: "offline", message: "offline" } }),
+      onEvent: () => () => undefined,
+    };
+    render(<SpaceFilesPage online />);
+    await screen.findByTestId("space-msg");
+    expect(screen.queryByTestId("space-empty")).toBeNull();
+  });
+
   it("фильтрует по местным календарным дням, включая обе границы диапазона в обратном порядке", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 14, 12));

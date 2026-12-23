@@ -33,6 +33,10 @@ export class ApprovalQueue {
     return this.items[0]?.view ?? null;
   }
 
+  resume() {
+    if (this.items.length) this.win.show();
+  }
+
   get size(): number {
     return this.items.length;
   }
