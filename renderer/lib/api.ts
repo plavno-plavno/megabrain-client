@@ -257,6 +257,8 @@ export interface MegabrainApi {
   setThreadNotifyMode(req: { spaceId: string; threadId: string; mode: ThreadNotifyMode }): Promise<Result<void>>;
   setActiveView(req: { focused: boolean; screen: string; spaceId?: string; threadId?: string }): Promise<void>;
   pinArtifact(req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }): Promise<Result<unknown>>;
+  listRecurring(page: number): Promise<Result<import("../../src/shared/recurring").RecurringTask[]>>;
+  controlRecurring(input: import("../../src/shared/recurring").TaskCommand): Promise<Result<{ ok: true }>>;
   cancelTask(taskId: string): Promise<boolean>;
   pickFolder(): Promise<PickResult>;
   closeFolder(rootId: string): Promise<boolean>;

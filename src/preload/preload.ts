@@ -143,6 +143,8 @@ const api = {
   setActiveView: (req: { focused: boolean; screen: string; spaceId?: string; threadId?: string }) => invoke("ui.setActiveView", req),
   pinArtifact: (req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }) =>
     invoke("artifacts.pin", req),
+  listRecurring: (page: number) => invoke("recurring.list", page),
+  controlRecurring: (input: import("../shared/recurring.js").TaskCommand) => invoke("recurring.control", input),
   cancelTask: (taskId: string) => invoke("task.cancel", { taskId }),
   pickFolder: () => invoke("roots.pick"),
   closeFolder: (rootId: string) => invoke("roots.close", { rootId }),

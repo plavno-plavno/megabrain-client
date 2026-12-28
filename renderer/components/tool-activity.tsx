@@ -79,6 +79,14 @@ export function formatToolStep(it: ToolDialogItem, t: T, running: boolean): stri
       return running ? t("Запускает агента") : t("Агент выполнен");
     case "list_agents":
       return running ? t("Проверяет доступных агентов") : t("Проверены доступные агенты");
+    case "create_task":
+      return running ? t("Настраивает поручение") : t("Настройка поручения");
+    case "list_tasks":
+      return t("Список поручений");
+    case "list_task_sources":
+      return t("Источники для поручений");
+    case "control_task":
+      return t("Управление поручением");
     case "create_watch":
       return running ? t("Настраивает наблюдение") : t("Настроено наблюдение");
     case "page.create":

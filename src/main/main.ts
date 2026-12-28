@@ -772,6 +772,8 @@ const withToken = async <T>(fn: (token: string) => Promise<T>) => {
     };
   }
 };
+handle("recurring.list", (a) => withToken((t) => cortex.listRecurring(t, first<number>(a))));
+handle("recurring.control", (a) => withToken((t) => cortex.controlRecurring(t, first<import("../shared/recurring.js").TaskCommand>(a))));
 handle("settings.getNotifications", () => withToken((t) => cortex.getNotifications(t)));
 handle("settings.saveNotifications", (a) => withToken((t) => cortex.saveNotifications(t, first<{ channel: "email" | "whatsapp" }>(a))));
 // Notification wizard: mailbox sign-in opens in the system browser; the app window stays on its UI.
