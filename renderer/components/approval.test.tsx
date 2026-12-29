@@ -53,6 +53,7 @@ describe("ApprovalScreen", () => {
 it("shows the actual plan and keeps the raw arguments available before confirmation", async () => {
   const request = {
     title: "Сверка цен",
+    routing: { ownership: "space", destination: "thread", notifications: "attention_only" },
     trigger: { kind: "event", fallbackMinutes: 15 },
     source: { name: "metrics", object: "D-111" },
     action: { kind: "notify", message: "Цена {value}" },
@@ -77,6 +78,6 @@ it("shows the actual plan and keeps the raw arguments available before confirmat
   };
   render(<ApprovalScreen />);
   const plan = await screen.findByTestId("task-plan");
-  for (const v of ["D-111", "abs(price - quote)", "> 5", "0 вызовов", "Без переписки"]) expect(plan.textContent).toContain(v);
+  for (const v of ["Пространство", "Текущий тред", "Только ошибки и согласования", "D-111", "abs(price - quote)", "> 5", "0 вызовов", "Без переписки"]) expect(plan.textContent).toContain(v);
   expect(screen.getByTestId("approval-args").textContent).toBe(view.args);
 });

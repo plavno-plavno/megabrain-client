@@ -3,7 +3,7 @@
 import { useLayoutEffect, useState } from "react";
 
 /** Renderer preferences are local to this Electron profile. The approval window shares its origin. */
-export function useAppearanceFlag(key: "megabrain.lightTheme" | "megabrain.compactSidebar") {
+export function useAppearanceFlag(key: "megabrain.lightTheme" | "megabrain.compactSidebar" | "megabrain.jobsSchedule") {
   const [enabled, setEnabled] = useState(false);
   useLayoutEffect(() => {
     const read = () => {

@@ -1,10 +1,14 @@
 "use client";
 import { z } from "zod";
+import { TaskRouting } from "../../src/shared/recurring";
+import { routingLabels } from "./job-monitor";
 import { useT } from "@/lib/i18n";
 
 const instant = z.iso.datetime({ offset: true });
 const task = z.strictObject({
   title: z.string(),
+  routing: TaskRouting.optional(),
+  executor: z.strictObject({ agentId: z.string(), version: z.number().int().positive() }).optional(),
   expiresAt: instant,
   finish: z.enum(["repeat", "first"]),
   context: z.enum(["none", "dialog", "thread", "space"]),
@@ -17,9 +21,7 @@ const task = z.strictObject({
   source: z.strictObject({ name: z.string(), object: z.string() }).optional(),
   aggregate: z.enum(["sum", "count", "min", "max"]).optional(),
   formula: z.string().optional(),
-  filter: z
-    .strictObject({ op: z.enum(["present", "above", "below", "equals"]), value: z.union([z.string(), z.number(), z.boolean()]).optional() })
-    .optional(),
+  filter: z.strictObject({ op: z.enum(["present", "above", "below", "equals"]), value: z.union([z.string(), z.number(), z.boolean()]).optional() }).optional(),
   action: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("notify"), message: z.string() }),
     z.strictObject({ kind: z.literal("analyze"), instruction: z.string(), maxCalls: z.number() }),
@@ -62,8 +64,7 @@ export function TaskPlanPreview({ args }: { args: string }) {
     space: t("Документы текущего пространства"),
     dialog: t("Текущий личный диалог"),
   };
-  const condition =
-    f && (f.op === "present" ? t("Значение появилось") : { above: ">", below: "<", equals: "=" }[f.op] + " " + JSON.stringify(f.value));
+  const condition = f && (f.op === "present" ? t("Значение появилось") : { above: ">", below: "<", equals: "=" }[f.op] + " " + JSON.stringify(f.value));
   const action =
     a.kind === "analyze"
       ? a.instruction
@@ -71,7 +72,12 @@ export function TaskPlanPreview({ args }: { args: string }) {
         ? a.message
         : t("Перенести значение в {name}. Запись потребует отдельного подтверждения.", { name: a.destination });
   const aggregate = p.aggregate && { sum: t("Сумма"), count: t("Количество"), min: t("Минимум"), max: t("Максимум") }[p.aggregate];
+  const route = routingLabels(p.routing, t);
   const rows = [
+    [t("Владелец"), route.ownership],
+    [t("Куда отправлять"), route.destination],
+    [t("Уведомления"), route.notifications],
+    [t("Агент"), p.executor && p.executor.agentId + " · v" + p.executor.version],
     [t("Исполнение"), mode],
     [t("Источник"), source && [source.name, source.object].join(" · ")],
     [t("Контекст"), context[p.context]],
@@ -82,9 +88,7 @@ export function TaskPlanPreview({ args }: { args: string }) {
     [t("Действие"), action],
     [
       t("Завершение"),
-      (p.finish === "first" ? t("После первого результата") : t("Повторять")) +
-        " · " +
-        t("до {date}", { date: new Date(p.expiresAt).toLocaleString() }),
+      (p.finish === "first" ? t("После первого результата") : t("Повторять")) + " · " + t("до {date}", { date: new Date(p.expiresAt).toLocaleString() }),
     ],
     [t("Модель в фоне"), a.kind === "analyze" ? t("До {n} вызовов за весь срок", { n: a.maxCalls }) : t("0 вызовов")],
   ];

@@ -1,16 +1,28 @@
 import { z } from "zod";
 
-export const TaskCommand = z.strictObject({
-  id: z.string().min(1).max(200),
-  revision: z.number().int().positive(),
-  command: z.enum(["pause", "resume", "cancel", "restart", "approve"]),
+export const TaskRouting = z.strictObject({
+  ownership: z.enum(["personal", "space"]),
+  destination: z.enum(["owner", "thread"]),
+  notifications: z.enum(["profile", "in_app", "attention_only"]),
 });
+export const TaskCommand = z
+  .strictObject({
+    id: z.string().min(1).max(200),
+    revision: z.number().int().positive(),
+    command: z.enum(["pause", "resume", "cancel", "restart", "approve", "reschedule"]),
+    everyMinutes: z.number().int().min(5).max(43200).optional(),
+  })
+  .refine((c) => (c.command === "reschedule") === (c.everyMinutes !== undefined));
 export type TaskCommand = z.infer<typeof TaskCommand>;
 export const RecurringTask = z.object({
   id: z.string(),
   revision: z.number(),
   title: z.string(),
   agentId: z.string(),
+  executorVersion: z.number().optional(),
+  routing: TaskRouting.optional(),
+  threadId: z.string().optional(),
+  access: z.enum(["view", "supervise"]).optional(),
   status: z.string(),
   context: z.string(),
   contextId: z.string().optional(),
@@ -41,6 +53,8 @@ export const RecurringTask = z.object({
   calls: z.number(),
   maxCalls: z.number(),
   tokens: z.number(),
-  history: z.array(z.object({ at: z.number(), check: z.number(), status: z.string(), tokens: z.number(), fault: z.string().optional() })),
+  history: z.array(
+    z.object({ at: z.number(), everyMinutes: z.number().optional(), check: z.number(), status: z.string(), tokens: z.number(), fault: z.string().optional() }),
+  ),
 });
 export type RecurringTask = z.infer<typeof RecurringTask>;
