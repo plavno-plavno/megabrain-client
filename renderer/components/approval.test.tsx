@@ -10,7 +10,9 @@ afterEach(() => {
 
 describe("ApprovalScreen", () => {
   it("keeps Reject and Approve buttons pinned in a shrink-0 footer even with large JSON arguments", async () => {
-    const bigContent = Array.from({ length: 120 }, (_, i) => `Строка ${i + 1}: длинное содержимое артефакта для проверки прокрутки`).join("\n");
+    const bigContent = Array.from({ length: 120 }, (_, i) => `Строка ${i + 1}: длинное содержимое артефакта для проверки прокрутки`).join(
+      "\n",
+    );
     const view: ApprovalView = {
       kind: "server",
       requestId: "req-1",
@@ -46,4 +48,35 @@ describe("ApprovalScreen", () => {
     fireEvent.click(approveBtn);
     await waitFor(() => expect(decide).toHaveBeenCalledWith("approve"));
   });
+});
+
+it("shows the actual plan and keeps the raw arguments available before confirmation", async () => {
+  const request = {
+    title: "Сверка цен",
+    trigger: { kind: "event", fallbackMinutes: 15 },
+    source: { name: "metrics", object: "D-111" },
+    action: { kind: "notify", message: "Цена {value}" },
+    formula: "abs(price - quote)",
+    filter: { op: "above", value: 5 },
+    finish: "first",
+    context: "none",
+    expiresAt: "2027-01-12T12:00:00Z",
+  };
+  const view: ApprovalView = {
+    kind: "server",
+    requestId: "test",
+    tool: "create_task",
+    scope: "call",
+    runId: "run",
+    args: JSON.stringify(request),
+  };
+  (globalThis as { megabrainApproval?: unknown }).megabrainApproval = {
+    current: async () => view,
+    onChange: () => () => undefined,
+    decide: vi.fn(),
+  };
+  render(<ApprovalScreen />);
+  const plan = await screen.findByTestId("task-plan");
+  for (const v of ["D-111", "abs(price - quote)", "> 5", "0 вызовов", "Без переписки"]) expect(plan.textContent).toContain(v);
+  expect(screen.getByTestId("approval-args").textContent).toBe(view.args);
 });
