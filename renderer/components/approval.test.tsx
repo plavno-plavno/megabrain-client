@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalView } from "../../src/shared/ui";
 import { ApprovalScreen } from "./approval";
+import { TaskPlanPreview } from "./task-plan";
 
 afterEach(() => {
   cleanup();
@@ -80,4 +81,25 @@ it("shows the actual plan and keeps the raw arguments available before confirmat
   const plan = await screen.findByTestId("task-plan");
   for (const v of ["Пространство", "Текущий тред", "Только ошибки и согласования", "D-111", "abs(price - quote)", "> 5", "0 вызовов", "Без переписки"]) expect(plan.textContent).toContain(v);
   expect(screen.getByTestId("approval-args").textContent).toBe(view.args);
+});
+
+it("shows both inputs and the exact reviewer instruction before approval", () => {
+  const args = JSON.stringify({
+    title: "Order summary",
+    trigger: { kind: "interval", everyMinutes: 10 },
+    source: { name: "inventory", object: "D-111" },
+    action: {
+      kind: "analyze",
+      instruction: "Draft a summary",
+      maxCalls: 4,
+      additionalSource: { name: "debt", object: "D-112" },
+      review: { executor: { agentId: "auditor", version: 2 }, instruction: "Check the amount" },
+    },
+    finish: "repeat",
+    context: "none",
+    expiresAt: "2027-01-12T12:00:00Z",
+  });
+  render(<TaskPlanPreview args={args} />);
+  const preview = screen.getByTestId("task-plan").querySelector("dl");
+  for (const value of ["D-111", "D-112", "auditor · v2", "Check the amount", "До 4 вызовов"]) expect(preview?.textContent).toContain(value);
 });

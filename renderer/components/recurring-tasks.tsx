@@ -39,6 +39,28 @@ import type { RecurringTask, TaskCommand } from "../../src/shared/recurring";
 import { routingLabels, checkColor, checksFor, finished, formatSchedule, groups, label, needsAttention, nextCheck } from "./job-monitor";
 import { JobSchedule } from "./job-schedule";
 
+function TaskSteps({ steps }: { steps: NonNullable<RecurringTask["steps"]> }) {
+  const { t, locale } = useI18n();
+  const time = new Intl.NumberFormat(locale, { style: "unit", unit: "millisecond" });
+  return (
+    <ol data-testid="job-steps" className="w-full space-y-1.5 rounded-xl bg-secondary/50 p-3 text-xs tabular-nums">
+      {steps.map((step, index) => (
+        <li key={index} className="flex flex-wrap items-center gap-2">
+          <span className="grid size-5 place-items-center rounded-full border text-muted-foreground">{index + 1}</span>
+          <span>
+            {step.kind === "read" ? t("Источник") : t("Агент")} · <b>{step.name}</b>
+            {step.version && " · v" + step.version}
+          </span>
+          <span className="ms-auto text-muted-foreground">
+            {step.durationMs !== undefined && time.format(step.durationMs)}
+            {step.tokens ? " · " + step.tokens + " " + t("токенов") : ""}
+          </span>
+          <span className={checkColor(step.status)}>{step.status === "skipped" ? t("Пропущено") : label(t, step.status)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
 function IntervalEditor({ job, disabled, save }: { job: RecurringTask; disabled: boolean; save: (input: TaskCommand) => void }) {
   const { t } = useI18n();
   const [minutes, setMinutes] = useState(String(job.trigger.everyMinutes));
@@ -334,6 +356,7 @@ export function RecurringTasks() {
         </div>
         {problem(r)}
         {buttons(r)}
+        {r.steps?.length && r.status !== "running" ? <TaskSteps steps={r.steps} /> : null}
         {!r.access && r.trigger.kind === "interval" && ["paused", "waiting"].includes(r.status) && (
           <IntervalEditor key={r.id + "/" + r.revision} job={r} disabled={!!busy || confirm?.id === r.id} save={control} />
         )}
@@ -400,6 +423,12 @@ export function RecurringTasks() {
                 <span className="ms-auto text-muted-foreground">
                   {fmt(h.tokens)} {t("токенов")}
                 </span>
+                {h.steps?.length && h.status !== "running" ? (
+                  <details className="w-full">
+                    <summary className="cursor-pointer text-muted-foreground">{h.steps.map((s) => s.name).join(" → ")}</summary>
+                    <TaskSteps steps={h.steps} />
+                  </details>
+                ) : null}
               </div>
             ))}
         </div>

@@ -143,3 +143,15 @@ it("наблюдатель не может менять чужое поруче�
   expect(screen.queryByRole("spinbutton")).toBeNull();
   expect(screen.queryByText("Возобновить")).toBeNull();
 });
+
+it("показывает порядок и результат этапов в карточке и истории", async () => {
+  const steps: NonNullable<RecurringTask["steps"]> = [
+    { kind: "read", name: "inventory", status: "completed", durationMs: 32 },
+    { kind: "analyze", name: "reviewer", status: "failed", version: 3, tokens: 72 },
+  ];
+  mount({ ...sample, status: "failed", approval: undefined, steps, history: [{ at: 100, check: 1, status: "failed", tokens: 72, steps }] });
+  fireEvent.click(await screen.findByText(sample.title));
+  const results = screen.getAllByTestId("job-steps");
+  expect(results).toHaveLength(2);
+  expect(results[0]?.textContent).toMatch(/inventory.*reviewer.*v3.*72.*Сбой/);
+});

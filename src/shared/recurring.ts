@@ -14,7 +14,21 @@ export const TaskCommand = z
   })
   .refine((c) => (c.command === "reschedule") === (c.everyMinutes !== undefined));
 export type TaskCommand = z.infer<typeof TaskCommand>;
+const taskSteps = z
+  .array(
+    z.object({
+      kind: z.enum(["read", "analyze"]),
+      name: z.string(),
+      version: z.number().optional(),
+      status: z.enum(["completed", "failed", "skipped"]),
+      durationMs: z.number().optional(),
+      tokens: z.number().optional(),
+    }),
+  )
+  .max(4)
+  .optional();
 export const RecurringTask = z.object({
+  steps: taskSteps,
   id: z.string(),
   revision: z.number(),
   title: z.string(),
@@ -54,7 +68,15 @@ export const RecurringTask = z.object({
   maxCalls: z.number(),
   tokens: z.number(),
   history: z.array(
-    z.object({ at: z.number(), everyMinutes: z.number().optional(), check: z.number(), status: z.string(), tokens: z.number(), fault: z.string().optional() }),
+    z.object({
+      steps: taskSteps,
+      at: z.number(),
+      everyMinutes: z.number().optional(),
+      check: z.number(),
+      status: z.string(),
+      tokens: z.number(),
+      fault: z.string().optional(),
+    }),
   ),
 });
 export type RecurringTask = z.infer<typeof RecurringTask>;

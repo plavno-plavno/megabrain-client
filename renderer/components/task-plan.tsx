@@ -5,10 +5,11 @@ import { routingLabels } from "./job-monitor";
 import { useT } from "@/lib/i18n";
 
 const instant = z.iso.datetime({ offset: true });
+const executor = z.strictObject({ agentId: z.string(), version: z.number().int().positive() });
 const task = z.strictObject({
   title: z.string(),
   routing: TaskRouting.optional(),
-  executor: z.strictObject({ agentId: z.string(), version: z.number().int().positive() }).optional(),
+  executor: executor.optional(),
   expiresAt: instant,
   finish: z.enum(["repeat", "first"]),
   context: z.enum(["none", "dialog", "thread", "space"]),
@@ -24,7 +25,13 @@ const task = z.strictObject({
   filter: z.strictObject({ op: z.enum(["present", "above", "below", "equals"]), value: z.union([z.string(), z.number(), z.boolean()]).optional() }).optional(),
   action: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("notify"), message: z.string() }),
-    z.strictObject({ kind: z.literal("analyze"), instruction: z.string(), maxCalls: z.number() }),
+    z.strictObject({
+      kind: z.literal("analyze"),
+      instruction: z.string(),
+      maxCalls: z.number(),
+      additionalSource: z.strictObject({ name: z.string(), object: z.string(), aggregate: z.enum(["sum", "count", "min", "max"]).optional() }).optional(),
+      review: z.strictObject({ executor, instruction: z.string() }).optional(),
+    }),
     z.strictObject({ kind: z.literal("transfer"), destination: z.string() }),
   ]),
 });
@@ -71,7 +78,14 @@ export function TaskPlanPreview({ args }: { args: string }) {
       : a.kind === "notify"
         ? a.message
         : t("Перенести значение в {name}. Запись потребует отдельного подтверждения.", { name: a.destination });
-  const aggregate = p.aggregate && { sum: t("Сумма"), count: t("Количество"), min: t("Минимум"), max: t("Максимум") }[p.aggregate];
+  const aggregates = { sum: t("Сумма"), count: t("Количество"), min: t("Минимум"), max: t("Максимум") };
+  const aggregate = p.aggregate && aggregates[p.aggregate];
+  const extra = a.kind === "analyze" && a.additionalSource;
+  const review = a.kind === "analyze" && a.review;
+  const sources = [
+    source && [source.name, source.object].join(" · "),
+    extra && [extra.name, extra.object, extra.aggregate && aggregates[extra.aggregate]].filter(Boolean).join(" · "),
+  ].filter(Boolean);
   const route = routingLabels(p.routing, t);
   const rows = [
     [t("Владелец"), route.ownership],
@@ -79,13 +93,14 @@ export function TaskPlanPreview({ args }: { args: string }) {
     [t("Уведомления"), route.notifications],
     [t("Агент"), p.executor && p.executor.agentId + " · v" + p.executor.version],
     [t("Исполнение"), mode],
-    [t("Источник"), source && [source.name, source.object].join(" · ")],
+    [t("Источник"), sources.join("\n")],
     [t("Контекст"), context[p.context]],
     [t("Когда"), when],
     [t("Формула"), p.formula],
     [t("Расчёт"), aggregate],
     [t("Условие"), condition],
     [t("Действие"), action],
+    [t("Проверка"), review ? review.executor.agentId + " · v" + review.executor.version + "\n" + review.instruction : undefined],
     [
       t("Завершение"),
       (p.finish === "first" ? t("После первого результата") : t("Повторять")) + " · " + t("до {date}", { date: new Date(p.expiresAt).toLocaleString() }),
