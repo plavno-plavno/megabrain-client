@@ -382,11 +382,33 @@ export class ClientCore {
     return out;
   }
 
-  /** User sign-out: local calls stop, connection closes, and token is removed. */
+  /** Flush any debounced cursors to disk with a defensive upper-bound timeout. */
+  async flushCursors(timeoutMs = 2_000): Promise<void> {
+    const work = this.conn ? this.conn.flushCursors() : (this.cursorStore?.flush?.() ?? Promise.resolve());
+    if (timeoutMs <= 0) {
+      await work.catch(() => undefined);
+      return;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        work.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  /** User sign-out: local calls stop, connection closes, cursors flush, and token is removed. */
   async logout(): Promise<void> {
     this.o.device.abortAll("signed out");
     for (const c of this.channels()) c.abortAll("signed out");
     this.conn?.stop();
+    await this.flushCursors();
     this.conn = undefined;
     this.cursorStore = undefined;
     await this.o.session.logout();
@@ -404,6 +426,7 @@ export class ClientCore {
     this.o.device.abortAll(`session ${reason}`);
     for (const c of this.channels()) c.abortAll(`session ${reason}`);
     this.conn?.stop();
+    await this.flushCursors();
     this.conn = undefined;
     this.cursorStore = undefined;
     await this.o.session.invalidate(reason);

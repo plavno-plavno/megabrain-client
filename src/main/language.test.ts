@@ -10,20 +10,18 @@ const file = () => join(mkdtempSync(join(tmpdir(), "mb-lang-")), "language.json"
 
 describe("Язык интерфейса: выбор в main", () => {
   it("поздний ответ профиля не откатывает новый выбор пользователя", async () => {
-    const s = new LanguageService({ file: file(), osLocale: () => "ru", fetchProfile: async () => "en" });
+    const s = new LanguageService({ file: file(), fetchProfile: async () => "en" });
     const previous = s.refresh();
     s.set("ar");
     await previous;
     expect(s.view()).toEqual({ language: "ar", rtl: true });
   });
 
-  it("до входа: последний известный язык, иначе язык ОС, иначе русский", () => {
+  it("до входа: последний известный язык, иначе английский", () => {
     const f = file();
-    expect(new LanguageService({ file: f, osLocale: () => "de-DE", fetchProfile: () => undefined }).language).toBe("de");
-    expect(new LanguageService({ file: f, osLocale: () => "ja-JP", fetchProfile: () => undefined }).language).toBe("ru");
-    expect(new LanguageService({ file: f, osLocale: () => undefined, fetchProfile: () => undefined }).language).toBe("ru");
+    expect(new LanguageService({ file: f, fetchProfile: () => undefined }).language).toBe("en");
     writeFileSync(f, JSON.stringify({ language: "ar" }));
-    const s = new LanguageService({ file: f, osLocale: () => "de-DE", fetchProfile: () => undefined });
+    const s = new LanguageService({ file: f, fetchProfile: () => undefined });
     expect(s.view()).toEqual({ language: "ar", rtl: true });
     expect(currentLanguage()).toBe("ar");
   });
@@ -31,7 +29,7 @@ describe("Язык интерфейса: выбор в main", () => {
   it("язык из профиля cortex сохраняется локально и сообщается окнам", async () => {
     const f = file();
     const changes: string[] = [];
-    const s = new LanguageService({ file: f, osLocale: () => "en-US", fetchProfile: async () => "fi", onChange: (l) => changes.push(l) });
+    const s = new LanguageService({ file: f, fetchProfile: async () => "fi", onChange: (l) => changes.push(l) });
     expect(s.language).toBe("en");
     expect(await s.refresh()).toBe("fi");
     expect(changes).toEqual(["fi"]);
@@ -44,9 +42,9 @@ describe("Язык интерфейса: выбор в main", () => {
   it("cortex недоступен или прислал неизвестный код — язык не меняется", async () => {
     const f = file();
     writeFileSync(f, JSON.stringify({ language: "pl" }));
-    const failing = new LanguageService({ file: f, osLocale: () => "en", fetchProfile: () => Promise.reject(new Error("unavailable")) });
+    const failing = new LanguageService({ file: f, fetchProfile: () => Promise.reject(new Error("unavailable")) });
     expect(await failing.refresh()).toBe("pl");
-    const unknown = new LanguageService({ file: f, osLocale: () => "en", fetchProfile: async () => "xx" });
+    const unknown = new LanguageService({ file: f, fetchProfile: async () => "xx" });
     expect(await unknown.refresh()).toBe("pl");
   });
 

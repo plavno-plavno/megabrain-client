@@ -125,6 +125,7 @@ export interface MockGateway {
   /** Turn handler (e.g., respond with a stream). */
   onUserMessage?: (userId: string, m: Extract<ClientMessage, { type: "user.message" }>) => void;
   /** Raw message handler (for space/thread RPC and thread messages). */
+  onConnector?: (command: Record<string, unknown>, space?: string) => unknown;
   onRawMessage?: (sender: { userId: string; connectionId: number }, m: Record<string, unknown>, reply: (payload: Record<string, unknown>) => void) => void;
   /** Configure built-in `search.query` and `search.context` responses. */
   configureSearch(cfg: MockSearchConfig | null): void;
@@ -523,6 +524,17 @@ export async function startMockGateway(opts: { port?: number } = {}): Promise<Mo
 
   const listen = async () => {
     server = createServer({ key: pems.private, cert: pems.cert });
+    server.on("request", async (req, res) => {
+      const token = req.headers.authorization?.slice(7);
+      if (req.url !== "/v1/connectors" || !mock.onConnector || !token || tokens.get(token)?.state !== "ok") {
+        res.writeHead(403).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const { command, space } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      res.end(JSON.stringify(mock.onConnector(command, space)));
+    });
     server.on("upgrade", (req, socket, head) => {
       const auth = req.headers.authorization;
       const token = auth?.startsWith("Bearer ") ? auth.slice(7) : undefined;

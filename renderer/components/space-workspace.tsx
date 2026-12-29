@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AtSign, Bell, BellOff, Bot, FolderKanban, Layers, MessageSquare, Plus, Trash2, Users } from "lucide-react";
-import { emptyDialog } from "../../src/shared/dialog";
 import { computeOtherReadWatermark, spaceStreamKey, type ThreadNotifyMode } from "../../src/shared/spaces";
 import {
   api,
@@ -77,7 +76,7 @@ export function SpaceWorkspace({
   onSelectSpace?: (id: string) => void;
   spaceId: string;
   online: boolean;
-  dialogs: Readonly<Record<string, DialogState>>;
+  dialogs?: Readonly<Record<string, DialogState>>;
   attachments: readonly AttachmentEvent[];
   version?: number;
   selfUserId?: string;
@@ -325,7 +324,7 @@ export function SpaceWorkspace({
   const currentThread = threads.find((th) => th.id === activeThreadId) ?? null;
   const showThreadPicker = compact && currentThread !== null;
   const currentStreamKey = currentThread ? spaceStreamKey(spaceId, currentThread.id) : null;
-  const currentDialog = (currentStreamKey ? dialogs[currentStreamKey] : undefined) ?? emptyDialog();
+  const currentDialog = currentStreamKey && dialogs ? dialogs[currentStreamKey] : undefined;
   const threadFocusTarget: MessageFocusTarget | null =
     currentThread && targetThread && targetThread.threadId === currentThread.id && targetThread.focusMessageId
       ? {

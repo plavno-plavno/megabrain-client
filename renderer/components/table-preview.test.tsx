@@ -168,4 +168,96 @@ describe("TablePreviewPane", () => {
     expect(getByTestId("context-expires-badge").textContent).toContain("31.12.2099");
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
+
+  it("client-ui-performance: Виртуализация таблицы 500 строк в TablePreviewPane без inline-стилей", async () => {
+    const columns = Array.from({ length: 20 }, (_, i) => `C${i + 1}`);
+    const rows = Array.from({ length: 500 }, (_, r) => {
+      const rec: Record<string, string | number> = {};
+      for (let c = 0; c < columns.length; c += 1) {
+        rec[columns[c]!] = c === 0 ? `Row-${r + 1}` : (r + 1) * 10 + c;
+      }
+      return rec;
+    });
+    const bigWorkbook: ContextTableResponse = {
+      path: "docs/large-500.xlsx",
+      format: "xlsx",
+      sheets: [{ name: "Данные", columns, rows, totalRows: 500, truncated: false }],
+    };
+    const readSpaceTable = vi.fn().mockResolvedValue({ ok: true, value: bigWorkbook });
+    (globalThis as { megabrain?: unknown }).megabrain = { readSpaceTable };
+
+    const { container, getAllByTestId, getByTestId } = render(
+      <TablePreviewPane path="docs/large-500.xlsx" spaceId="spc_1" onClose={() => {}} />,
+    );
+    await waitFor(() => expect(getByTestId("table-grid")).toBeTruthy());
+
+    // Strict AGENTS.md & CSP invariants: 60% split pane, 0 dialogs, 0 inline style="...".
+    expect(getByTestId("file-preview-pane").className).toContain("w-[60%]");
+    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+
+    // Virtualization mounts strictly < 100 <tr> nodes out of 500 rows, using VirtualSpacer rows.
+    const initialTrs = container.querySelectorAll("tbody tr");
+    expect(initialTrs.length).toBeGreaterThan(0);
+    expect(initialTrs.length).toBeLessThan(100);
+    expect(container.querySelector('tr[data-virtual-spacer="bottom"]')).not.toBeNull();
+
+    // Scrolling updates the mounted window while keeping DOM row count < 100 and 0 inline styles.
+    const scroller = getByTestId("table-preview-pane");
+    scroller.scrollTop = 7200; // ~row 200 (200 * 36px)
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(container.querySelector('tr[data-row-number="200"]')).not.toBeNull());
+    expect(container.querySelectorAll("tbody tr").length).toBeLessThan(100);
+    expect(container.querySelector('tr[data-virtual-spacer="top"]')).not.toBeNull();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+
+    // Filtering finds row 420 accurately with original 1-based row number and highlighted term.
+    fireEvent.change(getByTestId("table-filter-input"), { target: { value: "Row-420" } });
+    await waitFor(() => {
+      const filteredRows = getAllByTestId("table-row");
+      expect(filteredRows).toHaveLength(1);
+      expect(filteredRows[0]?.getAttribute("data-row-number")).toBe("420");
+    });
+    expect(container.querySelector('mark[data-search-match="true"]')?.textContent).toBe("Row-420");
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  it("client-ui-performance: Переход по табличной цитате в виртуализированной таблице", async () => {
+    const columns = ["Код", "Отдел", "Сумма"];
+    const rows = Array.from({ length: 500 }, (_, r) => ({
+      Код: `K-${r + 1}`,
+      Отдел: `Отдел ${r + 1}`,
+      Сумма: (r + 1) * 100,
+    }));
+    const bigWorkbook: ContextTableResponse = {
+      path: "docs/large-500.xlsx",
+      format: "xlsx",
+      sheets: [{ name: "Данные", columns, rows, totalRows: 500, truncated: false }],
+    };
+    const readSpaceTable = vi.fn().mockResolvedValue({ ok: true, value: bigWorkbook });
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    (globalThis as { megabrain?: unknown }).megabrain = { readSpaceTable };
+
+    const { container, getByTestId } = render(
+      <TablePreviewPane
+        path="docs/large-500.xlsx"
+        spaceId="spc_1"
+        anchor={{ kind: "table", sheet: "Данные", rowStart: 350, rowEnd: 350, col: "Сумма" }}
+        onClose={() => {}}
+      />,
+    );
+    await waitFor(() => expect(getByTestId("table-grid")).toBeTruthy());
+
+    // Target row 350 must immediately enter the virtualized window and be highlighted.
+    const row350 = await waitFor(() => {
+      const el = container.querySelector('tr[data-row-number="350"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(row350.getAttribute("data-row-highlighted")).toBe("true");
+    expect(container.querySelectorAll("tbody tr").length).toBeLessThan(100);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" }));
+  });
 });

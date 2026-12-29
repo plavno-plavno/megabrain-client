@@ -35,7 +35,7 @@ import { TablePreviewPane } from "@/components/table-preview";
 import { Markdown } from "@/lib/markdown";
 import { findQueryRanges, HighlightedText } from "@/lib/search-highlight";
 import { cn, fileName, isDocxPath, isHtmlPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
-import { CodeEditor, languageForPath } from "@/components/code-editor";
+import { languageLabelForPath } from "@/components/code-editor-language";
 import type { Artifact } from "../../src/shared/space-files";
 import { useArtifactUpdate } from "./use-artifact-update";
 import { usePagePreviewOccluded } from "@/components/page-preview-occlusion";
@@ -43,6 +43,7 @@ import { PageReportView } from "@/components/page-report-view";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 
+const LazyCodeEditor = lazy(() => import("@/components/code-editor").then((m) => ({ default: m.CodeEditor })));
 const LazyDocxEditorPane = lazy(() => import("@/components/docx-editor").then((m) => ({ default: m.DocxEditorPane })));
 
 export { isDocxPath, isHtmlPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath };
@@ -130,10 +131,32 @@ export function FilePreviewPane(props: PreviewProps) {
   }, [phase]);
 
   // Handle interrupted transitions and windows hidden by the OS.
+  // Arm the safety timeout only after two animation frames so lazy chunk load
+  // before first paint cannot expire the timer before the 540ms CSS slide starts.
   useEffect(() => {
     if (!moving) return;
-    const timer = window.setTimeout(finish, 700);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let timer: number | undefined;
+    const arm = () => {
+      if (cancelled) return;
+      timer = window.setTimeout(finish, 700);
+    };
+    if (typeof window.requestAnimationFrame === "function") {
+      raf1 = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        raf2 = window.requestAnimationFrame(arm);
+      });
+    } else {
+      arm();
+    }
+    return () => {
+      cancelled = true;
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [finish, moving]);
 
   const current = sameFile ? props : shown;
@@ -1007,18 +1030,26 @@ function HtmlFilePreviewPane({
               {previewErrorMessage(sourceState.code, t)}
             </p>
           ) : (
-            <CodeEditor
-              value={sourceDraft}
-              path={path}
-              readOnly={!canEditHtmlSource}
-              largeFile={sourceState.bytes > PAGE_EDITABLE_MAX_BYTES}
-              onChange={(next) => {
-                setSourceDraft(next);
-                setSaveStatus("idle");
-                setSaveError(null);
-              }}
-              onSave={() => void handleSaveHtmlSource()}
-            />
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center py-8" data-testid="code-editor-loading">
+                  <SpiralMark spin className="h-5 w-5" />
+                </div>
+              }
+            >
+              <LazyCodeEditor
+                value={sourceDraft}
+                path={path}
+                readOnly={!canEditHtmlSource}
+                largeFile={sourceState.bytes > PAGE_EDITABLE_MAX_BYTES}
+                onChange={(next) => {
+                  setSourceDraft(next);
+                  setSaveStatus("idle");
+                  setSaveError(null);
+                }}
+                onSave={() => void handleSaveHtmlSource()}
+              />
+            </Suspense>
           )
         ) : (
           <PageReportView
@@ -1079,7 +1110,7 @@ function FileContentPane({
   const contentRef = useRef<HTMLDivElement>(null);
   const isMd = isMarkdownPath(path);
   const isJson = /\.json$/i.test(path);
-  const lang = languageForPath(path);
+  const langLabel = languageLabelForPath(path);
   const jumpToLine = anchor?.kind === "code" ? anchor.lineStart : undefined;
   const anchorQuote =
     anchor && (anchor.kind === "code" || anchor.kind === "doc" || anchor.kind === "pdf") ? anchor.quote : undefined;
@@ -1262,7 +1293,7 @@ function FileContentPane({
               {fileName(path)}
             </h2>
             <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 font-mono text-[11px] text-muted-foreground" data-testid="editor-language">
-              {isTextPreviewablePath(path) ? lang.label : fileName(path).split(".").pop()?.toUpperCase()}
+              {isTextPreviewablePath(path) ? langLabel : fileName(path).split(".").pop()?.toUpperCase()}
             </span>
             <ContextMetaBadges
               level={contextLevel}
@@ -1407,19 +1438,27 @@ function FileContentPane({
             <Markdown text={draft} openLink={(url) => void api()?.openLink(url)} highlightQuery={effectiveHighlightQuery} />
           </div>
         ) : (
-          <CodeEditor
-            value={draft}
-            path={path}
-            readOnly={!canEdit}
-            highlightQuery={effectiveHighlightQuery}
-            jumpToLine={jumpToLine}
-            onChange={(next) => {
-              setDraft(next);
-              setSaveStatus("idle");
-              setSaveError(null);
-            }}
-            onSave={() => void handleSaveToSpace()}
-          />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center py-8" data-testid="code-editor-loading">
+                <SpiralMark spin className="h-5 w-5" />
+              </div>
+            }
+          >
+            <LazyCodeEditor
+              value={draft}
+              path={path}
+              readOnly={!canEdit}
+              highlightQuery={effectiveHighlightQuery}
+              jumpToLine={jumpToLine}
+              onChange={(next) => {
+                setDraft(next);
+                setSaveStatus("idle");
+                setSaveError(null);
+              }}
+              onSave={() => void handleSaveToSpace()}
+            />
+          </Suspense>
         )}
       </div>
     </aside>

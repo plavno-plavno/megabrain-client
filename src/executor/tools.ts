@@ -11,7 +11,7 @@ import { Readable } from "node:stream";
 import { LOCAL_TOOL_SCHEMAS, type LocalToolName } from "@megabrain/contracts";
 import { deniedEntry, type DenyContext } from "../shared/fs/deny-list.js";
 import { openVerified, PathError, resolveInRoots, type OpenRoot, type ResolvedPath } from "../shared/fs/resolve.js";
-import { extOf, extractText, looksBinary, UnsupportedFormatError } from "./extract.js";
+import { extOf, extractTextCached, looksBinary, UnsupportedFormatError } from "./extract.js";
 import { signatureMatches } from "./signature.js";
 
 /** Default limits (design, decision 6; test-plan, criterion 8). */
@@ -185,7 +185,7 @@ async function fsRead(args: unknown, ctx: ToolContext) {
   abortCheck(ctx.signal);
   let extracted: { text: string; mediaType: string };
   try {
-    extracted = await extractText(r.real, data);
+    extracted = await extractTextCached(r.real, { mtimeMs: r.stats.mtimeMs, size: r.stats.size }, data);
   } catch (e) {
     if (e instanceof UnsupportedFormatError) throw new ToolError("unsupported", "format is not supported; use fs.upload to send the whole file");
     throw new ToolError("failed", "could not extract text from the document");
@@ -203,6 +203,51 @@ async function fsRead(args: unknown, ctx: ToolContext) {
     // Audit metadata: normalized path and file hash (task 8.8).
     path: r.rel,
     sha256: createHash("sha256").update(data).digest("hex"),
+  };
+}
+
+const MAX_DOCUMENT_EXTRACT_CHARS = 2_000_000;
+
+/**
+ * Single-shot document text extraction for `SpaceFiles.extract` (`internal.extractDocumentText`).
+ * Enforces the same `resolveArgs` + `openVerified` + `LIMITS.extractBytes` guards as `fs.read`,
+ * but returns up to `maxChars` (<= 2,000,000) in one call so large documents are parsed once.
+ */
+export async function extractDocumentText(args: unknown, ctx: ToolContext) {
+  const rec = args as { root?: unknown; path?: unknown; maxChars?: unknown } | null;
+  if (!rec || typeof rec.root !== "string" || typeof rec.path !== "string") {
+    throw new ToolError("invalid_args", "root and path are required");
+  }
+  const rawMax = typeof rec.maxChars === "number" && Number.isInteger(rec.maxChars) && rec.maxChars > 0 ? rec.maxChars : MAX_DOCUMENT_EXTRACT_CHARS;
+  const maxChars = Math.min(rawMax, MAX_DOCUMENT_EXTRACT_CHARS);
+  const r = await resolveArgs(ctx, rec.root, rec.path);
+  if (!r.stats.isFile()) throw new ToolError("invalid_args", "not a file");
+  if (r.stats.size > LIMITS.extractBytes) throw new ToolError("too_large", "file is too large to read; use fs.upload");
+  const fh = await openVerified(r, { deny: ctx.deny, ...(ctx.betweenCheckAndOpen ? { betweenCheckAndOpen: ctx.betweenCheckAndOpen } : {}) }).catch((e: unknown) => {
+    throw e instanceof PathError ? new ToolError(e.code === "root_unavailable" ? "not_found" : e.code, e.message) : e;
+  });
+  let data: Buffer;
+  try {
+    data = await fh.readFile();
+  } finally {
+    await fh.close();
+  }
+  abortCheck(ctx.signal);
+  let extracted: { text: string; mediaType: string };
+  try {
+    extracted = await extractTextCached(r.real, { mtimeMs: r.stats.mtimeMs, size: r.stats.size }, data);
+  } catch (e) {
+    if (e instanceof UnsupportedFormatError) throw new ToolError("unsupported", "format is not supported; use fs.upload to send the whole file");
+    throw new ToolError("failed", "could not extract text from the document");
+  }
+  const total = extracted.text.length;
+  const text = extracted.text.slice(0, maxChars);
+  return {
+    text,
+    total,
+    truncated: total > maxChars,
+    mediaType: extracted.mediaType,
+    path: r.rel,
   };
 }
 

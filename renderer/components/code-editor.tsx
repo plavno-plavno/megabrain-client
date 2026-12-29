@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -15,66 +15,52 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching, foldGutter, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap, SearchQuery, setSearchQuery } from "@codemirror/search";
 import { classHighlighter } from "@lezer/highlight";
-import { css } from "@codemirror/lang-css";
-import { html } from "@codemirror/lang-html";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
-import { python } from "@codemirror/lang-python";
-import { sql } from "@codemirror/lang-sql";
-import { xml } from "@codemirror/lang-xml";
-import { yaml } from "@codemirror/lang-yaml";
+import { languageIdForPath, languageLabelForPath, languageMetaForPath, type CodeLanguageId } from "./code-editor-language";
 
-export interface EditorLanguage {
-  readonly label: string;
-  readonly extension: Extension;
+export { languageIdForPath, languageLabelForPath, languageMetaForPath, type CodeLanguageId };
+
+const LANGUAGE_LOADERS: Partial<Record<CodeLanguageId, () => Promise<Extension>>> = {
+  markdown: () => import("@codemirror/lang-markdown").then((m) => m.markdown()),
+  json: () => import("@codemirror/lang-json").then((m) => m.json()),
+  yaml: () => import("@codemirror/lang-yaml").then((m) => m.yaml()),
+  xml: () => import("@codemirror/lang-xml").then((m) => m.xml()),
+  html: () => import("@codemirror/lang-html").then((m) => m.html()),
+  css: () => import("@codemirror/lang-css").then((m) => m.css()),
+  javascript: () => import("@codemirror/lang-javascript").then((m) => m.javascript()),
+  jsx: () => import("@codemirror/lang-javascript").then((m) => m.javascript({ jsx: true })),
+  typescript: () => import("@codemirror/lang-javascript").then((m) => m.javascript({ typescript: true })),
+  tsx: () => import("@codemirror/lang-javascript").then((m) => m.javascript({ jsx: true, typescript: true })),
+  python: () => import("@codemirror/lang-python").then((m) => m.python()),
+  sql: () => import("@codemirror/lang-sql").then((m) => m.sql()),
+};
+
+const loadedLanguageCache = new Map<CodeLanguageId, Promise<Extension>>();
+
+/** Dynamically imports and memoizes the requested CodeMirror 6 language extension. */
+export function loadLanguageExtension(id: CodeLanguageId): Promise<Extension> {
+  const loader = LANGUAGE_LOADERS[id];
+  if (!loader) return Promise.resolve([]);
+  let pending = loadedLanguageCache.get(id);
+  if (!pending) {
+    pending = loader().catch(() => []);
+    loadedLanguageCache.set(id, pending);
+  }
+  return pending;
 }
 
-/** Resolves the CodeMirror 6 highlighting language and label from the file extension. */
-export function languageForPath(path: string): EditorLanguage {
-  const m = /\.([a-z0-9]+)$/i.exec(path);
-  const ext = m?.[1]?.toLowerCase() ?? "";
-  switch (ext) {
-    case "md":
-    case "markdown":
-      return { label: "Markdown", extension: markdown() };
-    case "json":
-    case "jsonl":
-      return { label: "JSON", extension: json() };
-    case "yaml":
-    case "yml":
-      return { label: "YAML", extension: yaml() };
-    case "xml":
-    case "svg":
-      return { label: "XML", extension: xml() };
-    case "html":
-    case "htm":
-      return { label: "HTML", extension: html() };
-    case "css":
-    case "scss":
-      return { label: "CSS", extension: css() };
-    case "js":
-    case "mjs":
-    case "cjs":
-      return { label: "JavaScript", extension: javascript() };
-    case "jsx":
-      return { label: "JSX", extension: javascript({ jsx: true }) };
-    case "ts":
-      return { label: "TypeScript", extension: javascript({ typescript: true }) };
-    case "tsx":
-      return { label: "TSX", extension: javascript({ jsx: true, typescript: true }) };
-    case "py":
-      return { label: "Python", extension: python() };
-    case "sql":
-      return { label: "SQL", extension: sql() };
-    case "csv":
-    case "tsv":
-      return { label: ext.toUpperCase(), extension: [] };
-    case "log":
-      return { label: "Log", extension: [] };
-    default:
-      return { label: "Plain Text", extension: [] };
+let shadowWrapSheet: CSSStyleSheet | null = null;
+function getShadowWrapSheet(): CSSStyleSheet | null {
+  if (typeof CSSStyleSheet !== "function") return null;
+  if (!shadowWrapSheet) {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(":host{display:block;height:100%;min-height:0}.cm-shadow-wrap{height:100%;min-height:0}");
+      shadowWrapSheet = sheet;
+    } catch {
+      return null;
+    }
   }
+  return shadowWrapSheet;
 }
 
 /**
@@ -85,6 +71,10 @@ const EDITOR_THEME = EditorView.theme(
   {
     ":host": {
       display: "block",
+      height: "100%",
+      minHeight: "0",
+    },
+    ".cm-shadow-wrap": {
       height: "100%",
       minHeight: "0",
     },
@@ -224,21 +214,24 @@ export function CodeEditor({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const langCompartmentRef = useRef<Compartment | null>(null);
+  if (!langCompartmentRef.current) langCompartmentRef.current = new Compartment();
   const initialValueRef = useRef(value);
   initialValueRef.current = value;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
-  const lang = useMemo(() => languageForPath(path), [path]);
+  const lang = useMemo(() => languageMetaForPath(path), [path]);
   const lightReadOnly = readOnly && (largeFile || value.length > LARGE_READONLY_BYTES || hasVeryLongLine(value));
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const langCompartment = langCompartmentRef.current!;
 
     // In Chromium/Electron, mount into ShadowRoot so `style-mod` uses `adoptedStyleSheets`
-    // without injecting inline `<style>` under CSP `style-src 'self'`.
+    // without injecting inline `<style>` or `style="..."` under CSP `style-src 'self'`.
     const supportsAdopted =
       typeof host.attachShadow === "function" &&
       typeof CSSStyleSheet === "function" &&
@@ -250,9 +243,12 @@ export function CodeEditor({
     if (supportsAdopted) {
       const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
       shadow.replaceChildren();
+      const wrapSheet = getShadowWrapSheet();
+      if (wrapSheet && !shadow.adoptedStyleSheets.includes(wrapSheet)) {
+        shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, wrapSheet];
+      }
       const wrap = host.ownerDocument.createElement("div");
       wrap.className = "cm-shadow-wrap";
-      wrap.style.height = "100%";
       shadow.appendChild(wrap);
       mountParent = wrap;
       mountRoot = shadow;
@@ -279,7 +275,7 @@ export function CodeEditor({
           ...(lightReadOnly ? [] : [highlightSelectionMatches(), EditorView.lineWrapping]),
           syntaxHighlighting(classHighlighter),
           EDITOR_THEME,
-          lang.extension,
+          langCompartment.of([]),
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
           keymap.of([
@@ -302,11 +298,18 @@ export function CodeEditor({
     });
     viewRef.current = view;
 
+    let cancelled = false;
+    void loadLanguageExtension(lang.id).then((ext) => {
+      if (cancelled || viewRef.current !== view) return;
+      view.dispatch({ effects: langCompartment.reconfigure(ext) });
+    });
+
     return () => {
+      cancelled = true;
       view.destroy();
       viewRef.current = null;
     };
-  }, [lang.extension, lightReadOnly, path, readOnly]);
+  }, [lang.id, lightReadOnly, path, readOnly]);
 
   useEffect(() => {
     const view = viewRef.current;

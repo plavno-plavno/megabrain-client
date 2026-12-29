@@ -49,7 +49,7 @@ export function createSecureWindow(o: WindowOptions): BrowserWindow {
   const win = new BrowserWindow({
     width: o.width ?? 1100,
     height: o.height ?? 760,
-    title: o.title ?? "megabrain",
+    title: o.title ?? "Meridian0",
     show: false,
     // Application menu is not needed in the window; background color matches the dark theme to prevent a white flash on load.
     autoHideMenuBar: true,

@@ -1,13 +1,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { DEFAULT_LANGUAGE, isLanguage, isRtl, languageFromLocale, type Language } from "../shared/i18n.js";
+import { DEFAULT_LANGUAGE, isLanguage, isRtl, type Language } from "../shared/i18n.js";
 import type { LanguageView } from "../shared/ui.js";
 import { setCurrentLanguage } from "./i18n.js";
 
 export interface LanguageServiceOptions {
   /** Profile file storing the last known language. */
   readonly file: string;
-  /** OS locale (`app.getLocale()`). */
-  readonly osLocale: () => string | undefined;
   /** Language from the user's cortex profile; undefined if the user is not signed in. */
   readonly fetchProfile: () => Promise<string> | undefined;
   readonly onChange?: (lang: Language) => void;
@@ -15,14 +13,14 @@ export interface LanguageServiceOptions {
 
 /**
  * UI language (translations live on the client; cortex stores only the code). Source is the user's cortex profile;
- * before sign-in or when cortex is unreachable, falls back to last known profile language, then OS locale, then Russian.
+ * before sign-in or when cortex is unreachable, falls back to last known profile language, then English.
  */
 export class LanguageService {
   private lang: Language;
   private generation = 0;
 
   constructor(private readonly o: LanguageServiceOptions) {
-    this.lang = this.stored() ?? languageFromLocale(o.osLocale()) ?? DEFAULT_LANGUAGE;
+    this.lang = this.stored() ?? DEFAULT_LANGUAGE;
     setCurrentLanguage(this.lang);
   }
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import type { DocBlueprint, DocFidelity, DocImportWarning } from "../shared/docx.js";
 import type { ExecutorResponse, RunRequest } from "../shared/executor-protocol.js";
 import {
   FilesReply,
@@ -384,18 +385,88 @@ export class SpaceFiles {
     return { contextId: res.contextId, shareId: res.shareId };
   }
 
-  /** Extracts per-page PDF text inside the isolated executor without writing temporary files to disk. */
+  /** Extracts per-page PDF text inside the isolated executor using direct Uint8Array transfer (no base64, no temp files). */
   async extractPdfPages(data: Uint8Array): Promise<{ pages: { page: number; text: string }[]; totalPages: number }> {
     const res = await this.o.executor.request({
       kind: "run",
       tool: "internal.extractPdfPages",
-      args: { base64: Buffer.from(data).toString("base64") },
+      args: { bytes: data },
       roots: [],
       timeoutMs: 60_000,
     });
     if (res.kind !== "result") throw new SpaceFilesError("failed", "executor did not answer");
     if (!res.ok) throw new SpaceFilesError(res.error.code, res.error.message);
     return res.result as { pages: { page: number; text: string }[]; totalPages: number };
+  }
+
+  /** Parses an untrusted `.docx` buffer inside the isolated executor using direct Uint8Array transfer. */
+  async parseDocx(data: Uint8Array): Promise<{
+    blueprint: DocBlueprint;
+    fidelity: DocFidelity;
+    warnings: DocImportWarning[];
+    wordCount: number;
+    sectionsCount: number;
+    estimatedPages: number;
+    size: number;
+  }> {
+    const res = await this.o.executor.request({
+      kind: "run",
+      tool: "internal.parseDocx",
+      args: { bytes: data },
+      roots: [],
+      timeoutMs: 60_000,
+    });
+    if (res.kind !== "result") throw new SpaceFilesError("failed", "executor did not answer");
+    if (!res.ok) throw new SpaceFilesError(res.error.code, res.error.message);
+    return res.result as {
+      blueprint: DocBlueprint;
+      fidelity: DocFidelity;
+      warnings: DocImportWarning[];
+      wordCount: number;
+      sectionsCount: number;
+      estimatedPages: number;
+      size: number;
+    };
+  }
+
+  /** Compiles a validated `DocBlueprint` v1 into `.docx` bytes inside the isolated executor (returns direct Uint8Array). */
+  async compileDocx(blueprint: DocBlueprint): Promise<{
+    bytes: Uint8Array;
+    sha256: string;
+    wordCount: number;
+    sectionsCount: number;
+    estimatedPages: number;
+  }> {
+    const res = await this.o.executor.request({
+      kind: "run",
+      tool: "internal.compileDocx",
+      args: { blueprint },
+      roots: [],
+      timeoutMs: 60_000,
+    });
+    if (res.kind !== "result") throw new SpaceFilesError("failed", "executor did not answer");
+    if (!res.ok) throw new SpaceFilesError(res.error.code, res.error.message);
+    return res.result as {
+      bytes: Uint8Array;
+      sha256: string;
+      wordCount: number;
+      sectionsCount: number;
+      estimatedPages: number;
+    };
+  }
+
+  /** Parses `.xlsx`/`.csv`/`.tsv` tabular bytes inside the isolated executor using direct Uint8Array transfer. */
+  async parseTabular(path: string, data: Uint8Array, maxRowsPerSheet?: number): Promise<ContextTableResponse> {
+    const res = await this.o.executor.request({
+      kind: "run",
+      tool: "internal.parseTabular",
+      args: { path, bytes: data, ...(maxRowsPerSheet !== undefined ? { maxRowsPerSheet } : {}) },
+      roots: [],
+      timeoutMs: 60_000,
+    });
+    if (res.kind !== "result") throw new SpaceFilesError("failed", "executor did not answer");
+    if (!res.ok) throw new SpaceFilesError(res.error.code, res.error.message);
+    return res.result as ContextTableResponse;
   }
 
   /**
@@ -440,23 +511,23 @@ export class SpaceFiles {
     return text;
   }
 
-  /** Extracts PDF, DOCX, and XLSX text in the worker in `fs.read` chunks; extraction failure does not block the upload. */
+  /** Extracts PDF, DOCX, and XLSX text in the worker in a single call (`internal.extractDocumentText`); upload failure is non-blocking. */
   private async extract(roots: RunRequest["roots"], name: string, preview = false): Promise<string | undefined> {
-    let text = "";
-    for (let offset = 0; text.length < MAX_TEXT;) {
-      const r = await this.o.executor.request({ kind: "run", tool: "fs.read", args: { root: ROOT_ID, path: name, offset }, roots, timeoutMs: 60_000 });
-      if (r.kind !== "result" || !r.ok) {
-        if (preview) throw new SpaceFilesError(r.kind === "result" ? r.error.code : "failed", "document preview failed");
-        return text || undefined;
-      }
-      const part = r.result as { text: string; truncated: boolean };
-      text += part.text;
-      if (preview && (text.length > MAX_TEXT || (text.length === MAX_TEXT && part.truncated))) {
-        throw new SpaceFilesError("too_large", "document text is too large");
-      }
-      if (!part.truncated || part.text.length === 0) break;
-      offset += part.text.length;
+    const r = await this.o.executor.request({
+      kind: "run",
+      tool: "internal.extractDocumentText",
+      args: { root: ROOT_ID, path: name, maxChars: MAX_TEXT },
+      roots,
+      timeoutMs: 60_000,
+    });
+    if (r.kind !== "result" || !r.ok) {
+      if (preview) throw new SpaceFilesError(r.kind === "result" ? r.error.code : "failed", "document preview failed");
+      return undefined;
     }
-    return text.slice(0, MAX_TEXT) || undefined;
+    const part = r.result as { text: string; truncated: boolean };
+    if (preview && (part.text.length > MAX_TEXT || part.truncated)) {
+      throw new SpaceFilesError("too_large", "document text is too large");
+    }
+    return part.text.slice(0, MAX_TEXT) || undefined;
   }
 }

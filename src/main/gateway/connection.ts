@@ -1,5 +1,5 @@
 import WebSocket from "ws";
-import { ServerMessage, StreamEvent, type ClientHello, type ClientMessage } from "@megabrain/contracts";
+import { ServerMessage, type ClientHello, type ClientMessage } from "@megabrain/contracts";
 import { PageProgressEvent } from "../../shared/page-agent.js";
 import { QuotaErrorMessage, QuotaExceededEvent } from "../../shared/quotas.js";
 import { withExtensions } from "../../shared/space-files.js";
@@ -46,6 +46,27 @@ export interface GatewayConnectionOptions {
 }
 
 const CERT_ERRORS = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|UNABLE_TO_GET_ISSUER/;
+/** Discriminants of `StreamEvent` already validated by `ServerMessage.parse(raw)` on ingress. */
+const STREAM_EVENT_TYPES = new Set([
+  "assistant.delta",
+  "assistant.reset",
+  "assistant.message",
+  "tool.started",
+  "tool.finished",
+  "approval.request",
+  "approval.resolved",
+  "task.update",
+  "notification",
+]);
+/** Events that represent durable checkpoints where debounced cursors MUST be flushed immediately. */
+const FLUSH_CHECKPOINT_TYPES = new Set([
+  "stream.snapshot",
+  "assistant.message",
+  "run.finished",
+  "run.failed",
+  "quota.exceeded",
+  "thread.message",
+]);
 
 function resolveStreamKey(m: { streamKey?: unknown; spaceId?: unknown; threadId?: unknown }): string {
   if (typeof m.streamKey === "string") {
@@ -109,6 +130,13 @@ export class GatewayConnection {
     this.ws = undefined;
     if (ws && ws.readyState !== WebSocket.CLOSED) ws.close(1000, "client stop");
     this.setStatus({ state: "idle", attempt: 0 });
+    this.queue = this.queue.then(() => this.cursorStore.flush?.()).catch(() => undefined);
+  }
+
+  /** Wait for queued incoming events and immediately flush debounced cursors to disk. */
+  async flushCursors(): Promise<void> {
+    await this.queue.catch(() => undefined);
+    await this.cursorStore.flush?.();
   }
 
   /** Send a message; returns false if disconnected (message is marked unsent). */
@@ -249,6 +277,7 @@ export class GatewayConnection {
       await this.o.onMessage(m, streamKey);
       this.remember(streamKey, m.cursor);
       await this.cursorStore.setFor(streamKey, m.cursor);
+      await this.cursorStore.flush?.();
       return;
     }
     if (m.type === "page.progress") {
@@ -263,19 +292,24 @@ export class GatewayConnection {
       }
       return;
     }
-    const streamed = StreamEvent.safeParse(m);
-    if (streamed.success) {
+    if (STREAM_EVENT_TYPES.has(m.type) && "cursor" in m && typeof m.cursor === "string") {
       const seen = this.seenSet(streamKey);
-      if (seen.has(streamed.data.cursor)) return;
+      if (seen.has(m.cursor)) return;
       await this.o.onMessage(m, streamKey);
-      this.remember(streamKey, streamed.data.cursor);
-      await this.cursorStore.setFor(streamKey, streamed.data.cursor);
+      this.remember(streamKey, m.cursor);
+      await this.cursorStore.setFor(streamKey, m.cursor);
+      if (FLUSH_CHECKPOINT_TYPES.has(m.type)) {
+        await this.cursorStore.flush?.();
+      }
       return;
     }
     await this.o.onMessage(m, streamKey);
     if (m.type === "stream.snapshot") {
       this.seenByStream.get(streamKey)?.clear();
       await this.cursorStore.setFor(streamKey, m.cursor);
+      await this.cursorStore.flush?.();
+    } else if (FLUSH_CHECKPOINT_TYPES.has((m as { type: string }).type)) {
+      await this.cursorStore.flush?.();
     }
   }
 

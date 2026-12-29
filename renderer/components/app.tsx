@@ -1,15 +1,17 @@
 "use client";
 
-import "@/lib/zod-csp";
+import { TelegramFragment, TelegramSources } from "./telegram";
+
 import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
-import { LockControl } from "./workspace-lock";
-import { Noli } from "@/components/ui/noli";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
+import "@/lib/zod-csp";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { contextIndexKey, type CitationRef, type IndexStatus, type PreviewAnchor } from "../../src/shared/context";
-import { applyDialogEvent, emptyDialog, type DialogState } from "../../src/shared/dialog";
+import type { Approval, DialogItem, DialogState, Task } from "../../src/shared/dialog";
 import type { SearchFileSection } from "../../src/shared/search";
-import { PERSONAL_STREAM_KEY, type SpaceSummary } from "../../src/shared/spaces";
+import { PERSONAL_STREAM_KEY, spaceStreamKey, type SpaceSummary } from "../../src/shared/spaces";
 import type { AppStatus, AttachmentEvent, RootView } from "../../src/shared/ui";
+import { dialogStore, useDialogPageBuilds, useDialogStream, useDialogTasks } from "@/lib/dialog-store";
+import { CONTEXTS_CACHE_PREFIX, queryCache, SPACES_CACHE_PREFIX } from "@/lib/query-cache";
 import { ContextBar } from "@/components/context-bar";
 import { ConversationsNav } from "@/components/conversations";
 import {
@@ -19,7 +21,6 @@ import {
   type HistoricalContextState,
   type MessageFocusTarget,
 } from "@/components/historical-context";
-import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
 import { PagePreviewOcclusionProvider } from "@/components/page-preview-occlusion";
 import { usePageBuildPreview } from "@/components/page-build-pane";
 import { PageProgressCard } from "@/components/page-progress-card";
@@ -27,21 +28,28 @@ import { QuotaExceededCard, QuotaLockBanner } from "@/components/quota-exceeded-
 import { QuotaIndicator } from "@/components/quota-indicator";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { UserSettings } from "@/components/user-settings";
+import { LockControl } from "./workspace-lock";
 import { SpacesNav } from "@/components/spaces-nav";
-import { SpaceWorkspace } from "@/components/space-workspace";
 import { WorkspaceSearchPalette } from "@/components/workspace-search";
 import { Button } from "@/components/ui/button";
 import { api, type ArtifactDocMeta, type ArtifactPageMeta, type OpEntry, type QuotaExceededDetail, type SearchHit, type UiEvent, type UiSnapshot, type UserQuotaSnapshot } from "@/lib/api";
 import { CitationList, DbCitationNotice, Markdown } from "@/lib/markdown";
 import { useI18n, useT } from "@/lib/i18n";
 import { MaskedHeading } from "@/components/ui/rolling-text";
+import { Noli } from "@/components/ui/noli";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
+import { VideoWordmark } from "@/components/ui/wordmark";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
-import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
+import { groupDialogItems, ToolActivityLine, type FeedEntry } from "@/components/tool-activity";
+import { useVirtualFeed, VirtualFeedItem } from "@/components/virtual-feed";
+import { VirtualSpacer } from "@/components/virtual-spacer";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
-import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabularPath } from "@/lib/utils";
+import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
+
+const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
+const LazySpaceWorkspace = lazy(() => import("@/components/space-workspace").then((m) => ({ default: m.SpaceWorkspace })));
 import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
   ArrowUp,
@@ -71,8 +79,6 @@ import {
 
 interface State {
   status: AppStatus | null;
-  dialog: DialogState;
-  dialogs: Record<string, DialogState>;
   roots: readonly RootView[];
   filesEnabled: boolean;
   error: string | null;
@@ -87,43 +93,21 @@ interface State {
 type Action =
   | { kind: "snapshot"; s: UiSnapshot }
   | UiEvent
-  | { kind: "thread.dialog"; streamKey: string; dialog: DialogState }
   | { kind: "attachments.remove"; id: string }
   | { kind: "attachments.clear"; streamKey?: string }
   | { kind: "spaceNotice.clear" };
 
 function reduce(s: State, a: Action): State {
   switch (a.kind) {
-    case "snapshot": {
-      const dialogs = { [PERSONAL_STREAM_KEY]: a.s.dialog, ...(a.s.dialogs ?? {}) };
-      return { ...s, status: a.s.status, dialog: dialogs[PERSONAL_STREAM_KEY], dialogs, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
-    }
+    case "snapshot":
+      return { ...s, status: a.s.status, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
     case "status":
       return { ...s, status: a.status };
-    case "dialog": {
-      const key = a.streamKey ?? PERSONAL_STREAM_KEY;
-      const nextDialog = applyDialogEvent(s.dialogs[key] ?? emptyDialog(), a.event);
-      const dialogs = { ...s.dialogs, [key]: nextDialog };
-      return { ...s, dialogs, ...(key === PERSONAL_STREAM_KEY ? { dialog: nextDialog } : {}) };
-    }
-    case "dialog.reset": {
-      if (a.streamKey) {
-        const nextDialogs = { ...s.dialogs };
-        delete nextDialogs[a.streamKey];
-        if (a.streamKey === PERSONAL_STREAM_KEY) {
-          nextDialogs[PERSONAL_STREAM_KEY] = emptyDialog();
-          return { ...s, dialog: emptyDialog(), dialogs: nextDialogs };
-        }
-        return { ...s, dialogs: nextDialogs };
-      }
-      return { ...s, dialog: emptyDialog(), dialogs: { [PERSONAL_STREAM_KEY]: emptyDialog() }, indexStatusByKey: {} };
-    }
-    case "thread.dialog": {
-      const existing = s.dialogs[a.streamKey];
-      const next = a.dialog.items.length === 0 && existing && existing.items.length > 0 ? existing : a.dialog;
-      const dialogs = { ...s.dialogs, [a.streamKey]: next };
-      return { ...s, dialogs, ...(a.streamKey === PERSONAL_STREAM_KEY ? { dialog: next } : {}) };
-    }
+    case "dialog":
+      return s;
+    case "dialog.reset":
+      if (a.streamKey) return s;
+      return Object.keys(s.indexStatusByKey).length === 0 ? s : { ...s, indexStatusByKey: {} };
     case "conversations":
       return s;
     case "spaces.updated":
@@ -244,6 +228,37 @@ function ThemeButton({ light, toggle, compact }: { light: boolean; toggle: () =>
   );
 }
 
+const ActiveTasksNav = memo(function ActiveTasksNav({ onOpenDialog, threadKey }: { onOpenDialog: () => void; threadKey?: string }) {
+  const t = useT();
+  const tasks = useDialogTasks(PERSONAL_STREAM_KEY);
+  const threadTasks = useDialogTasks(threadKey ?? PERSONAL_STREAM_KEY);
+  const active = useMemo(() => [...(threadKey ? Object.values(threadTasks) : []), ...Object.values(tasks)]
+    .filter(k => !FINAL.has(k.status)), [tasks, threadKey, threadTasks]);
+  return (
+    <div>
+      <p className="px-3 pb-1 text-xs text-muted-foreground light:font-semibold light:text-foreground">{t("Активные задачи")}</p>
+      {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground">{t("Нет задач в работе")}</p> : null}
+      {active.map((k) => (
+        <button
+          key={k.taskId}
+          type="button"
+          onClick={() => {
+            if (!threadKey || !threadTasks[k.taskId]) return onOpenDialog();
+            const card = document.getElementById("thread-run-" + k.taskId);
+            card?.scrollIntoView({ block: "center" });
+            card?.focus({ preventScroll: true });
+          }}
+          className="nav-item flex h-8 w-full items-center gap-2 truncate rounded-lg px-3 text-start text-sm text-foreground/75 transition-colors hover:bg-accent/50 hover:text-foreground"
+          title={k.title}
+        >
+          {k.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <SpiralMark spin className="h-3.5 w-3.5" />}
+          <span className="truncate">{k.author?.name ? k.author.name + " · " : ""}{k.title}</span>
+        </button>
+      ))}
+    </div>
+  );
+});
+
 export function App() {
   const [light, setLight] = useLightTheme();
   const [compact, setCompact] = useAppearanceFlag("megabrain.compactSidebar");
@@ -251,8 +266,6 @@ export function App() {
   const spacesSection = useRef<HTMLDivElement>(null);
   const [s, dispatch] = useReducer(reduce, {
     status: null,
-    dialog: emptyDialog(),
-    dialogs: { [PERSONAL_STREAM_KEY]: emptyDialog() },
     roots: [],
     filesEnabled: true,
     error: null,
@@ -277,10 +290,9 @@ export function App() {
   const [quotaLoading, setQuotaLoading] = useState(false);
   const [quotaRetryTick, setQuotaRetryTick] = useState(0);
   const quotaReqSeqRef = useRef(0);
+  const quotaRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navNonceRef = useRef(0);
   const personalNavSeqRef = useRef(0);
-  const dialogRef = useRef(s.dialog);
-  dialogRef.current = s.dialog;
   const screenRef = useRef(screen);
   screenRef.current = screen;
   const refreshQuotas = useCallback(async () => {
@@ -304,14 +316,36 @@ export function App() {
   }, []);
   const refreshQuotasRef = useRef(refreshQuotas);
   refreshQuotasRef.current = refreshQuotas;
+  const scheduleQuotaRefresh = useCallback(() => {
+    if (quotaRefreshTimerRef.current !== null) return;
+    quotaRefreshTimerRef.current = setTimeout(() => {
+      quotaRefreshTimerRef.current = null;
+      void refreshQuotasRef.current();
+    }, 50);
+  }, []);
+  const scheduleQuotaRefreshRef = useRef(scheduleQuotaRefresh);
+  scheduleQuotaRefreshRef.current = scheduleQuotaRefresh;
   const handleThreadLoaded = useCallback((streamKey: string, dialog: DialogState) => {
-    dispatch({ kind: "thread.dialog", streamKey, dialog });
+    dialogStore.setThreadDialog(streamKey, dialog);
   }, []);
   const handleRemoveAttachment = useCallback((id: string) => dispatch({ kind: "attachments.remove", id }), []);
   const handleThreadSent = useCallback((streamKey: string) => dispatch({ kind: "attachments.clear", streamKey }), []);
+  const handlePersonalSent = useCallback(() => dispatch({ kind: "attachments.clear", streamKey: PERSONAL_STREAM_KEY }), []);
+  const handleOpenDialogScreen = useCallback(() => setScreen("dialog"), []);
+  const handleOpenSettingsScreen = useCallback(() => setScreen("settings"), []);
+  const handleExitPersonalHistorical = useCallback(() => {
+    setPersonalHistory(null);
+    setPersonalFocus(null);
+  }, []);
+  const handleDismissPersonalNotice = useCallback(() => setPersonalNavNotice(null), []);
+  const handleCheckQuota = useCallback(() => void refreshQuotasRef.current(), []);
   const handleActiveThreadChange = useCallback((spaceId: string, threadId: string | null) => {
     setActiveThread({ spaceId, threadId });
   }, []);
+  const personalAttachments = useMemo(
+    () => s.attachments.filter((x) => !x.spaceId && (!x.streamKey || x.streamKey === PERSONAL_STREAM_KEY)),
+    [s.attachments],
+  );
   // Post-login transition: login screen scatters (leaving), then the UI fades in (entered).
   const [leaving, setLeaving] = useState(false);
   const [entered, setEntered] = useState(false);
@@ -323,6 +357,7 @@ export function App() {
   useEffect(() => {
     if (!ready) return;
     if (!signedIn) {
+      queryCache.clear();
       wasSignedOut.current = true;
       setEntered(false);
       setSearchOpen(false);
@@ -330,6 +365,10 @@ export function App() {
       setPersonalFocus(null);
       setPersonalHistory(null);
       setPersonalNavNotice(null);
+      if (quotaRefreshTimerRef.current !== null) {
+        clearTimeout(quotaRefreshTimerRef.current);
+        quotaRefreshTimerRef.current = null;
+      }
       quotaReqSeqRef.current += 1;
       setQuotaSnapshot(null);
       setQuotaBlockedBy(null);
@@ -356,7 +395,13 @@ export function App() {
     const a = api();
     if (!a) return;
     const off = a.onEvent((e) => {
+      if (e.kind === "spaces.updated") {
+        queryCache.invalidate(SPACES_CACHE_PREFIX);
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
+      }
       if (e.kind === "space.revoked" && e.reason !== "role_changed") {
+        queryCache.invalidate(SPACES_CACHE_PREFIX);
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
         const cur = screenRef.current;
         if (typeof cur === "object" && cur.spaceId === e.spaceId) setScreen("dialog");
       }
@@ -384,8 +429,15 @@ export function App() {
           setQuotaBlockedBy(e.event.quota);
           void refreshQuotasRef.current();
         } else if (e.event.type === "assistant.message") {
-          void refreshQuotasRef.current();
+          scheduleQuotaRefreshRef.current();
         }
+        dialogStore.applyEventCoalesced(e.streamKey, e.event);
+        return;
+      }
+      if (e.kind === "dialog.reset") {
+        dialogStore.reset(e.streamKey);
+        if (!e.streamKey) dispatch(e);
+        return;
       }
       if (e.kind === "error" && e.code === "quota_exceeded") {
         if (e.quota) setQuotaBlockedBy(e.quota);
@@ -393,8 +445,17 @@ export function App() {
       }
       dispatch(e);
     });
-    void a.getState().then((snap) => dispatch({ kind: "snapshot", s: snap }));
-    return off;
+    void a.getState().then((snap) => {
+      dialogStore.applySnapshot(snap);
+      dispatch({ kind: "snapshot", s: snap });
+    });
+    return () => {
+      if (quotaRefreshTimerRef.current !== null) {
+        clearTimeout(quotaRefreshTimerRef.current);
+        quotaRefreshTimerRef.current = null;
+      }
+      off();
+    };
   }, []);
 
   useEffect(() => {
@@ -516,7 +577,7 @@ export function App() {
             }
             const inReturned = Array.isArray(res.value.messages)
               ? res.value.messages.some((m) => m.id === focusId)
-              : dialogRef.current.items.some((it) => (it.kind === "user" || it.kind === "assistant") && it.id === focusId);
+              : dialogStore.get(PERSONAL_STREAM_KEY).items.some((it) => (it.kind === "user" || it.kind === "assistant") && it.id === focusId);
             if (inReturned) {
               setPersonalHistory(null);
               setPersonalFocus({ nonce, messageId: focusId, ...(focusSeq !== undefined ? { seq: focusSeq } : {}) });
@@ -698,7 +759,6 @@ export function App() {
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
   const searchShortcut = isMac ? "⌘K" : "Ctrl+K";
 
-  const active = Object.values(s.dialog.tasks).filter((k) => !FINAL.has(k.status));
   const email = s.status.session.email ?? "";
   const conn = CONNECTION[s.status.connection];
 
@@ -711,8 +771,7 @@ export function App() {
         className={cn("flex shrink-0 flex-col overflow-y-auto border-e border-border bg-sidebar", compact ? "w-16" : "w-64")}
       >
         <div className={cn("flex shrink-0 items-center gap-2 px-3 pb-3 pt-4", compact && "flex-col")}>
-          <SpringLogo compact className="h-7 w-7" />
-          {!compact && <VideoWordmark compact />}
+          {compact ? <SpringLogo compact className="h-7 w-7" /> : <VideoWordmark compact />}
           <button
             type="button"
             data-testid="sidebar-toggle"
@@ -822,22 +881,9 @@ export function App() {
               onSelect={selectSpace}
             />
           </div>
-          <div>
-            <p className="px-3 pb-1 text-xs text-muted-foreground light:font-semibold light:text-foreground">{t("Активные задачи")}</p>
-            {active.length === 0 ? <p className="px-3 py-1 text-sm text-muted-foreground">{t("Нет задач в работе")}</p> : null}
-            {active.map((k) => (
-              <button
-                key={k.taskId}
-                type="button"
-                onClick={() => setScreen("dialog")}
-                className="nav-item flex h-8 w-full items-center gap-2 truncate rounded-lg px-3 text-start text-sm text-foreground/75 transition-colors hover:bg-accent/50 hover:text-foreground"
-                title={k.title}
-              >
-                {k.status === "waiting_approval" ? <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand" /> : <SpiralMark spin className="h-3.5 w-3.5" />}
-                <span className="truncate">{k.title}</span>
-              </button>
-            ))}
-          </div>
+          <ActiveTasksNav onOpenDialog={handleOpenDialogScreen}
+            threadKey={typeof screen === "object" && activeThread?.spaceId === screen.spaceId && activeThread.threadId
+              ? spaceStreamKey(screen.spaceId, activeThread.threadId) : undefined} />
         </div>
         <div className={cn("mt-auto flex shrink-0 flex-col gap-1 px-2 py-2", compact && "items-center")}>
           <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
@@ -885,8 +931,7 @@ export function App() {
         <div key={typeof screen === "string" ? screen : `space:${screen.spaceId}`} className="anim-fade min-h-0 flex-1">
           {screen === "dialog" ? (
             <Dialog
-              dialog={s.dialog}
-              attachments={s.attachments.filter((x) => !x.spaceId && (!x.streamKey || x.streamKey === PERSONAL_STREAM_KEY))}
+              attachments={personalAttachments}
               online={s.status.connection === "online"}
               spaces={spaces}
               selfUserId={s.status.session.userId}
@@ -894,19 +939,16 @@ export function App() {
               historical={personalHistory}
               navNotice={personalNavNotice}
               reviseDoc={personalReviseDoc}
-              onExitHistorical={() => {
-                setPersonalHistory(null);
-                setPersonalFocus(null);
-              }}
-              onDismissNotice={() => setPersonalNavNotice(null)}
-              onRemoveAttachment={(id) => dispatch({ kind: "attachments.remove", id })}
-              onSent={() => dispatch({ kind: "attachments.clear", streamKey: PERSONAL_STREAM_KEY })}
-              onSetupNotifications={() => setScreen("settings")}
+              onExitHistorical={handleExitPersonalHistorical}
+              onDismissNotice={handleDismissPersonalNotice}
+              onRemoveAttachment={handleRemoveAttachment}
+              onSent={handlePersonalSent}
+              onSetupNotifications={handleOpenSettingsScreen}
               indexStatusByKey={s.indexStatusByKey}
               onNavigateCitation={handleNavigateCitation}
               quotaBlockedBy={quotaBlockedBy}
               quotaChecking={quotaLoading}
-              onCheckQuota={() => void refreshQuotas()}
+              onCheckQuota={handleCheckQuota}
             />
           ) : null}
           {screen === "files" ? (
@@ -924,28 +966,35 @@ export function App() {
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
           {typeof screen === "object" ? (
-            <SpaceWorkspace
-              spaces={spaces}
-              onSelectSpace={selectSpace}
-              compact={compact}
-              spaceId={screen.spaceId}
-              online={s.status.connection === "online"}
-              dialogs={s.dialogs}
-              attachments={s.attachments}
-              version={s.spacesVersion}
-              selfUserId={s.status.session.userId}
-              targetThread={spaceTargetThread}
-              targetFile={spaceTargetFile}
-              onActiveThreadChange={handleActiveThreadChange}
-              onThreadLoaded={handleThreadLoaded}
-              onRemoveAttachment={handleRemoveAttachment}
-              onSent={handleThreadSent}
-              indexStatusByKey={s.indexStatusByKey}
-              onNavigateCitation={handleNavigateCitation}
-              quotaBlockedBy={quotaBlockedBy}
-              quotaChecking={quotaLoading}
-              onCheckQuota={() => void refreshQuotas()}
-            />
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center">
+                  <SpiralMark spin className="h-5 w-5" />
+                </div>
+              }
+            >
+              <LazySpaceWorkspace
+                spaces={spaces}
+                onSelectSpace={selectSpace}
+                compact={compact}
+                spaceId={screen.spaceId}
+                online={s.status.connection === "online"}
+                attachments={s.attachments}
+                version={s.spacesVersion}
+                selfUserId={s.status.session.userId}
+                targetThread={spaceTargetThread}
+                targetFile={spaceTargetFile}
+                onActiveThreadChange={handleActiveThreadChange}
+                onThreadLoaded={handleThreadLoaded}
+                onRemoveAttachment={handleRemoveAttachment}
+                onSent={handleThreadSent}
+                indexStatusByKey={s.indexStatusByKey}
+                onNavigateCitation={handleNavigateCitation}
+                quotaBlockedBy={quotaBlockedBy}
+                quotaChecking={quotaLoading}
+                onCheckQuota={handleCheckQuota}
+              />
+            </Suspense>
           ) : null}
         </div>
       </section>
@@ -979,83 +1028,6 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
   );
 }
 
-/**
- * Large "meridian0" wordmark revealing a wave video through the letters. The wordmark layer uses
- * a black background and white letters with multiply blend over video: black stays black, video shows through.
- */
-function VideoWordmark({ compact = false }: { compact?: boolean }) {
-  const Tag = compact ? "span" : "h1";
-  const busy = useRef(false);
-  // Reassemble on click: letter animations play in reverse (letters scatter), then forward again, faster than the first time.
-  const reassemble = async (e: React.MouseEvent<HTMLElement>) => {
-    if (busy.current) return;
-    const anims = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(".fly-letter")).flatMap((el) => el.getAnimations());
-    if (anims.length === 0) return;
-    busy.current = true;
-    try {
-      // Reassembly is 40% faster than the initial reveal.
-      const speed = 1.4;
-      for (const a of anims) {
-        a.playbackRate = -speed;
-        a.play();
-      }
-      await Promise.all(anims.map((a) => a.finished));
-      for (const a of anims) {
-        a.playbackRate = speed;
-        a.play();
-      }
-      await Promise.all(anims.map((a) => a.finished));
-    } catch {
-      // animation was cancelled (screen changed) — do nothing
-    } finally {
-      busy.current = false;
-    }
-  };
-  return (
-    <Tag
-      className={cn("wordmark relative isolate overflow-hidden select-none", compact ? "inline-block min-w-0" : "w-fit shrink-0 cursor-pointer")}
-      aria-label="meridian0"
-      onClick={compact ? undefined : (e) => void reassemble(e)}
-      data-testid={compact ? undefined : "wordmark"}
-    >
-      {/* Persistent backing: letters remain visible even where the wave frame is dark. */}
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute inset-0",
-          compact ? "bg-[linear-gradient(90deg,#2a1d6e_0%,#34207a_50%,#241a66_100%)]" : "bg-[linear-gradient(90deg,#1c1450_0%,#24145a_50%,#171246_100%)]",
-        )}
-      />
-      <video
-        className={cn("absolute inset-0 h-full w-full object-cover mix-blend-screen", compact ? "brightness-[1.4] contrast-[1.1]" : "scale-110 brightness-[1.2] contrast-[1.1]")}
-        src="/media/login-wave.mp4"
-        autoPlay
-        muted
-        loop
-        playsInline
-        aria-hidden="true"
-      />
-      <span
-        aria-hidden="true"
-        className={cn(
-          "relative block font-black text-white mix-blend-multiply",
-          compact
-            ? "bg-black px-0.5 pb-[0.12em] text-[1.4rem] leading-[1.05] tracking-[-0.04em]"
-            : "bg-black px-[0.06em] pt-[0.05em] pb-[0.22em] text-center whitespace-nowrap text-[min(12.5vw,18vh,9.5rem)] leading-[1] tracking-[-0.045em]",
-        )}
-      >
-        {compact
-          ? "meridian0"
-          : Array.from("meridian0").map((ch, i) => (
-              <span key={i} className="fly-letter">
-                {ch}
-              </span>
-            ))}
-      </span>
-    </Tag>
-  );
-}
-
 function Login({ status, leaving = false }: { status: AppStatus; leaving?: boolean }) {
   const t = useT();
   const [busy, setBusy] = useState(status.session.state === "signing_in");
@@ -1073,10 +1045,7 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
     <main className="flex h-full flex-col items-center overflow-y-auto bg-background p-6 text-foreground" data-testid="login" data-leaving={String(leaving)}>
       <div className="my-auto flex w-full max-w-sm shrink-0 flex-col items-center text-center">
         <Noli pose="wave" className="login-rest mb-[2vh]" />
-        <div className="flex w-max items-center justify-center gap-[1.5vw]">
-          <SpringLogo className="size-[min(10vw,14.4vh,7.5rem)] shrink-0" />
-          <VideoWordmark />
-        </div>
+        <VideoWordmark />
         <div className="login-rest flex w-full flex-col items-center">
           <p className="anim-rise mt-3 text-sm text-muted-foreground [--delay:1350ms]">{t("Ваш рабочий помощник. Вход — через учётную запись организации.")}</p>
           {reason ? (
@@ -1112,6 +1081,506 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
 
 const SUGGESTIONS = ["Что у меня запланировано на сегодня?", "Найди в моих папках договор с «Ромашкой»", "Следи за страницей поставщика и сообщи об изменениях"];
 
+interface PersonalPreviewTarget {
+  path: string;
+  spaceId?: string;
+  sourceScope?: string;
+  versionId?: string;
+  page?: ArtifactPageMeta;
+  doc?: ArtifactDocMeta;
+  anchor?: PreviewAnchor;
+  verified?: boolean;
+  contextLevel?: import("@/lib/api").ContextLevel;
+  departmentName?: string;
+  expiresAt?: string;
+  expired?: boolean;
+}
+
+const PersonalMessageRow = memo(function PersonalMessageRow({
+  item,
+  highlighted,
+  task,
+  approval,
+  indexStatus,
+  quotaChecking,
+  openLink,
+  openAttachment,
+  onOpenCitation,
+  onOpenArtifact,
+  onSaveArtifact,
+  onInspectBuild,
+  onCheckQuota,
+}: {
+  item: DialogItem;
+  highlighted: boolean;
+  task?: Task;
+  approval?: Approval;
+  indexStatus?: IndexStatus;
+  quotaChecking: boolean;
+  openLink: (url: string) => void;
+  openAttachment: (path: string) => void;
+  onOpenCitation: (citation: CitationRef) => void;
+  onOpenArtifact: (path: string, page?: ArtifactPageMeta, doc?: ArtifactDocMeta) => void;
+  onSaveArtifact: (path: string) => void;
+  onInspectBuild: (runId: string) => void;
+  onCheckQuota?: () => void;
+}) {
+  const t = useT();
+  switch (item.kind) {
+    case "user":
+      return (
+        <div
+          data-message-id={item.id}
+          data-search-highlighted={highlighted ? "true" : undefined}
+          className={cn(
+            "anim-rise flex justify-end rounded-3xl transition-all duration-300",
+            highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
+          )}
+        >
+          <div className="max-w-[80%] rounded-3xl [overflow-wrap:anywhere] bg-secondary px-5 py-2.5 text-lg leading-relaxed" data-testid="msg-user" data-status={item.status}>
+            <p className="whitespace-pre-wrap"><MascotText text={item.text} /></p>
+            {item.attachments?.length ? <SentAttachments paths={item.attachments} onOpen={openAttachment} /> : null}
+            {item.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
+            {item.status === "failed" ? (
+              <p className="mt-1 flex items-center gap-1 text-xs text-danger">
+                {t("Не отправлено.")}
+                <button type="button" className="inline-flex items-center gap-1 underline" data-testid="retry" onClick={() => void api()?.retryMessage(item.id)}>
+                  <RotateCw className="h-3 w-3" /> {t("Повторить")}
+                </button>
+              </p>
+            ) : null}
+          </div>
+        </div>
+      );
+    case "assistant":
+      return (
+        <div
+          data-message-id={item.id}
+          data-search-highlighted={highlighted ? "true" : undefined}
+          className={cn(
+            "anim-rise flex gap-3 rounded-2xl transition-all duration-300",
+            highlighted && "bg-amber-400/15 p-1.5 ring-2 ring-amber-400/70",
+          )}
+          data-testid="msg-assistant"
+          data-final={String(item.final)}
+        >
+          <OrchestratorAvatar size="lg" spin={!item.final} className="mt-0.5" />
+          <div className="min-w-0 flex-1 text-lg leading-relaxed">
+            <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
+            <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
+          </div>
+        </div>
+      );
+    case "tool":
+      if (item.artifact && item.outcome === "ok") {
+        const path = item.artifact.path;
+        const page = item.artifact.page;
+        const doc = item.artifact.doc;
+        return (
+          <ArtifactCard
+            title={item.artifact.title}
+            mediaType={item.artifact.mediaType}
+            path={path}
+            page={page}
+            doc={doc}
+            indexStatus={indexStatus}
+            onOpen={() => onOpenArtifact(path, page, doc)}
+            onSave={() => onSaveArtifact(path)}
+          />
+        );
+      }
+      return null;
+    case "page_progress":
+      return <PageProgressCard item={item} onInspect={() => onInspectBuild(item.runId)} className="ms-10" />;
+    case "task": {
+      if (!task) return null;
+      const done = FINAL.has(task.status);
+      return (
+        <div
+          className="chat-card anim-rise row-hover ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm"
+          data-testid="task"
+          data-status={task.status}
+        >
+          <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
+            {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
+          </span>
+          <div className="min-w-0">
+            <p className="row-title truncate font-medium">{task.title}</p>
+            <p className="text-xs text-muted-foreground">{task.status in TASK_STATUS ? t(TASK_STATUS[task.status] as string) : task.status}</p>
+          </div>
+          {!done ? (
+            <Button variant="outline" className="ms-auto" data-testid="task-cancel" onClick={() => void api()?.cancelTask(task.taskId)}>
+              <Square className="h-3 w-3" /> {t("Остановить")}
+            </Button>
+          ) : null}
+        </div>
+      );
+    }
+    case "notification":
+      return (
+        <div className="anim-rise ms-10 flex gap-3 rounded-2xl border border-input bg-card px-4 py-3 text-sm" data-testid="notification">
+          <Bell className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+          <div>
+            <p className="font-medium">{item.title}</p>
+            <p className="text-foreground/85">{item.body}</p>
+          </div>
+        </div>
+      );
+    case "quota_exceeded":
+      return (
+        <QuotaExceededCard
+          quota={item.quota}
+          onCheckStatus={onCheckQuota}
+          checking={quotaChecking}
+          className="ms-10"
+        />
+      );
+    case "approval": {
+      if (!approval) return null;
+      return (
+        <div
+          className={cn(
+            "chat-card anim-rise ms-10 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
+            approval.outcome === undefined ? "border-foreground/40 bg-foreground/[0.06]" : "border-border bg-card",
+          )}
+          data-testid="approval-item"
+          data-outcome={approval.outcome ?? "pending"}
+        >
+          <ShieldCheck className={cn("h-4 w-4 shrink-0", approval.outcome === undefined ? "text-brand" : "text-muted-foreground")} />
+          <span>
+            {t("Нужно согласование:")} <span className="font-mono">{approval.tool}</span>
+          </span>
+          {approval.outcome === undefined ? (
+            <Button className="ms-auto" onClick={() => void api()?.openApproval(approval.requestId)}>
+              {t("Рассмотреть")}
+            </Button>
+          ) : (
+            <span className="ms-auto text-muted-foreground">
+              {t({ approved: "разрешено", rejected: "отклонено", withdrawn: "снято", expired: "истекло" }[approval.outcome])}
+            </span>
+          )}
+        </div>
+      );
+    }
+  }
+});
+
+const PersonalFeed = memo(function PersonalFeed({
+  dialogOverride,
+  focusTarget,
+  quotaBlockedBy,
+  quotaChecking,
+  indexStatusByKey,
+  openLink,
+  openAttachment,
+  onOpenCitation,
+  onOpenArtifact,
+  onSaveArtifact,
+  onInspectBuild,
+  onCheckQuota,
+  onSetupNotifications,
+  onSendSuggestion,
+}: {
+  dialogOverride?: DialogState;
+  focusTarget?: MessageFocusTarget | null;
+  quotaBlockedBy: QuotaExceededDetail | null;
+  quotaChecking: boolean;
+  indexStatusByKey?: Readonly<Record<string, IndexStatus>>;
+  openLink: (url: string) => void;
+  openAttachment: (path: string) => void;
+  onOpenCitation: (citation: CitationRef) => void;
+  onOpenArtifact: (path: string, page?: ArtifactPageMeta, doc?: ArtifactDocMeta) => void;
+  onSaveArtifact: (path: string) => void;
+  onInspectBuild: (runId: string) => void;
+  onCheckQuota?: () => void;
+  onSetupNotifications: () => void;
+  onSendSuggestion: (q: string) => void;
+}) {
+  const t = useT();
+  const storeDialog = useDialogStream(PERSONAL_STREAM_KEY);
+  const dialog = dialogOverride ?? storeDialog;
+  const end = useRef<HTMLDivElement>(null);
+  const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
+  const entries = useMemo<readonly FeedEntry[]>(() => groupDialogItems(dialog.items), [dialog.items]);
+  const entryKeys = useMemo(
+    () => entries.map((e) => (e.kind === "tool-group" ? `tg-${e.id}` : `${e.item.kind}-${e.item.id}`)),
+    [entries],
+  );
+  const focusIndex = useMemo(() => {
+    if (!focusTarget) return null;
+    const idx = entries.findIndex(
+      (e) => e.kind === "item" && (e.item.kind === "user" || e.item.kind === "assistant") && e.item.id === focusTarget.messageId,
+    );
+    return idx >= 0 ? idx : null;
+  }, [entries, focusTarget]);
+  const virtual = useVirtualFeed({
+    scrollerRef: scroller,
+    itemKeys: entryKeys,
+    focusIndex,
+    focusNonce: focusTarget?.nonce,
+  });
+  const { highlightedMessageId, hasActiveFocus } = useMessageFocus(
+    scroller,
+    focusTarget,
+    `${dialog.items.length}:${virtual.startIndex}:${virtual.endIndex}`,
+    lenis,
+  );
+  useEffect(() => {
+    if (hasActiveFocus) return;
+    // In recent Chromium, scrollIntoView returns a Promise; the effect must not return it to React.
+    if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
+    else void end.current?.scrollIntoView?.({ block: "end" });
+  }, [dialog.items.length, hasActiveFocus, lenis]);
+
+  const visibleEntries = virtual.virtualized ? entries.slice(virtual.startIndex, virtual.endIndex) : entries;
+  const empty = dialog.items.length === 0;
+
+  return (
+    <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
+      <div className="flex min-h-full flex-col">
+        {empty ? (
+          <div className="chat-welcome mx-auto my-auto flex w-full max-w-[50rem] flex-col items-center px-6 py-8 text-center">
+            <div className="chat-greeting flex max-w-full flex-col items-center">
+              <Noli pose="hello" />
+              <div>
+                <p className="mb-1 mt-2 text-sm font-medium text-muted-foreground">{t("Привет, я Нолик!")}</p>
+                <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
+              </div>
+            </div>
+            <p className="anim-rise mt-3 text-[17px] text-muted-foreground [--delay:200ms]">
+              {t("Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.")}
+            </p>
+            <NotificationPrompt onSetup={onSetupNotifications} />
+            <div className="stagger mt-6 w-full border-t border-border">
+              {SUGGESTIONS.map((key) => t(key)).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={Boolean(quotaBlockedBy)}
+                  onClick={() => onSendSuggestion(q)}
+                  className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-lg text-foreground/80 transition-colors duration-500 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
+                    <MessageSquare className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="row-title flex-1">{q}</span>
+                  <ArrowUpRight className="row-arrow h-4 w-4 rtl:-scale-x-100" />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="chat-column mx-auto w-full max-w-chat space-y-5 px-6 py-6" data-testid="dialog-column" data-virtualized={virtual.virtualized ? "true" : undefined}>
+            {virtual.virtualized ? <VirtualSpacer heightPx={virtual.topSpacerPx} position="top" /> : null}
+            {visibleEntries.map((entry) => {
+              if (entry.kind === "tool-group") {
+                const key = `tg-${entry.id}`;
+                const node = <ToolActivityLine key={key} tools={entry.tools} testId="tool" className="ms-10" />;
+                return virtual.virtualized ? (
+                  <VirtualFeedItem key={key} itemKey={key} onMeasure={virtual.measureItem}>
+                    {node}
+                  </VirtualFeedItem>
+                ) : (
+                  node
+                );
+              }
+              const it = entry.item;
+              const rowKey = `${it.kind}-${it.id}`;
+              const row = (
+                <PersonalMessageRow
+                  key={rowKey}
+                  item={it}
+                  highlighted={highlightedMessageId === it.id}
+                  task={it.kind === "task" ? dialog.tasks[it.id] : undefined}
+                  approval={it.kind === "approval" ? dialog.approvals[it.id] : undefined}
+                  indexStatus={it.kind === "tool" && it.artifact ? indexStatusByKey?.[contextIndexKey(it.artifact.path)] : undefined}
+                  quotaChecking={quotaChecking}
+                  openLink={openLink}
+                  openAttachment={openAttachment}
+                  onOpenCitation={onOpenCitation}
+                  onOpenArtifact={onOpenArtifact}
+                  onSaveArtifact={onSaveArtifact}
+                  onInspectBuild={onInspectBuild}
+                  onCheckQuota={onCheckQuota}
+                />
+              );
+              return virtual.virtualized ? (
+                <VirtualFeedItem key={rowKey} itemKey={rowKey} onMeasure={virtual.measureItem}>
+                  {row}
+                </VirtualFeedItem>
+              ) : (
+                row
+              );
+            })}
+            {virtual.virtualized ? <VirtualSpacer heightPx={virtual.bottomSpacerPx} position="bottom" /> : null}
+            <div ref={end} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/** Isolated chat input composer: local typing state never re-renders the message feed or App shell. */
+export const ChatComposer = memo(function ChatComposer({
+  attachments,
+  online,
+  dragging,
+  spaces,
+  selfUserId,
+  fileMsg,
+  indexStatusByKey,
+  quotaBlockedBy = null,
+  quotaChecking = false,
+  draftInsert,
+  onCheckQuota,
+  onSetFileMsg,
+  onRemoveAttachment,
+  onAttachDroppedFiles,
+  onSend,
+  onOpenContextFile,
+}: {
+  attachments: readonly AttachmentEvent[];
+  online: boolean;
+  dragging: boolean;
+  spaces?: readonly SpaceSummary[];
+  selfUserId?: string;
+  fileMsg: string | null;
+  indexStatusByKey?: Readonly<Record<string, IndexStatus>>;
+  quotaBlockedBy?: QuotaExceededDetail | null;
+  quotaChecking?: boolean;
+  draftInsert?: { readonly docPath: string; readonly nonce: number } | null;
+  onCheckQuota?: () => void;
+  onSetFileMsg: (msg: string | null) => void;
+  onRemoveAttachment: (id: string) => void;
+  onAttachDroppedFiles: (files: readonly File[]) => Promise<void> | void;
+  onSend: (text: string) => boolean;
+  onOpenContextFile: (target: PersonalPreviewTarget) => void;
+}) {
+  const t = useT();
+  const [text, setText] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const lastInsertNonceRef = useRef<number | null>(null);
+  const uploading = attachments.some((a) => a.state === "uploading");
+  const readyCount = attachments.filter((a) => a.state === "ready" && a.path).length;
+
+  useEffect(() => {
+    if (!draftInsert || lastInsertNonceRef.current === draftInsert.nonce) return;
+    lastInsertNonceRef.current = draftInsert.nonce;
+    const prompt = t("Доработай документ {path}: ", { path: draftInsert.docPath });
+    setText((prev) => (prev.includes(draftInsert.docPath) ? prev : `${prev ? `${prev}\n` : ""}${prompt}`));
+    inputRef.current?.focus();
+  }, [draftInsert, t]);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (onSend(text)) {
+      setText("");
+    }
+  };
+
+  return (
+    <form
+      onSubmit={submit}
+      className="chat-composer mx-auto w-full max-w-chat px-6 pb-5"
+      data-testid="composer"
+    >
+      <ContextBar
+        selfUserId={selfUserId}
+        online={online}
+        canAttach={true}
+        spaces={spaces}
+        onOpenFile={(req) =>
+          onOpenContextFile({
+            path: req.path,
+            ...(req.spaceId ? { spaceId: req.spaceId } : {}),
+            ...(req.sourceScope ? { sourceScope: req.sourceScope } : {}),
+            ...(req.versionId ? { versionId: req.versionId } : {}),
+            ...(req.verified !== undefined ? { verified: req.verified } : {}),
+            ...(req.contextLevel ? { contextLevel: req.contextLevel } : {}),
+            ...(req.departmentName ? { departmentName: req.departmentName } : {}),
+            ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
+            ...(req.expired !== undefined ? { expired: req.expired } : {}),
+          })
+        }
+      />
+      {quotaBlockedBy && onCheckQuota ? (
+        <QuotaLockBanner quota={quotaBlockedBy} onCheckStatus={onCheckQuota} checking={quotaChecking} />
+      ) : null}
+      {fileMsg ? (
+        <p className="mb-2 text-xs text-danger" data-testid="file-msg">
+          {fileMsg}
+        </p>
+      ) : null}
+      {attachments.length > 0 ? (
+        <div className="mb-2 flex flex-wrap gap-2" data-testid="attachments">
+          {attachments.map((a) => (
+            <AttachmentChip
+              key={a.id}
+              a={a}
+              indexStatus={a.path ? indexStatusByKey?.[contextIndexKey(a.path)] : undefined}
+              onRemove={() => onRemoveAttachment(a.id)}
+            />
+          ))}
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          "chat-input-box flex items-end gap-3 rounded-3xl border border-input bg-card px-5 pt-4 pb-3 transition-[border-color,box-shadow] duration-500 focus-within:border-foreground/60 focus-within:ring-4 focus-within:ring-foreground/5",
+          dragging && "border-foreground/70 ring-4 ring-foreground/10 light:outline-2 light:outline-ring",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            onSetFileMsg(null);
+            void api()
+              ?.attachFiles()
+              ?.catch(() => onSetFileMsg(t("Не удалось выбрать файл.")));
+          }}
+          disabled={!online || attachments.length >= 10}
+          data-testid="attach"
+          title={t("Приложить файлы")}
+          aria-label={t("Приложить файлы")}
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-500 hover:bg-primary hover:text-primary-foreground disabled:opacity-30"
+        >
+          <Paperclip className="h-4 w-4" />
+        </button>
+        <EmojiPicker input={inputRef} onInsert={setText} />
+        <textarea
+          ref={inputRef}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            if (!online) return;
+            const list = extractTransferFiles(e.clipboardData);
+            if (list.length === 0) return;
+            e.preventDefault();
+            void onAttachDroppedFiles(list);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) submit(e);
+          }}
+          rows={4}
+          placeholder={dragging ? t("Отпустите, чтобы приложить файлы") : t("Напишите помощнику…")}
+          className="max-h-72 min-h-28 min-w-0 flex-1 resize-none self-stretch bg-transparent align-top text-lg leading-7 outline-none placeholder:text-muted-foreground"
+          data-testid="input"
+        />
+        <button
+          type="submit"
+          data-testid="send"
+          aria-label={t("Отправить")}
+          disabled={Boolean(quotaBlockedBy) || uploading || (text.trim() === "" && readyCount === 0)}
+          className="group grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-[transform,opacity] duration-500 [transition-timing-function:var(--ease-out)] hover:scale-110 active:scale-95 disabled:scale-90 disabled:opacity-25"
+        >
+          <ArrowUp className="h-4 w-4 transition-transform duration-500 group-hover:-translate-y-0.5" />
+        </button>
+      </div>
+      <p className="mt-2 text-center text-xs text-muted-foreground">{t("Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.")}</p>
+    </form>
+  );
+});
+
 function Dialog({
   dialog,
   attachments,
@@ -1133,7 +1602,7 @@ function Dialog({
   quotaChecking = false,
   onCheckQuota,
 }: {
-  dialog: DialogState;
+  dialog?: DialogState;
   attachments: readonly AttachmentEvent[];
   online: boolean;
   spaces?: readonly SpaceSummary[];
@@ -1154,42 +1623,54 @@ function Dialog({
   onCheckQuota?: () => void;
 }) {
   const t = useT();
-  const [text, setText] = useState("");
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [dbCitationNotice, setDbCitationNotice] = useState<CitationRef | null>(null);
-  const [previewTarget, setPreviewTarget] = useState<{
-    path: string;
-    spaceId?: string;
-    sourceScope?: string;
-    versionId?: string;
-    page?: ArtifactPageMeta;
-    doc?: ArtifactDocMeta;
-    anchor?: PreviewAnchor;
-    verified?: boolean;
-    contextLevel?: import("@/lib/api").ContextLevel;
-    departmentName?: string;
-    expiresAt?: string;
-    expired?: boolean;
-  } | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [telegram, setTelegram] = useState<CitationRef | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<PersonalPreviewTarget | null>(null);
+  useEffect(() => { setTelegram(null); }, [previewTarget, historical]);
+  const [draftInsert, setDraftInsert] = useState<{ readonly docPath: string; readonly nonce: number } | null>(null);
+  const draftInsertSeqRef = useRef(0);
   const lastReviseNonceRef = useRef<number | null>(null);
-  const build = usePageBuildPreview(dialog.items);
-  const inspectBuild = (runId: string) => {
+  const storePageBuilds = useDialogPageBuilds(PERSONAL_STREAM_KEY);
+  const build = usePageBuildPreview(dialog ? dialog.items : storePageBuilds);
+  const buildOpenRef = useRef(build.open);
+  buildOpenRef.current = build.open;
+  const inspectBuild = useCallback((runId: string) => {
     setPreviewTarget(null);
-    build.open(runId);
-  };
+    buildOpenRef.current(runId);
+  }, []);
   const files = useSpaceFileActions(setFileMsg);
+  const filesOpenRef = useRef(files.open);
+  filesOpenRef.current = files.open;
+  const filesSaveRef = useRef(files.save);
+  filesSaveRef.current = files.save;
   const { dragging, dropHandlers, attachDroppedFiles } = useFileDrop({
     enabled: online,
     onError: setFileMsg,
     t,
   });
-  const openAttachment = (path: string) =>
-    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) || isImagePath(path) || isTabularPath(path)
-      ? setPreviewTarget({ path })
-      : files.open(path);
+  const openLink = useCallback((url: string) => void api()?.openLink(url), []);
+  const openAttachment = useCallback(
+    (path: string) =>
+      isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) || isImagePath(path) || isTabularPath(path)
+        ? setPreviewTarget({ path })
+        : filesOpenRef.current(path),
+    [],
+  );
+  const handleOpenArtifact = useCallback((path: string, page?: ArtifactPageMeta, doc?: ArtifactDocMeta) => {
+    setPreviewTarget({ path, page, doc });
+  }, []);
+  const handleSaveArtifact = useCallback((path: string) => {
+    filesSaveRef.current(path);
+  }, []);
   const handleOpenCitation = useCallback(
     (c: CitationRef) => {
+      if (c.sourceId.startsWith("external_chat/")) {
+        setPreviewTarget(null);
+        setTelegram(c);
+        return;
+      }
+      setTelegram(null);
       if (c.anchor.kind === "message") {
         onNavigateCitation?.(c);
         return;
@@ -1220,14 +1701,9 @@ function Dialog({
     },
     [onNavigateCitation],
   );
-  const handleReviseWithAgent = useCallback(
-    (docPath: string) => {
-      const prompt = t("Доработай документ {path}: ", { path: docPath });
-      setText((prev) => (prev.includes(docPath) ? prev : `${prev ? `${prev}\n` : ""}${prompt}`));
-      inputRef.current?.focus();
-    },
-    [t],
-  );
+  const handleReviseWithAgent = useCallback((docPath: string) => {
+    setDraftInsert({ docPath, nonce: ++draftInsertSeqRef.current });
+  }, []);
   useEffect(() => {
     if (!reviseDoc || lastReviseNonceRef.current === reviseDoc.nonce) return;
     lastReviseNonceRef.current = reviseDoc.nonce;
@@ -1235,39 +1711,29 @@ function Dialog({
     handleReviseWithAgent(reviseDoc.path);
   }, [handleReviseWithAgent, reviseDoc]);
   const uploading = attachments.some((a) => a.state === "uploading");
-  const ready = attachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
-  const end = useRef<HTMLDivElement>(null);
-  const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
-  const openLink = (url: string) => void api()?.openLink(url);
-  const { highlightedMessageId, hasActiveFocus } = useMessageFocus(
-    scroller,
-    historical ? null : focusTarget,
-    dialog.items.length,
-    lenis,
-  );
-  useEffect(() => {
-    if (historical || hasActiveFocus) return;
-    // In recent Chromium, scrollIntoView returns a Promise; the effect must not return it to React.
-    if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
-    else void end.current?.scrollIntoView?.({ block: "end" });
-  }, [dialog.items.length, hasActiveFocus, historical, lenis]);
+  const ready = useMemo(() => attachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : [])), [attachments]);
 
-  const send = (q: string) => {
-    const v = q.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
-    if (!v || uploading || Boolean(quotaBlockedBy)) return;
-    setText("");
-    void api()?.sendMessage(v, ready.length > 0 ? ready : undefined);
-    if (attachments.length > 0) onSent();
-  };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    send(text);
-  };
-  const empty = dialog.items.length === 0;
+  const send = useCallback(
+    (q: string): boolean => {
+      const v = q.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
+      if (!v || uploading || Boolean(quotaBlockedBy)) return false;
+      void api()?.sendMessage(v, ready.length > 0 ? ready : undefined);
+      if (attachments.length > 0) onSent();
+      return true;
+    },
+    [attachments.length, onSent, quotaBlockedBy, ready, t, uploading],
+  );
+  const handleSendSuggestion = useCallback(
+    (q: string) => {
+      send(q);
+    },
+    [send],
+  );
 
   return (
     <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse">
       <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
+        {online && !historical && <TelegramSources />}
         {dragging && online && !historical ? (
           <div
             data-testid="dialog-drop-overlay"
@@ -1308,329 +1774,88 @@ function Dialog({
           />
         ) : (
         <>
-        <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
-        <div className="flex min-h-full flex-col">
-          {empty ? (
-            <div className="chat-welcome mx-auto my-auto flex w-full max-w-[50rem] flex-col items-center px-6 py-8 text-center">
-              <div className="chat-greeting flex max-w-full flex-col items-center">
-                <Noli pose="hello" />
-                <div>
-                  <p className="mb-1 mt-2 text-sm font-medium text-muted-foreground">{t("Привет, я Нолик!")}</p>
-                  <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
-                </div>
-              </div>
-              <p className="anim-rise mt-3 text-[17px] text-muted-foreground [--delay:200ms]">
-                {t("Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.")}
-              </p>
-              <NotificationPrompt onSetup={onSetupNotifications} />
-              <div className="stagger mt-6 w-full border-t border-border">
-                {SUGGESTIONS.map((key) => t(key)).map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    disabled={Boolean(quotaBlockedBy)}
-                    onClick={() => send(q)}
-                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-lg text-foreground/80 transition-colors duration-500 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
-                      <MessageSquare className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="row-title flex-1">{q}</span>
-                    <ArrowUpRight className="row-arrow h-4 w-4 rtl:-scale-x-100" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="chat-column mx-auto w-full max-w-chat space-y-5 px-6 py-6" data-testid="dialog-column">
-              {groupDialogItems(dialog.items).map((entry) => {
-                if (entry.kind === "tool-group") {
-                  return <ToolActivityLine key={`tg-${entry.id}`} tools={entry.tools} testId="tool" className="ms-10" />;
-                }
-                const it = entry.item;
-                switch (it.kind) {
-                  case "user": {
-                    const highlighted = highlightedMessageId === it.id;
-                    return (
-                      <div
-                        key={`u-${it.id}`}
-                        data-message-id={it.id}
-                        data-search-highlighted={highlighted ? "true" : undefined}
-                        className={cn(
-                          "anim-rise flex justify-end rounded-3xl transition-all duration-300",
-                          highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
-                        )}
-                      >
-                        <div className="max-w-[80%] rounded-3xl [overflow-wrap:anywhere] bg-secondary px-5 py-2.5 text-lg leading-relaxed" data-testid="msg-user" data-status={it.status}>
-                          <p className="whitespace-pre-wrap"><MascotText text={it.text} /></p>
-                          {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachment} /> : null}
-                          {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
-                          {it.status === "failed" ? (
-                            <p className="mt-1 flex items-center gap-1 text-xs text-danger">
-                              {t("Не отправлено.")}
-                              <button type="button" className="inline-flex items-center gap-1 underline" data-testid="retry" onClick={() => void api()?.retryMessage(it.id)}>
-                                <RotateCw className="h-3 w-3" /> {t("Повторить")}
-                              </button>
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  }
-                  case "assistant": {
-                    const highlighted = highlightedMessageId === it.id;
-                    return (
-                      <div
-                        key={`a-${it.id}`}
-                        data-message-id={it.id}
-                        data-search-highlighted={highlighted ? "true" : undefined}
-                        className={cn(
-                          "anim-rise flex gap-3 rounded-2xl transition-all duration-300",
-                          highlighted && "bg-amber-400/15 p-1.5 ring-2 ring-amber-400/70",
-                        )}
-                        data-testid="msg-assistant"
-                        data-final={String(it.final)}
-                      >
-                        <OrchestratorAvatar size="lg" spin={!it.final} className="mt-0.5" />
-                        <div className="min-w-0 flex-1 text-lg leading-relaxed">
-                          <Markdown text={it.text} openLink={openLink} citations={it.citations} onOpenCitation={handleOpenCitation} />
-                          <CitationList citations={it.citations} onOpenCitation={handleOpenCitation} />
-                        </div>
-                      </div>
-                    );
-                  }
-                  case "tool":
-                    if (it.artifact && it.outcome === "ok") {
-                      const path = it.artifact.path;
-                      const page = it.artifact.page;
-                      const doc = it.artifact.doc;
-                      return (
-                        <ArtifactCard
-                          key={`t-${it.id}`}
-                          title={it.artifact.title}
-                          mediaType={it.artifact.mediaType}
-                          path={path}
-                          page={page}
-                          doc={doc}
-                          indexStatus={indexStatusByKey?.[contextIndexKey(path)]}
-                          onOpen={() => setPreviewTarget({ path, page, doc })}
-                          onSave={() => files.save(path)}
-                        />
-                      );
-                    }
-                    return null;
-                  case "page_progress":
-                    return <PageProgressCard key={`pp-${it.id}`} item={it} onInspect={() => inspectBuild(it.runId)} className="ms-10" />;
-                  case "task": {
-                    const k = dialog.tasks[it.id];
-                    if (!k) return null;
-                    const done = FINAL.has(k.status);
-                    return (
-                      <div
-                        key={`k-${it.id}`}
-                        className="chat-card anim-rise row-hover ms-10 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm"
-                        data-testid="task"
-                        data-status={k.status}
-                      >
-                        <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
-                          {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="row-title truncate font-medium">{k.title}</p>
-                          <p className="text-xs text-muted-foreground">{k.status in TASK_STATUS ? t(TASK_STATUS[k.status] as string) : k.status}</p>
-                        </div>
-                        {!done ? (
-                          <Button variant="outline" className="ms-auto" data-testid="task-cancel" onClick={() => void api()?.cancelTask(k.taskId)}>
-                            <Square className="h-3 w-3" /> {t("Остановить")}
-                          </Button>
-                        ) : null}
-                      </div>
-                    );
-                  }
-                  case "notification":
-                    return (
-                      <div key={`n-${it.id}`} className="anim-rise ms-10 flex gap-3 rounded-2xl border border-input bg-card px-4 py-3 text-sm" data-testid="notification">
-                        <Bell className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
-                        <div>
-                          <p className="font-medium">{it.title}</p>
-                          <p className="text-foreground/85">{it.body}</p>
-                        </div>
-                      </div>
-                    );
-                  case "quota_exceeded":
-                    return (
-                      <QuotaExceededCard
-                        key={`qe-${it.id}`}
-                        quota={it.quota}
-                        onCheckStatus={onCheckQuota}
-                        checking={quotaChecking}
-                        className="ms-10"
-                      />
-                    );
-                  case "approval": {
-                    const a = dialog.approvals[it.id];
-                    if (!a) return null;
-                    return (
-                      <div
-                        key={`p-${it.id}`}
-                        className={cn(
-                          "chat-card anim-rise ms-10 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
-                          a.outcome === undefined ? "border-foreground/40 bg-foreground/[0.06]" : "border-border bg-card",
-                        )}
-                        data-testid="approval-item"
-                        data-outcome={a.outcome ?? "pending"}
-                      >
-                        <ShieldCheck className={cn("h-4 w-4 shrink-0", a.outcome === undefined ? "text-brand" : "text-muted-foreground")} />
-                        <span>
-                          {t("Нужно согласование:")} <span className="font-mono">{a.tool}</span>
-                        </span>
-                        {a.outcome === undefined ? (
-                          <Button className="ms-auto" onClick={() => void api()?.openApproval(a.requestId)}>
-                            {t("Рассмотреть")}
-                          </Button>
-                        ) : (
-                          <span className="ms-auto text-muted-foreground">
-                            {t({ approved: "разрешено", rejected: "отклонено", withdrawn: "снято", expired: "истекло" }[a.outcome])}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  }
-                }
-              })}
-              <div ref={end} />
-            </div>
-          )}
-        </div>
-      </div>
-      {dbCitationNotice ? (
-        <div className="px-6 pt-2">
-          <DbCitationNotice citation={dbCitationNotice} onClose={() => setDbCitationNotice(null)} />
-        </div>
-      ) : null}
-      <form
-        onSubmit={submit}
-        className="chat-composer mx-auto w-full max-w-chat px-6 pb-5"
-        data-testid="composer"
-      >
-        <ContextBar
-          selfUserId={selfUserId}
-          online={online}
-          canAttach={true}
-          spaces={spaces}
-          onOpenFile={(req) =>
-            setPreviewTarget({
-              path: req.path,
-              ...(req.spaceId ? { spaceId: req.spaceId } : {}),
-              ...(req.sourceScope ? { sourceScope: req.sourceScope } : {}),
-              ...(req.versionId ? { versionId: req.versionId } : {}),
-              ...(req.verified !== undefined ? { verified: req.verified } : {}),
-              ...(req.contextLevel ? { contextLevel: req.contextLevel } : {}),
-              ...(req.departmentName ? { departmentName: req.departmentName } : {}),
-              ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
-              ...(req.expired !== undefined ? { expired: req.expired } : {}),
-            })
-          }
-        />
-        {quotaBlockedBy && onCheckQuota ? (
-          <QuotaLockBanner quota={quotaBlockedBy} onCheckStatus={onCheckQuota} checking={quotaChecking} />
-        ) : null}
-        {fileMsg ? (
-          <p className="mb-2 text-xs text-danger" data-testid="file-msg">
-            {fileMsg}
-          </p>
-        ) : null}
-        {attachments.length > 0 ? (
-          <div className="mb-2 flex flex-wrap gap-2" data-testid="attachments">
-            {attachments.map((a) => (
-              <AttachmentChip
-                key={a.id}
-                a={a}
-                indexStatus={a.path ? indexStatusByKey?.[contextIndexKey(a.path)] : undefined}
-                onRemove={() => onRemoveAttachment(a.id)}
-              />
-            ))}
-          </div>
-        ) : null}
-        <div
-          className={cn(
-            "chat-input-box flex items-end gap-3 rounded-3xl border border-input bg-card px-5 pt-4 pb-3 transition-[border-color,box-shadow] duration-500 focus-within:border-foreground/60 focus-within:ring-4 focus-within:ring-foreground/5",
-            dragging && "border-foreground/70 ring-4 ring-foreground/10 light:outline-2 light:outline-ring",
-          )}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setFileMsg(null);
-              void api()
-                ?.attachFiles()
-                ?.catch(() => setFileMsg(t("Не удалось выбрать файл.")));
-            }}
-            disabled={!online || attachments.length >= 10}
-            data-testid="attach"
-            title={t("Приложить файлы")}
-            aria-label={t("Приложить файлы")}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-500 hover:bg-primary hover:text-primary-foreground disabled:opacity-30"
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
-          <EmojiPicker input={inputRef} onInsert={setText} />
-          <textarea
-            ref={inputRef}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={(e) => {
-              if (!online) return;
-              const list = extractTransferFiles(e.clipboardData);
-              if (list.length === 0) return;
-              e.preventDefault();
-              void attachDroppedFiles(list);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) submit(e);
-            }}
-            rows={4}
-            placeholder={dragging ? t("Отпустите, чтобы приложить файлы") : t("Напишите помощнику…")}
-            className="max-h-72 min-h-28 min-w-0 flex-1 resize-none self-stretch bg-transparent align-top text-lg leading-7 outline-none placeholder:text-muted-foreground"
-            data-testid="input"
+          <PersonalFeed
+            dialogOverride={dialog}
+            focusTarget={focusTarget}
+            quotaBlockedBy={quotaBlockedBy}
+            quotaChecking={quotaChecking}
+            indexStatusByKey={indexStatusByKey}
+            openLink={openLink}
+            openAttachment={openAttachment}
+            onOpenCitation={handleOpenCitation}
+            onOpenArtifact={handleOpenArtifact}
+            onSaveArtifact={handleSaveArtifact}
+            onInspectBuild={inspectBuild}
+            onCheckQuota={onCheckQuota}
+            onSetupNotifications={onSetupNotifications}
+            onSendSuggestion={handleSendSuggestion}
           />
-          <button
-            type="submit"
-            data-testid="send"
-            aria-label={t("Отправить")}
-            disabled={Boolean(quotaBlockedBy) || uploading || (text.trim() === "" && ready.length === 0)}
-            className="group grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-[transform,opacity] duration-500 [transition-timing-function:var(--ease-out)] hover:scale-110 active:scale-95 disabled:scale-90 disabled:opacity-25"
-          >
-            <ArrowUp className="h-4 w-4 transition-transform duration-500 group-hover:-translate-y-0.5" />
-          </button>
-        </div>
-        <p className="mt-2 text-center text-xs text-muted-foreground">{t("Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.")}</p>
-      </form>
+          {dbCitationNotice ? (
+            <div className="px-6 pt-2">
+              <DbCitationNotice citation={dbCitationNotice} onClose={() => setDbCitationNotice(null)} />
+            </div>
+          ) : null}
+          <ChatComposer
+            attachments={attachments}
+            online={online}
+            dragging={dragging}
+            spaces={spaces}
+            selfUserId={selfUserId}
+            fileMsg={fileMsg}
+            indexStatusByKey={indexStatusByKey}
+            quotaBlockedBy={quotaBlockedBy}
+            quotaChecking={quotaChecking}
+            draftInsert={draftInsert}
+            onCheckQuota={onCheckQuota}
+            onSetFileMsg={setFileMsg}
+            onRemoveAttachment={onRemoveAttachment}
+            onAttachDroppedFiles={attachDroppedFiles}
+            onSend={send}
+            onOpenContextFile={setPreviewTarget}
+          />
         </>
         )}
       </div>
-      {previewTarget ? (
-        <FilePreviewPane
-          path={previewTarget.path}
-          spaceId={previewTarget.spaceId}
-          sourceScope={previewTarget.sourceScope}
-          versionId={previewTarget.versionId}
-          canEdit={online && !previewTarget.sourceScope && !previewTarget.versionId}
-          page={previewTarget.page}
-          anchor={previewTarget.anchor}
-          verified={previewTarget.verified}
-          contextLevel={previewTarget.contextLevel}
-          departmentName={previewTarget.departmentName}
-          expiresAt={previewTarget.expiresAt}
-          expired={previewTarget.expired}
-          onClose={() => { setPreviewTarget(null); build.close(); }}
-          onOpenExternal={() => void api()?.openSpaceFile(previewTarget.path, previewTarget.spaceId)}
-          onSave={() => void api()?.saveSpaceFile(previewTarget.path, previewTarget.spaceId)}
-          onPathChange={(nextPath, page) => setPreviewTarget({ path: nextPath, spaceId: previewTarget.spaceId, page })}
-          onReviseWithAgent={!previewTarget.sourceScope ? handleReviseWithAgent : undefined}
-        />
+      {telegram && !previewTarget ? (
+        <TelegramFragment key={telegram.sourceId + telegram.versionId} citation={telegram} onClose={() => setTelegram(null)} />
+      ) : previewTarget ? (
+        <Suspense
+          fallback={
+            <aside className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 items-center justify-center border-s border-border bg-card">
+              <SpiralMark spin className="h-5 w-5" />
+            </aside>
+          }
+        >
+          <LazyFilePreviewPane
+            path={previewTarget.path}
+            spaceId={previewTarget.spaceId}
+            sourceScope={previewTarget.sourceScope}
+            versionId={previewTarget.versionId}
+            canEdit={online && !previewTarget.sourceScope && !previewTarget.versionId}
+            page={previewTarget.page}
+            anchor={previewTarget.anchor}
+            verified={previewTarget.verified}
+            contextLevel={previewTarget.contextLevel}
+            departmentName={previewTarget.departmentName}
+            expiresAt={previewTarget.expiresAt}
+            expired={previewTarget.expired}
+            onClose={() => { setPreviewTarget(null); build.close(); }}
+            onOpenExternal={() => void api()?.openSpaceFile(previewTarget.path, previewTarget.spaceId)}
+            onSave={() => void api()?.saveSpaceFile(previewTarget.path, previewTarget.spaceId)}
+            onPathChange={(nextPath, page) => setPreviewTarget({ path: nextPath, spaceId: previewTarget.spaceId, page })}
+            onReviseWithAgent={!previewTarget.sourceScope ? handleReviseWithAgent : undefined}
+          />
+        </Suspense>
       ) : build.item ? (
-        <FilePreviewPane progress={build.item} onClose={build.close} />
+        <Suspense
+          fallback={
+            <aside className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 items-center justify-center border-s border-border bg-card">
+              <SpiralMark spin className="h-5 w-5" />
+            </aside>
+          }
+        >
+          <LazyFilePreviewPane progress={build.item} onClose={build.close} />
+        </Suspense>
       ) : null}
     </div>
   );

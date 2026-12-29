@@ -24,6 +24,7 @@ import {
   type SpaceSummary,
 } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { activeContextsKey, CONTEXTS_CACHE_PREFIX, DEFAULT_ACTIVE_CONTEXTS_TTL_MS, queryCache } from "@/lib/query-cache";
 import { cn, fileName } from "@/lib/utils";
 import {
   ContextMetaBadges,
@@ -119,21 +120,42 @@ export function ContextBar({
 
   useEffect(() => {
     if (!online) return undefined;
-    const fetchActive = api()?.getActiveContexts;
+    const a = api();
+    const fetchActive = a?.getActiveContexts;
     if (!fetchActive) return undefined;
+    queryCache.syncApiScope(a);
     let cancelled = false;
-    void fetchActive({
-      ...(spaceId ? { spaceId } : {}),
-      ...(threadId ? { threadId } : {}),
-      ...(conversationId ? { conversationId } : {}),
-    }).then(
-      (res) => {
-        if (!cancelled && res?.ok) setActive(res.value);
-      },
-      () => {
-        // Graceful offline/error degradation: keep base chips visible without blocking chat input.
-      },
-    );
+    const key = activeContextsKey({ spaceId, threadId, conversationId });
+    if (refreshNonce > 0 || localReload > 0) {
+      queryCache.invalidate(key);
+    }
+    void queryCache
+      .getOrFetch(
+        key,
+        async () => {
+          const res = await fetchActive({
+            ...(spaceId ? { spaceId } : {}),
+            ...(threadId ? { threadId } : {}),
+            ...(conversationId ? { conversationId } : {}),
+          });
+          if (!res.ok) throw new Error(res.error.code);
+          return res.value;
+        },
+        {
+          ttlMs: DEFAULT_ACTIVE_CONTEXTS_TTL_MS,
+          onRevalidate: (fresh) => {
+            if (!cancelled) setActive(fresh);
+          },
+        },
+      )
+      .then(
+        (value) => {
+          if (!cancelled) setActive(value);
+        },
+        () => {
+          // Graceful offline/error degradation: keep base chips visible without blocking chat input.
+        },
+      );
     return () => {
       cancelled = true;
     };
@@ -211,7 +233,7 @@ export function ContextBar({
   const renderOrgChip = (chip: ActiveContextChip, kind: "department" | "company") => {
     const label =
       kind === "department"
-        ? (chip.departmentName || chip.label || t("Департамент"))
+        ? (chip.departmentName?.trim() || chip.label || t("Департамент"))
         : (chip.label || t("Компания"));
     const expired = isContextExpired(chip.expiresAt, chip.expired);
     const verified = Boolean(chip.verified) && !expired;
@@ -309,8 +331,8 @@ export function ContextBar({
       )
     : undefined;
   const inspectedDepartmentName =
-    inspectedDetail?.departmentName ??
-    inspectedChip?.departmentName ??
+    inspectedDetail?.departmentName?.trim() ||
+    inspectedChip?.departmentName?.trim() ||
     (inspectedChip?.kind === "department" ? inspectedChip.label : undefined);
   const inspectedVerified = inspectedDetail?.verified ?? inspectedChip?.verified;
   const inspectedExpiresAt = inspectedDetail?.expiresAt ?? inspectedChip?.expiresAt;
@@ -340,7 +362,7 @@ export function ContextBar({
               )}
               <span className="truncate">
                 {inspectedChip.kind === "department"
-                  ? (inspectedChip.departmentName || inspectedChip.label)
+                  ? (inspectedChip.departmentName?.trim() || inspectedChip.label)
                   : inspectedChip.label}
               </span>
               {inspectedIsOrg ? (
@@ -609,6 +631,7 @@ export function ContextBar({
         selfUserId={selfUserId}
         onClose={() => setAttachOpen(false)}
         onShared={() => {
+          queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
           setLocalReload((n) => n + 1);
           onAttached?.();
         }}

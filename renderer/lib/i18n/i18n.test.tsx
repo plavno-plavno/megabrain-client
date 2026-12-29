@@ -6,7 +6,7 @@ import type { MegabrainApi, UiEvent } from "@/lib/api";
 import { AppI18n, I18nProvider, rich, useI18n, useT } from "./index";
 
 vi.mock("./messages", () => ({
-  loadMessages: async (lang: string) => (lang === "ar" ? { "Отправка…": "جارٍ الإرسال…", "{ms} мс": "{ms} مللي ثانية" } : {}),
+  loadMessages: async (lang: string) => (lang === "en" ? { "Отправка…": "Sending…" } : lang === "ar" ? { "Отправка…": "جارٍ الإرسال…", "{ms} мс": "{ms} مللي ثانية" } : {}),
 }));
 
 function Probe() {
@@ -27,9 +27,17 @@ afterEach(() => {
 });
 
 describe("Переводы интерфейса", () => {
-  it("русский по умолчанию: строки как в коде, подстановки на месте", () => {
+  it("без провайдера остаются исходные строки с подстановками", () => {
     render(<Probe />);
     expect(screen.getByTestId("probe").textContent).toBe("Отправка…|12 мс|Нет связи|Код на +48.");
+  });
+
+  it("без сохранённого языка приложение запускается на английском", async () => {
+    render(<AppI18n><Probe /></AppI18n>);
+    const probe = await screen.findByTestId("probe");
+    expect(probe.dataset.locale).toBe("en-GB");
+    expect(probe.textContent).toContain("Sending…");
+    expect(document.documentElement.lang).toBe("en");
   });
 
   it("арабский: перевод, запасной русский, направление справа налево и локаль дат", async () => {

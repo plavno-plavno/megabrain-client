@@ -273,6 +273,7 @@ export interface MegabrainApi {
   getLanguage(): Promise<LanguageView>;
   setLanguage(language: import("../../src/shared/i18n").Language): Promise<Result<LanguageView>>;
   openApproval(requestId: string): Promise<boolean>;
+  connectors?(command: Record<string, unknown>, space?: string): Promise<unknown>;
   openLink(url: string): Promise<boolean>;
   openPagePreview(req: { path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }): Promise<Result<PagePreviewOpenResult>>;
   setPagePreviewBounds(req: { previewId: string; bounds: PagePreviewBounds }): Promise<boolean>;

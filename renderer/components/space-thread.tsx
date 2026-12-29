@@ -1,12 +1,13 @@
 "use client";
 
-import { EmojiPicker } from "./ui/mascot-emoji";
-import { Noli } from "@/components/ui/noli";
+import { TelegramFragment } from "./telegram";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, AtSign, Bot, Check, CheckCheck, Clock, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, X } from "lucide-react";
+import { EmojiPicker } from "./ui/mascot-emoji";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, AtSign, Bot, Check, CheckCheck, Clock, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, UsersRound, X } from "lucide-react";
 import { contextIndexKey } from "../../src/shared/context";
-import { displaySpaceMemberName, resolveSpaceMember, spaceStreamKey } from "../../src/shared/spaces";
+import type { Approval, DialogItem, Task } from "../../src/shared/dialog";
+import { displaySpaceMemberName, parseSpaceStreamKey, resolveSpaceMember, spaceStreamKey } from "../../src/shared/spaces";
 import {
   api,
   type ArtifactDocMeta,
@@ -25,6 +26,7 @@ import {
   type ThreadReaderView,
   type ThreadSummary,
 } from "@/lib/api";
+import { useDialogStream } from "@/lib/dialog-store";
 import { useI18n, useT } from "@/lib/i18n";
 import { editReferences, encodeReferences, referenceIndex, ReferenceText, useReferencePicker, type DraftReference, type Reference } from "./thread-references";
 import { CitationList, DbCitationNotice, Markdown } from "@/lib/markdown";
@@ -44,7 +46,10 @@ import { QuotaExceededCard, QuotaLockBanner } from "@/components/quota-exceeded-
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
+import { Noli } from "@/components/ui/noli";
 import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
+import { useVirtualFeed, VirtualFeedItem } from "@/components/virtual-feed";
+import { VirtualSpacer } from "@/components/virtual-spacer";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
@@ -55,6 +60,7 @@ type TargetAgent = {
   readonly id: string;
   readonly title: string;
   readonly isOrchestrator?: boolean;
+  readonly autoTeam?: boolean;
 };
 
 type CtrlPickerOption = {
@@ -115,6 +121,847 @@ function taskStatusLabel(status: string, t: ReturnType<typeof useT>): string {
   }
 }
 
+interface ThreadPreviewTarget {
+  path: string;
+  spaceId?: string;
+  sourceScope?: string;
+  versionId?: string;
+  page?: ArtifactPageMeta;
+  doc?: ArtifactDocMeta;
+  anchor?: PreviewAnchor;
+  verified?: boolean;
+  contextLevel?: ContextLevel;
+  departmentName?: string;
+  expiresAt?: string;
+  expired?: boolean;
+}
+
+function ClarifyTask({ task, streamKey }: { task: Task; streamKey: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const target = parseSpaceStreamKey(streamKey);
+  if (!target) return null;
+  if (!open) return (
+    <button type="button" className="rounded-full px-2 py-1 text-xs font-medium text-brand hover:bg-accent"
+      onClick={() => setOpen(true)} data-testid="thread-task-clarify">{t("Уточнить")}</button>
+  );
+  return (
+    <form className="order-last flex w-full items-center gap-2" onSubmit={(event) => {
+      event.preventDefault();
+      const text = String(new FormData(event.currentTarget).get("text") ?? "").trim();
+      if (!text) return;
+      void api()?.sendMessage(text, undefined, { ...target, mentions: [`team:follow:${task.taskId}`] });
+      setOpen(false);
+    }}>
+      <input autoFocus name="text" aria-label={t("Уточнение для {name}", { name: task.author?.name ?? task.title })}
+        placeholder={t("Уточнение для {name}", { name: task.author?.name ?? task.title })}
+        className="min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground"
+        onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }} />
+      <Button type="submit" aria-label={t("Отправить")}><ArrowUp className="size-4" /></Button>
+      <button type="button" aria-label={t("Отмена")} onClick={() => setOpen(false)}><X className="size-4" /></button>
+    </form>
+  );
+}
+
+const SpaceThreadRow = memo(function SpaceThreadRow({
+  item,
+  spaceId,
+  streamKey,
+  isViewer,
+  selfUserId,
+  effectiveOtherWatermark,
+  members,
+  references,
+  highlighted,
+  readersForSeq,
+  task,
+  approval,
+  indexStatus,
+  quotaChecking,
+  openLink,
+  openAttachment,
+  onOpenReference,
+  onOpenCitation,
+  onOpenReaders,
+  onCloseReaders,
+  onOpenArtifact,
+  onSaveArtifact,
+  onInspectBuild,
+  onCheckQuota,
+}: {
+  item: DialogItem;
+  spaceId: string;
+  streamKey: string;
+  isViewer: boolean;
+  selfUserId?: string;
+  effectiveOtherWatermark: number;
+  members?: readonly SpaceMemberView[];
+  references: ReadonlyMap<string, Reference>;
+  highlighted: boolean;
+  readersForSeq: { seq: number; loading: boolean; list: readonly ThreadReaderView[] } | null;
+  task?: Task;
+  approval?: Approval;
+  indexStatus?: IndexStatus;
+  quotaChecking: boolean;
+  openLink: (url: string) => void;
+  openAttachment: (path: string) => void;
+  onOpenReference?: (ref: Reference) => void;
+  onOpenCitation: (citation: CitationRef) => void;
+  onOpenReaders: (seq: number) => void;
+  onCloseReaders: () => void;
+  onOpenArtifact: (path: string, page?: ArtifactPageMeta, doc?: ArtifactDocMeta) => void;
+  onSaveArtifact: (path: string) => void;
+  onInspectBuild: (runId: string) => void;
+  onCheckQuota?: () => void;
+}) {
+  const { t, locale } = useI18n();
+  switch (item.kind) {
+    case "user": {
+      const member = resolveSpaceMember(members, item.author?.id);
+      const authorName = displaySpaceMemberName(members, item.author?.id, item.author?.name, t("Участник"));
+      const rLabel = roleBadge(item.author?.role ?? member?.role, t);
+      const isOwn = Boolean(selfUserId && item.author?.id === selfUserId);
+      const isRead = Boolean(item.seq && item.seq <= effectiveOtherWatermark);
+      const msgTime = formatMsgTime(item.ts, locale);
+      return (
+        <div
+          data-message-id={item.id}
+          data-search-highlighted={highlighted ? "true" : undefined}
+          className={cn(
+            "anim-rise flex items-start justify-start gap-3 rounded-2xl transition-all duration-300",
+            highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
+          )}
+          data-testid="thread-msg-user"
+          data-status={item.status}
+        >
+          <UserAvatar
+            name={authorName}
+            email={member?.email}
+            avatarUrl={member?.avatarUrl}
+            seed={item.author?.id ?? authorName}
+            size="lg"
+            className="mt-0.5"
+          />
+          <div className={cn("relative min-w-0 max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-[17px] [overflow-wrap:anywhere]", isOwn && "light:bg-secondary")}>
+            <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-medium text-foreground" data-testid="msg-author">
+                {authorName}
+              </span>
+              {rLabel ? (
+                <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="msg-author-role">
+                  {rLabel}
+                </span>
+              ) : null}
+              {msgTime ? <span className="ms-auto text-[11px] text-muted-foreground">{msgTime}</span> : null}
+              {isOwn && item.status === "sending" ? (
+                <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sending" title={t("Отправка…")}>
+                  <Clock className="h-3 w-3" />
+                </span>
+              ) : isOwn && item.status === "sent" && isRead && item.seq ? (
+                <button
+                  type="button"
+                  data-testid="msg-status-read"
+                  title={t("Просмотрено")}
+                  aria-label={t("Просмотрено")}
+                  onClick={() => onOpenReaders(item.seq!)}
+                  className="inline-flex items-center text-info transition-colors hover:text-info"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                </button>
+              ) : isOwn && item.status === "sent" ? (
+                <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sent" title={t("Отправлено")}>
+                  <Check className="h-3.5 w-3.5" />
+                </span>
+              ) : null}
+            </div>
+            <p className="leading-relaxed whitespace-pre-wrap">
+              <ReferenceText text={item.text} index={references} onOpen={onOpenReference} />
+            </p>
+            {item.attachments?.length ? <SentAttachments paths={item.attachments} onOpen={openAttachment} /> : null}
+            {item.seq && readersForSeq?.seq === item.seq ? (
+              <div
+                data-testid="readers-popover"
+                className="mt-2 rounded-xl border border-border bg-background/95 p-2 text-xs shadow-lg"
+              >
+                <div className="mb-1 flex items-center justify-between gap-2 font-medium text-muted-foreground">
+                  <span>{t("Просмотрено")}</span>
+                  <button type="button" onClick={onCloseReaders} aria-label={t("Закрыть")} className="hover:text-foreground">
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                {readersForSeq.loading ? (
+                  <p className="text-muted-foreground">{t("Загрузка…")}</p>
+                ) : readersForSeq.list.length === 0 ? (
+                  <p className="text-muted-foreground">{t("Пока никто не прочитал")}</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {readersForSeq.list.map((r) => {
+                      const rm = resolveSpaceMember(members, r.userId);
+                      return (
+                        <li key={r.userId} className="flex items-center justify-between gap-3">
+                          <span className="truncate">{rm?.name ?? r.userId}</span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground">{formatMsgTime(r.readAt, locale)}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+            {item.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
+            {item.status === "failed" && !isViewer ? (
+              <p className="mt-1 flex items-center gap-1 text-xs text-danger">
+                {t("Не отправлено.")}
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 underline"
+                  data-testid="thread-retry"
+                  onClick={() => void api()?.retryMessage(item.id, streamKey)}
+                >
+                  <RotateCw className="h-3 w-3" /> {t("Повторить")}
+                </button>
+              </p>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+    case "assistant": {
+      const isOrchestrator = !item.author?.id || item.author.id === ORCHESTRATOR_AGENT_ID;
+      return (
+        <div
+          data-message-id={item.id}
+          data-search-highlighted={highlighted ? "true" : undefined}
+          className={cn(
+            "anim-rise flex items-start gap-3 rounded-2xl transition-all duration-300",
+            highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
+          )}
+          data-testid="thread-msg-agent"
+          data-final={String(item.final)}
+        >
+          {isOrchestrator ? (
+            <OrchestratorAvatar size="lg" spin={!item.final} className="mt-0.5" />
+          ) : (
+            <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-brand">
+              {item.final ? <Bot className="h-4 w-4" /> : <SpiralMark spin className="h-4 w-4" />}
+            </span>
+          )}
+          <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card/50 px-4 py-3 text-[17px] leading-relaxed">
+            <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground light:font-semibold light:text-brand" data-testid="agent-author">
+                {item.author?.id === ORCHESTRATOR_AGENT_ID && (!item.author.name || item.author.name === ORCHESTRATOR_AGENT_ID)
+                  ? t("Оркестратор")
+                  : (item.author?.name ?? t("Агент"))}
+              </span>
+              {item.author?.agentVersion ? (
+                <span className="rounded-full bg-accent px-2 py-0.5 font-mono text-[11px]" data-testid="agent-version">
+                  v{item.author.agentVersion}
+                </span>
+              ) : null}
+              {item.ts ? <span className="ms-auto text-[11px]">{formatMsgTime(item.ts, locale)}</span> : null}
+            </div>
+            <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
+            <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
+          </div>
+        </div>
+      );
+    }
+    case "tool":
+      if (item.artifact && item.outcome === "ok") {
+        const path = item.artifact.path;
+        const page = item.artifact.page;
+        const doc = item.artifact.doc;
+        return (
+          <ArtifactCard
+            title={item.artifact.title}
+            mediaType={item.artifact.mediaType}
+            path={path}
+            page={page}
+            doc={doc}
+            indexStatus={indexStatus}
+            onOpen={() => onOpenArtifact(path, page, doc)}
+            onSave={() => onSaveArtifact(path)}
+          />
+        );
+      }
+      return null;
+    case "page_progress":
+      return <PageProgressCard item={item} onInspect={() => onInspectBuild(item.runId)} spaceId={spaceId} className="ms-11" />;
+    case "quota_exceeded":
+      return (
+        <QuotaExceededCard
+          quota={item.quota}
+          onCheckStatus={onCheckQuota}
+          checking={quotaChecking}
+          className="ms-11"
+        />
+      );
+    case "task": {
+      if (!task) return null;
+      const done = FINAL.has(task.status);
+      if (task.kind === "agent_run" && !done) {
+        const title = displayThreadTaskTitle(task.title, members, t);
+        return (
+          <div id={"thread-run-" + task.taskId} tabIndex={-1} className="ms-11 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground focus:outline-2 focus:outline-brand" data-testid="thread-task" data-status={task.status}>
+            <SpiralMark spin={task.status === "running"} className="size-4 shrink-0 text-brand" />
+            {task.author?.kind === "agent" && <div className="min-w-0 flex-1">
+              <p className="truncate font-medium text-foreground">{task.author.id === ORCHESTRATOR_AGENT_ID ? t("Оркестратор") : task.author.name || task.author.id}</p>
+              <p className="truncate text-xs" title={title}>{title}</p>
+            </div>}
+            <span role="status">{taskStatusLabel(task.status, t)}</span>
+            {!isViewer && selfUserId && task.initiatedBy === selfUserId && task.author?.kind === "agent" &&
+              task.author.id !== ORCHESTRATOR_AGENT_ID && <ClarifyTask task={task} streamKey={streamKey} />}
+            {!isViewer && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs hover:bg-accent hover:text-foreground"
+                data-testid="thread-task-cancel"
+                title={title}
+                aria-label={`${t("Остановить")} — ${task.author?.name ?? title}`}
+                onClick={() => void api()?.cancelTask(task.taskId)}
+              >
+                <Square className="size-3" /> {t("Остановить")}
+              </button>
+            )}
+          </div>
+        );
+      }
+      return (
+        <div className="chat-card anim-rise ms-11 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="thread-task" data-status={task.status}>
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
+            {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-medium">{displayThreadTaskTitle(task.title, members, t)}</p>
+            <p className="text-xs text-muted-foreground">{taskStatusLabel(task.status, t)}</p>
+          </div>
+          {!done && !isViewer ? (
+            <Button variant="outline" className="ms-auto" data-testid="thread-task-cancel" onClick={() => void api()?.cancelTask(task.taskId)}>
+              <Square className="h-3 w-3" /> {t("Остановить")}
+            </Button>
+          ) : null}
+        </div>
+      );
+    }
+    case "approval": {
+      if (!approval) return null;
+      return (
+        <div
+          className={cn(
+            "chat-card anim-rise ms-11 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
+            approval.outcome === undefined ? "border-foreground/40 bg-foreground/[0.06]" : "border-border bg-card",
+          )}
+          data-testid="thread-approval"
+          data-outcome={approval.outcome ?? "pending"}
+        >
+          <ShieldCheck className={cn("h-4 w-4 shrink-0", approval.outcome === undefined ? "text-brand" : "text-muted-foreground")} />
+          <span>
+            {t("Нужно согласование:")} <span className="font-mono">{approval.tool}</span>
+          </span>
+          {approval.outcome === undefined ? (
+            !isViewer ? (
+              <Button className="ms-auto" data-testid="thread-approval-open" onClick={() => void api()?.openApproval(approval.requestId)}>
+                {t("Рассмотреть")}
+              </Button>
+            ) : (
+              <span className="ms-auto text-xs text-muted-foreground">{t("Ожидает решения")}</span>
+            )
+          ) : (
+            <span className="ms-auto text-muted-foreground">
+              {t({ approved: "разрешено", rejected: "отклонено", withdrawn: "снято", expired: "истекло" }[approval.outcome])}
+            </span>
+          )}
+        </div>
+      );
+    }
+    case "notification":
+      return null;
+  }
+});
+
+const SpaceThreadComposer = memo(function SpaceThreadComposer({
+  spaceId,
+  spaceTitle,
+  threadId,
+  threadTitle,
+  threadTitleText,
+  streamKey,
+  selfUserId,
+  online,
+  canAttach,
+  dragging,
+  spaces,
+  agents,
+  references,
+  threadAttachments,
+  fileMsg,
+  indexStatusByKey,
+  contextsRefreshNonce,
+  quotaBlockedBy,
+  quotaChecking,
+  draftInsert,
+  onCheckQuota,
+  onSetFileMsg,
+  onRemoveAttachment,
+  onAttachDroppedFiles,
+  onSent,
+  onOpenContextsTab,
+  onContextsChanged,
+  onOpenContextFile,
+}: {
+  spaceId: string;
+  spaceTitle?: string;
+  threadId: string;
+  threadTitle: ReactNode;
+  threadTitleText?: string;
+  streamKey: string;
+  selfUserId?: string;
+  online: boolean;
+  canAttach: boolean;
+  dragging: boolean;
+  spaces?: readonly SpaceSummary[];
+  agents: readonly SpaceAgentView[];
+  references: ReadonlyMap<string, Reference>;
+  threadAttachments: readonly AttachmentEvent[];
+  fileMsg: string | null;
+  indexStatusByKey?: Readonly<Record<string, IndexStatus>>;
+  contextsRefreshNonce: number;
+  quotaBlockedBy: QuotaExceededDetail | null;
+  quotaChecking: boolean;
+  draftInsert: { readonly docPath: string; readonly nonce: number } | null;
+  onCheckQuota?: () => void;
+  onSetFileMsg: (msg: string | null) => void;
+  onRemoveAttachment: (id: string) => void;
+  onAttachDroppedFiles: (files: readonly File[]) => Promise<void> | void;
+  onSent: (streamKey: string) => void;
+  onOpenContextsTab?: (contextId?: string) => void;
+  onContextsChanged?: () => void;
+  onOpenContextFile: (target: ThreadPreviewTarget) => void;
+}) {
+  const t = useT();
+  const uploading = threadAttachments.some((a) => a.state === "uploading");
+  const ready = threadAttachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
+  const [drafts, setDrafts] = useState<Record<string, { text: string; refs?: DraftReference[]; targets: TargetAgent[] }>>({});
+  const { text = "", refs = [], targets = [] } = drafts[streamKey] ?? {};
+  const targetAgent = targets[0] ?? null;
+  const autoTeam = Boolean(targetAgent?.autoTeam);
+  const [teamOpen, setTeamOpen] = useState(false);
+  const setText = (value: string, caret = value.length, added?: DraftReference) => {
+    const next = editReferences(text, value, refs, caret);
+    setDrafts((prev) => ({ ...prev, [streamKey]: { text: value, targets, refs: added ? [...next, added] : next } }));
+  };
+  const selectTeam = (next: TargetAgent[]) => setDrafts((prev) => ({ ...prev, [streamKey]: { text, refs, targets: next } }));
+  const setTargetAgent = (agent: TargetAgent | null) => {
+    selectTeam(agent ? [agent] : []);
+    setTeamOpen(false);
+  };
+  const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
+  const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
+  const lastInsertNonceRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const pos = pendingCaret.current;
+    if (pos === null) return;
+    pendingCaret.current = null;
+    inputRef.current?.focus();
+    inputRef.current?.setSelectionRange(pos, pos);
+  }, [text]);
+
+  const ctrlDownRef = useRef(false);
+  const ctrlComboUsedRef = useRef(false);
+  const ctrlHoldTriggeredRef = useRef(false);
+  const ctrlHoldTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const clearCtrlHoldTimer = useCallback(() => {
+    if (ctrlHoldTimerRef.current !== undefined) {
+      clearTimeout(ctrlHoldTimerRef.current);
+      ctrlHoldTimerRef.current = undefined;
+    }
+  }, []);
+
+  const resetCtrlState = useCallback(() => {
+    clearCtrlHoldTimer();
+    ctrlDownRef.current = false;
+    ctrlComboUsedRef.current = false;
+    ctrlHoldTriggeredRef.current = false;
+  }, [clearCtrlHoldTimer]);
+
+  useEffect(() => {
+    clearCtrlHoldTimer();
+    ctrlDownRef.current = false;
+    ctrlComboUsedRef.current = false;
+    ctrlHoldTriggeredRef.current = false;
+    setCtrlPickerOpen(false);
+    setCtrlPickerIndex(0);
+    setTeamOpen(false);
+  }, [clearCtrlHoldTimer, spaceId, threadId]);
+
+  useEffect(() => {
+    window.addEventListener("blur", resetCtrlState);
+    return () => {
+      window.removeEventListener("blur", resetCtrlState);
+      resetCtrlState();
+    };
+  }, [resetCtrlState]);
+
+  useEffect(() => {
+    if (!draftInsert || lastInsertNonceRef.current === draftInsert.nonce) return;
+    lastInsertNonceRef.current = draftInsert.nonce;
+    const prompt = t("Доработай документ {path}: ", { path: draftInsert.docPath });
+    setDrafts((prev) => {
+      const curr = prev[streamKey] ?? { text: "", targets: [] };
+      const nextText = curr.text.includes(draftInsert.docPath) ? curr.text : `${curr.text ? `${curr.text}\n` : ""}${prompt}`;
+      return { ...prev, [streamKey]: { ...curr, text: nextText } };
+    });
+    inputRef.current?.focus();
+  }, [draftInsert, streamKey, t]);
+
+  const activeAgents = agents.filter((a) => a.status === "active");
+  const activeIds = new Set(activeAgents.map((a) => a.agentId));
+  const message = encodeReferences(text, refs);
+  const explicit = new Set<string>();
+  for (const match of message.matchAll(/(?:^|\s)@([a-zA-Z0-9_.:-]+)/g)) {
+    const id = match[1]?.replace(/[.:]+$/, "");
+    if (!id) continue;
+    if (activeIds.has(id) || id === ORCHESTRATOR_AGENT_ID) explicit.add(`agent:${id}`);
+    else if (id.startsWith("user:")) explicit.add(id);
+  }
+  const selected = new Set(targets.map((agent) => agent.id));
+  const control = !ready.length && /^\/(quiet|participate)$/i.test(message.trim());
+  const mentions = new Set(control ? [] : [...targets.map((a) => `agent:${a.id}`), ...explicit]);
+  if (autoTeam && !control) mentions.add("team:auto");
+  const recipients = [...mentions].filter((id) => id.startsWith("agent:"));
+  const isAgentMode = recipients.length > 0;
+  const teamError = autoTeam && recipients.length > 1 ? t("Уберите упоминания агентов или выберите команду вручную.")
+    : mentions.size > 20 ? t("В одном сообщении допускается до 20 упоминаний.")
+    : targets.some(a => !a.isOrchestrator && !activeIds.has(a.id)) ? t("Агент больше недоступен. Обновите выбор.") : null;
+  const pickerOptions: CtrlPickerOption[] = [
+    { id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), subtitle: t("Общий агент треда"), isOrchestrator: true },
+    ...activeAgents.map((a) => ({ id: a.agentId, title: a.title, subtitle: `@${a.agentId}` })),
+    ...(targetAgent !== null ? [{ id: null, title: t("Обычное сообщение"), subtitle: t("Коллегам в треде") }] : []),
+  ];
+
+  const selectCtrlOption = (opt: CtrlPickerOption) => {
+    if (opt.id === null) {
+      setTargetAgent(null);
+    } else {
+      setTargetAgent({ id: opt.id, title: opt.title, ...(opt.isOrchestrator ? { isOrchestrator: true } : {}) });
+    }
+    setCtrlPickerOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const picker = useReferencePicker(references, text, spaceId, threadId, (start, endPos, label, token) => {
+    const next = text.slice(0, start) + label + " " + text.slice(endPos);
+    const caret = start + label.length + 1;
+    setText(next, caret, token ? { start, end: caret - 1, token } : undefined);
+    pendingCaret.current = caret;
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (uploading || Boolean(quotaBlockedBy)) return;
+    const v = message.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
+    if (!v) return;
+    if (teamError || (isAgentMode && !online)) return;
+    const foundMentions = [...mentions];
+    picker.update(null);
+    setTeamOpen(false);
+    // Keep the existing Ctrl single-agent conversation. A team is chosen for one request.
+    setDrafts((prev) => ({ ...prev, [streamKey]: { text: "", targets: autoTeam || recipients.length > 1 ? [] : targets } }));
+    void api()?.sendMessage(
+      v,
+      ready.length > 0 ? ready : undefined,
+      foundMentions.length > 0 ? { spaceId, threadId, mentions: foundMentions } : { spaceId, threadId },
+    );
+    if (threadAttachments.length > 0) onSent(streamKey);
+  };
+
+  return (
+    <form
+      onSubmit={submit}
+      className="chat-composer relative mx-auto w-full max-w-chat px-6 pb-5 pt-2"
+      data-testid="thread-composer"
+    >
+      <ContextBar
+        spaceId={spaceId}
+        spaceTitle={spaceTitle}
+        threadId={threadId}
+        threadTitle={threadTitleText ?? (typeof threadTitle === "string" ? threadTitle : undefined)}
+        selfUserId={selfUserId}
+        online={online}
+        canAttach={true}
+        spaces={spaces}
+        refreshNonce={contextsRefreshNonce}
+        onOpenContextsTab={onOpenContextsTab}
+        onAttached={onContextsChanged}
+        onOpenFile={(req) =>
+          onOpenContextFile({
+            path: req.path,
+            spaceId: req.spaceId ?? spaceId,
+            ...(req.sourceScope && req.sourceScope !== `shared:${spaceId}` ? { sourceScope: req.sourceScope } : {}),
+            ...(req.versionId ? { versionId: req.versionId } : {}),
+            ...(req.verified !== undefined ? { verified: req.verified } : {}),
+            ...(req.contextLevel ? { contextLevel: req.contextLevel } : {}),
+            ...(req.departmentName ? { departmentName: req.departmentName } : {}),
+            ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
+            ...(req.expired !== undefined ? { expired: req.expired } : {}),
+          })
+        }
+      />
+      {ctrlPickerOpen ? (
+        <div
+          data-testid="ctrl-agent-picker"
+          role="listbox"
+          aria-label={t("Выбор агента")}
+          className="mb-2 max-h-60 overflow-y-auto rounded-2xl border border-sky-400/50 bg-card p-1.5 shadow-lg"
+        >
+          {pickerOptions.map((opt, idx) => (
+            <button
+              key={opt.id ?? "clear"}
+              type="button"
+              role="option"
+              aria-selected={idx === ctrlPickerIndex}
+              data-testid="ctrl-agent-option"
+              data-agent-id={opt.id ?? "none"}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                selectCtrlOption(opt);
+              }}
+              className={cn(
+                "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-start text-sm transition-colors",
+                idx === ctrlPickerIndex ? "bg-sky-500/15 text-foreground" : "hover:bg-accent",
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                {opt.isOrchestrator ? (
+                  <OrchestratorAvatar size="xs" />
+                ) : (
+                  <Bot className={cn("h-3.5 w-3.5 shrink-0", opt.id === null ? "text-muted-foreground" : "text-info")} />
+                )}
+                <span className="truncate font-medium">{opt.title}</span>
+              </span>
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">{opt.subtitle}</span>
+            </button>
+          ))}
+        </div>
+      ) : picker.menu}
+      {teamOpen && (
+        <section aria-label={t("Команда агентов")} data-testid="team-picker" className="mb-2 max-h-[37vh] overflow-y-auto rounded-2xl border border-border bg-card p-3 shadow-sm"
+          onKeyDown={(e) => { if (e.key === "Escape") { setTeamOpen(false); inputRef.current?.focus(); } }}>
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <strong className="text-sm">{t("Команда агентов")}</strong>
+            <button type="button" className="rounded-lg px-3 py-1 text-sm font-medium text-brand hover:bg-accent"
+              onClick={() => { setTeamOpen(false); inputRef.current?.focus(); }}>{t("Готово")}</button>
+          </div>
+          <button type="button" data-testid="team-auto" aria-pressed={autoTeam}
+            className="flex w-full items-center gap-3 rounded-xl bg-brand/5 px-3 py-2 text-start hover:bg-brand/10"
+            onClick={() => {
+              setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), isOrchestrator: true, autoTeam: true });
+              inputRef.current?.focus();
+            }}>
+            <OrchestratorAvatar size="xs" />
+            <span><strong className="block text-sm">{t("Поручить оркестратору")}</strong>
+              <span className="block text-xs text-muted-foreground">{t("Выберет до четырёх специалистов, раздаст задачи и соберёт итог.")}</span>
+            </span>
+          </button>
+          <p className="px-2 pt-3 pb-1 text-xs text-muted-foreground">{t("Или выберите агентов. Каждый получит запрос и вложения.")}</p>
+          <div className="grid max-h-36 gap-1 overflow-y-auto sm:grid-cols-2">
+            {activeAgents.filter((a) => a.agentId !== ORCHESTRATOR_AGENT_ID).map(({ agentId, title }) => (
+              <label key={agentId} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-accent has-checked:bg-brand/10">
+                <input type="checkbox" className="size-4 shrink-0 accent-brand" data-agent-id={agentId} checked={selected.has(agentId)}
+                  onChange={(e) => selectTeam(e.target.checked
+                    ? [...targets.filter(a => !a.isOrchestrator), { id: agentId, title }]
+                    : targets.filter(a => a.id !== agentId))} />
+                <span className="truncate">{title}</span>
+              </label>
+            ))}
+          </div>
+          <p className="mt-2 border-t border-border px-2 pt-2 text-xs text-muted-foreground">{t("Оркестратор может сам вступить в разговор. Отправьте /quiet для тишины или /participate для возобновления.")}</p>
+        </section>
+      )}
+      {targets.length > 0 && (
+        <div className="mb-2 flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto" data-testid="agent-target-badge">
+          {targets.map((target) => (
+            <span key={target.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-1 text-xs text-info">
+              {target.isOrchestrator ? <OrchestratorAvatar size="xs" /> : <Bot className="size-3.5" />}
+              <span className="truncate">{targets.length === 1 && !autoTeam && t("Для агента:")} <strong>{target.autoTeam ? t("Поручить оркестратору") : target.title}</strong></span>
+              <button type="button" data-testid="agent-target-clear" aria-label={t("Убрать {name}", { name: target.title })}
+                onClick={() => { selectTeam(targets.filter(a => a.id !== target.id)); inputRef.current?.focus(); }}
+                className="rounded-full p-0.5 hover:bg-sky-400/20"><X className="size-3" /></button>
+            </span>
+          ))}
+        </div>
+      )}
+      {teamError ? <p className="mb-2 text-xs text-danger" role="alert">{teamError}</p> : recipients.length > 1 && (
+        <p className="mb-2 text-xs text-muted-foreground" data-testid="team-count">{t("Параллельных запусков: {n}", { n: recipients.length })}</p>
+      )}
+      {quotaBlockedBy && onCheckQuota ? (
+        <QuotaLockBanner quota={quotaBlockedBy} onCheckStatus={onCheckQuota} checking={quotaChecking} />
+      ) : null}
+      {fileMsg ? (
+        <p className="mb-2 text-xs text-danger" data-testid="thread-file-msg">
+          {fileMsg}
+        </p>
+      ) : null}
+      {threadAttachments.length > 0 ? (
+        <div className="mb-2 flex flex-wrap gap-1.5" data-testid="thread-attachments">
+          {threadAttachments.map((a) => (
+            <AttachmentChip
+              key={a.id}
+              a={a}
+              indexStatus={a.path ? indexStatusByKey?.[contextIndexKey(a.path, spaceId)] : undefined}
+              onRemove={() => onRemoveAttachment(a.id)}
+            />
+          ))}
+        </div>
+      ) : null}
+      <div
+        data-testid="thread-composer-box"
+        data-agent-mode={isAgentMode ? "true" : "false"}
+        data-target-agent={targetAgent?.id ?? ""}
+        className={cn(
+          "chat-input-box flex items-end gap-2 rounded-3xl border bg-secondary px-3 py-2 transition-all duration-300",
+          isAgentMode ? "agent-composer-glow border-sky-400/75" : "border-input",
+          dragging && "ring-2 ring-foreground/50",
+        )}
+      >
+        <button
+          type="button"
+          disabled={!online || threadAttachments.length >= 10}
+          onClick={() => {
+            onSetFileMsg(null);
+            void api()
+              ?.attachFiles({ spaceId, streamKey, originThreadId: threadId })
+              ?.catch(() => onSetFileMsg(t("Не удалось выбрать файл.")));
+          }}
+          data-testid="thread-attach"
+          title={t("Приложить файл")}
+          aria-label={t("Приложить файл")}
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+        >
+          <Paperclip className="h-4 w-4" />
+        </button>
+        <button type="button" data-testid="team-trigger" aria-label={t("Команда агентов")} title={t("Команда агентов")}
+          onClick={() => { setCtrlPickerOpen(false); picker.update(null); setTeamOpen((open) => !open); }}
+          aria-expanded={teamOpen} className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-brand/10 aria-expanded:text-brand">
+          <UsersRound className="size-[18px]" />
+        </button>
+        <EmojiPicker input={inputRef} onInsert={(value, caret) => { setText(value, caret); picker.update(null); }} />
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={text}
+          onChange={(e) => {
+            setTeamOpen(false);
+            setText(e.target.value, e.target.selectionStart);
+            picker.update(e.target.selectionStart);
+          }}
+          onClick={() => picker.update(null)}
+          onPaste={(e) => {
+            if (!canAttach) return;
+            const list = extractTransferFiles(e.clipboardData);
+            if (list.length === 0) return;
+            e.preventDefault();
+            void onAttachDroppedFiles(list);
+          }}
+          onBlur={() => { resetCtrlState(); picker.update(null); }}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "k" || e.code === "KeyK")) {
+              resetCtrlState();
+              setCtrlPickerOpen(false);
+              return;
+            }
+            if (e.key === "Control") {
+              if (e.repeat || ctrlDownRef.current) return;
+              ctrlDownRef.current = true;
+              ctrlComboUsedRef.current = false;
+              ctrlHoldTriggeredRef.current = false;
+              clearCtrlHoldTimer();
+              ctrlHoldTimerRef.current = setTimeout(() => {
+                ctrlHoldTimerRef.current = undefined;
+                if (ctrlDownRef.current && !ctrlComboUsedRef.current) {
+                  ctrlHoldTriggeredRef.current = true;
+                  setTeamOpen(false);
+                  setCtrlPickerOpen(true);
+                  setCtrlPickerIndex(0);
+                }
+              }, CTRL_HOLD_MS);
+              return;
+            }
+            if (ctrlDownRef.current || e.ctrlKey) {
+              ctrlComboUsedRef.current = true;
+              clearCtrlHoldTimer();
+            }
+            if (ctrlPickerOpen) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setCtrlPickerIndex((prev) => (prev + 1) % pickerOptions.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setCtrlPickerIndex((prev) => (prev - 1 + pickerOptions.length) % pickerOptions.length);
+                return;
+              }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                const chosen = pickerOptions[ctrlPickerIndex];
+                if (chosen) selectCtrlOption(chosen);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setCtrlPickerOpen(false);
+                return;
+              }
+            }
+            if (e.nativeEvent.isComposing || picker.keyDown(e)) return;
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              submit(e);
+            }
+          }}
+          onKeyUp={(e) => {
+            if (e.key === "Control") {
+              clearCtrlHoldTimer();
+              if (ctrlDownRef.current && !ctrlComboUsedRef.current && !ctrlHoldTriggeredRef.current) {
+                if (ctrlPickerOpen) {
+                  setCtrlPickerOpen(false);
+                } else if (targetAgent !== null) {
+                  setTargetAgent(null);
+                } else {
+                  setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), isOrchestrator: true });
+                }
+              }
+              ctrlDownRef.current = false;
+              ctrlComboUsedRef.current = false;
+              ctrlHoldTriggeredRef.current = false;
+            }
+          }}
+          placeholder={
+            autoTeam ? t("Какой результат должна получить команда?") : targets.length > 1 ? t("Общий запрос выбранным агентам…") : targetAgent !== null
+              ? t("Сообщение для агента {name} (Ctrl — обычное сообщение)…", { name: targetAgent.title })
+              : t("Сообщение… @ участник или агент, # тред или пространство, Ctrl для агента")
+          }
+          data-testid="thread-input"
+          className="field-sizing-content max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[17px] leading-6 outline-none placeholder:text-muted-foreground"
+        />
+        <Button
+          type="submit"
+          disabled={Boolean(teamError || quotaBlockedBy) || (isAgentMode && !online) || uploading || (!text.trim() && ready.length === 0)}
+          data-testid="thread-send"
+          aria-label={t("Отправить")}
+          className="h-9 w-9 shrink-0 rounded-full p-0"
+        >
+          <ArrowUp className="h-4 w-4" />
+        </Button>
+      </div>
+    </form>
+  );
+});
+
 /** Multi-user space thread feed, @agent mentions, and role restrictions for viewer. */
 export function SpaceThreadView({
   spaceId,
@@ -134,7 +981,7 @@ export function SpaceThreadView({
   threads,
   onOpenReference,
   agents,
-  dialog,
+  dialog: dialogProp,
   attachments,
   online,
   focusTarget,
@@ -168,7 +1015,7 @@ export function SpaceThreadView({
   threads?: readonly ThreadSummary[];
   onOpenReference?: (ref: Reference) => void;
   agents: readonly SpaceAgentView[];
-  dialog: DialogState;
+  dialog?: DialogState;
   attachments: readonly AttachmentEvent[];
   online: boolean;
   focusTarget?: MessageFocusTarget | null;
@@ -185,8 +1032,10 @@ export function SpaceThreadView({
   quotaChecking?: boolean;
   onCheckQuota?: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const streamKey = spaceStreamKey(spaceId, threadId);
+  const storeDialog = useDialogStream(streamKey);
+  const dialog = dialogProp ?? storeDialog;
   const isViewer = spaceRole === "viewer";
   // The reply is the outcome of a thread run. Keep its bookkeeping out of the conversation,
   // including when a snapshot appends old tasks after all the messages.
@@ -195,42 +1044,24 @@ export function SpaceThreadView({
     const task = dialog.tasks[item.id];
     return task && !(task.kind === "agent_run" && task.status === "completed");
   }), [dialog.items, dialog.tasks]);
-  const threadAttachments = attachments.filter((a) => a.streamKey === streamKey);
-  const uploading = threadAttachments.some((a) => a.state === "uploading");
-  const ready = threadAttachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
+  const feedEntries = useMemo(() => groupDialogItems(feedItems), [feedItems]);
+  const threadAttachments = useMemo(() => attachments.filter((a) => a.streamKey === streamKey), [attachments, streamKey]);
 
-  // Both navigation modes switch threads in place. Keep the draft and its recipient together.
-  const [drafts, setDrafts] = useState<Record<string, { text: string; refs?: DraftReference[]; targetAgent: TargetAgent | null }>>({});
-  const { text = "", refs = [], targetAgent = null } = drafts[streamKey] ?? {};
-  const setText = (value: string, caret = value.length, added?: DraftReference) => {
-    const next = editReferences(text, value, refs, caret);
-    setDrafts((prev) => ({ ...prev, [streamKey]: { text: value, targetAgent, refs: added ? [...next, added] : next } }));
-  };
-  const setTargetAgent = (agent: TargetAgent | null) => setDrafts((prev) => ({ ...prev, [streamKey]: { text, refs, targetAgent: agent } }));
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [dbCitationNotice, setDbCitationNotice] = useState<CitationRef | null>(null);
-  const [ctrlPickerOpen, setCtrlPickerOpen] = useState(false);
-  const [ctrlPickerIndex, setCtrlPickerIndex] = useState(0);
-  const [previewTarget, setPreviewTarget] = useState<{
-    path: string;
-    spaceId?: string;
-    sourceScope?: string;
-    versionId?: string;
-    page?: ArtifactPageMeta;
-    doc?: ArtifactDocMeta;
-    anchor?: PreviewAnchor;
-    verified?: boolean;
-    contextLevel?: ContextLevel;
-    departmentName?: string;
-    expiresAt?: string;
-    expired?: boolean;
-  } | null>(null);
+  const [telegram, setTelegram] = useState<CitationRef | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<ThreadPreviewTarget | null>(null);
+  useEffect(() => { setTelegram(null); }, [previewTarget, spaceId, threadId]);
+  const [draftInsert, setDraftInsert] = useState<{ readonly docPath: string; readonly nonce: number } | null>(null);
+  const draftInsertSeqRef = useRef(0);
   const lastReviseNonceRef = useRef<number | null>(null);
   const build = usePageBuildPreview(dialog.items);
-  const inspectBuild = (runId: string) => {
+  const buildOpenRef = useRef(build.open);
+  buildOpenRef.current = build.open;
+  const inspectBuild = useCallback((runId: string) => {
     setPreviewTarget(null);
-    build.open(runId);
-  };
+    buildOpenRef.current(runId);
+  }, []);
   const [initialReadFloor, setInitialReadFloor] = useState<number | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [belowUnread, setBelowUnread] = useState(0);
@@ -239,6 +1070,10 @@ export function SpaceThreadView({
   const historyNonceRef = useRef(0);
   const fetchedFocusNonceRef = useRef<number | null>(null);
   const files = useSpaceFileActions(setFileMsg, spaceId);
+  const filesOpenRef = useRef(files.open);
+  filesOpenRef.current = files.open;
+  const filesSaveRef = useRef(files.save);
+  filesSaveRef.current = files.save;
   const canAttach = !isViewer && online;
   const { dragging, dropHandlers, attachDroppedFiles, resetDragging } = useFileDrop({
     enabled: canAttach,
@@ -246,15 +1081,31 @@ export function SpaceThreadView({
     onError: setFileMsg,
     t,
   });
-  const openAttachment = (path: string) =>
-    isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) || isImagePath(path) || isTabularPath(path)
-      ? setPreviewTarget({ path })
-      : files.open(path);
+  const openAttachment = useCallback(
+    (path: string) =>
+      isTextPreviewablePath(path) || isDocxPath(path) || isPdfPath(path) || isImagePath(path) || isTabularPath(path)
+        ? setPreviewTarget({ path })
+        : filesOpenRef.current(path),
+    [],
+  );
+  const handleOpenArtifact = useCallback((path: string, page?: ArtifactPageMeta, doc?: ArtifactDocMeta) => {
+    setPreviewTarget({ path, page, doc });
+  }, []);
+  const handleSaveArtifact = useCallback((path: string) => {
+    filesSaveRef.current(path);
+  }, []);
+  const handleCloseReaders = useCallback(() => setReadersState(null), []);
   useEffect(() => {
     setDbCitationNotice(null);
   }, [spaceId, threadId]);
   const handleOpenCitation = useCallback(
     (c: CitationRef) => {
+      if (c.sourceId.startsWith("external_chat/")) {
+        setPreviewTarget(null);
+        setTelegram(c);
+        return;
+      }
+      setTelegram(null);
       if (c.anchor.kind === "message") {
         onNavigateCitation?.(c);
         return;
@@ -288,19 +1139,6 @@ export function SpaceThreadView({
   );
   const end = useRef<HTMLDivElement>(null);
   const dividerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const pendingCaret = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const pos = pendingCaret.current;
-    if (pos === null) return;
-    pendingCaret.current = null;
-    inputRef.current?.focus();
-    inputRef.current?.setSelectionRange(pos, pos);
-  }, [text]);
-  const ctrlDownRef = useRef(false);
-  const ctrlComboUsedRef = useRef(false);
-  const ctrlHoldTriggeredRef = useRef(false);
-  const ctrlHoldTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const isNearBottomRef = useRef(true);
   const didInitialScrollRef = useRef(false);
   const prevLenRef = useRef(0);
@@ -336,45 +1174,69 @@ export function SpaceThreadView({
   flushMarkReadRef.current = flushMarkRead;
 
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
-  const openLink = (url: string) => void api()?.openLink(url);
+  const openLink = useCallback((url: string) => void api()?.openLink(url), []);
+  const firstUnreadTarget = useMemo(
+    () =>
+      initialReadFloor !== null
+        ? dialog.items.find(
+            (x) => (x.kind === "user" || x.kind === "assistant") && x.seq !== undefined && x.seq > initialReadFloor,
+          )
+        : undefined,
+    [dialog.items, initialReadFloor],
+  );
+  const feedEntryKeys = useMemo(
+    () => feedEntries.map((e) => (e.kind === "tool-group" ? `tg-${e.id}` : `${e.item.kind}-${e.item.id}`)),
+    [feedEntries],
+  );
+  const focusIndex = useMemo(() => {
+    if (historical || !focusTarget) return null;
+    const idx = feedEntries.findIndex(
+      (e) => e.kind === "item" && (e.item.kind === "user" || e.item.kind === "assistant") && e.item.id === focusTarget.messageId,
+    );
+    return idx >= 0 ? idx : null;
+  }, [feedEntries, focusTarget, historical]);
+  const initialUnreadIndex = useMemo(() => {
+    if (!firstUnreadTarget) return null;
+    const idx = feedEntries.findIndex((e) => e.kind === "item" && e.item === firstUnreadTarget);
+    return idx >= 0 ? idx : null;
+  }, [feedEntries, firstUnreadTarget]);
+  const virtual = useVirtualFeed({
+    scrollerRef: scroller,
+    itemKeys: feedEntryKeys,
+    focusIndex,
+    focusNonce: focusTarget?.nonce,
+    initialAnchorIndex: initialUnreadIndex,
+    resetKey: streamKey,
+  });
+  const visibleFeedEntries = virtual.virtualized ? feedEntries.slice(virtual.startIndex, virtual.endIndex) : feedEntries;
   const { highlightedMessageId, hasActiveFocus } = useMessageFocus(
     scroller,
     historical ? null : focusTarget,
-    dialog.items.length,
+    `${dialog.items.length}:${virtual.startIndex}:${virtual.endIndex}`,
     lenis,
   );
 
-  const openReadersPopover = (seq: number) => {
-    if (readersState?.seq === seq) {
-      setReadersState(null);
-      return;
-    }
-    setReadersState({ seq, loading: true, list: [] });
-    void api()
-      ?.listThreadReaders?.({ spaceId, threadId, seq })
-      .then((res) => {
-        setReadersState((curr) =>
-          curr?.seq === seq ? { seq, loading: false, list: res?.ok ? res.value : [] } : curr,
-        );
+  const openReadersPopover = useCallback(
+    (seq: number) => {
+      let shouldFetch = false;
+      setReadersState((curr) => {
+        if (curr?.seq === seq) return null;
+        shouldFetch = true;
+        return { seq, loading: true, list: [] };
       });
-  };
-
-  const clearCtrlHoldTimer = useCallback(() => {
-    if (ctrlHoldTimerRef.current !== undefined) {
-      clearTimeout(ctrlHoldTimerRef.current);
-      ctrlHoldTimerRef.current = undefined;
-    }
-  }, []);
-
-  const resetCtrlState = useCallback(() => {
-    clearCtrlHoldTimer();
-    ctrlDownRef.current = false;
-    ctrlComboUsedRef.current = false;
-    ctrlHoldTriggeredRef.current = false;
-  }, [clearCtrlHoldTimer]);
+      if (!shouldFetch) return;
+      void api()
+        ?.listThreadReaders?.({ spaceId, threadId, seq })
+        .then((res) => {
+          setReadersState((curr) =>
+            curr?.seq === seq ? { seq, loading: false, list: res?.ok ? res.value : [] } : curr,
+          );
+        });
+    },
+    [spaceId, threadId],
+  );
 
   useEffect(() => {
-    clearCtrlHoldTimer();
     if (markTimerRef.current !== undefined) {
       clearTimeout(markTimerRef.current);
       markTimerRef.current = undefined;
@@ -392,11 +1254,6 @@ export function SpaceThreadView({
     setBelowUnread(0);
     setInitialReadFloor(null);
     setReadersState(null);
-    ctrlDownRef.current = false;
-    ctrlComboUsedRef.current = false;
-    ctrlHoldTriggeredRef.current = false;
-    setCtrlPickerOpen(false);
-    setCtrlPickerIndex(0);
     setPreviewTarget(null);
     setFileMsg(null);
     setHistorical(null);
@@ -549,57 +1406,14 @@ export function SpaceThreadView({
     };
   }, [effectiveLastRead, flushMarkRead, isNearBottom, online, scroller, targetReadSeq]);
 
-  useEffect(() => {
-    window.addEventListener("blur", resetCtrlState);
-    return () => {
-      window.removeEventListener("blur", resetCtrlState);
-      resetCtrlState();
-    };
-  }, [resetCtrlState]);
-
-  const activeAgents = agents.filter((a) => a.status === "active");
-  const activeIds = new Set(activeAgents.map((a) => a.agentId));
-  const message = encodeReferences(text, refs);
-  const hasExplicitAgentMention = Array.from(message.matchAll(/(?:^|\s)@([a-zA-Z0-9_.:-]+)/g)).some((m) =>
-    Boolean(m[1] && (activeIds.has(m[1]) || m[1] === ORCHESTRATOR_AGENT_ID)),
-  );
-  const isAgentMode = targetAgent !== null || hasExplicitAgentMention;
-  const pickerOptions: CtrlPickerOption[] = [
-    { id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), subtitle: t("Общий агент треда"), isOrchestrator: true },
-    ...activeAgents.map((a) => ({ id: a.agentId, title: a.title, subtitle: `@${a.agentId}` })),
-    ...(targetAgent !== null ? [{ id: null, title: t("Обычное сообщение"), subtitle: t("Коллегам в треде") }] : []),
-  ];
-
-  const selectCtrlOption = (opt: CtrlPickerOption) => {
-    if (opt.id === null) {
-      setTargetAgent(null);
-    } else {
-      setTargetAgent({ id: opt.id, title: opt.title, ...(opt.isOrchestrator ? { isOrchestrator: true } : {}) });
-    }
-    setCtrlPickerOpen(false);
-    inputRef.current?.focus();
-  };
-
   const references = useMemo(() => referenceIndex(agents, members ?? [], threads ?? [], spaces ?? []), [agents, members, threads, spaces]);
-  const picker = useReferencePicker(references, text, spaceId, threadId, (start, end, label, token) => {
-    const next = text.slice(0, start) + label + " " + text.slice(end);
-    const caret = start + label.length + 1;
-    setText(next, caret, token ? { start, end: caret - 1, token } : undefined);
-    pendingCaret.current = caret;
-  });
 
   const handleReviseWithAgent = useCallback(
     (docPath: string) => {
       if (isViewer) return;
-      const prompt = t("Доработай документ {path}: ", { path: docPath });
-      setDrafts((prev) => {
-        const curr = prev[streamKey] ?? { text: "", targetAgent: null };
-        const nextText = curr.text.includes(docPath) ? curr.text : `${curr.text ? `${curr.text}\n` : ""}${prompt}`;
-        return { ...prev, [streamKey]: { ...curr, text: nextText } };
-      });
-      inputRef.current?.focus();
+      setDraftInsert({ docPath, nonce: ++draftInsertSeqRef.current });
     },
-    [isViewer, streamKey, t],
+    [isViewer],
   );
 
   useEffect(() => {
@@ -608,32 +1422,6 @@ export function SpaceThreadView({
     setPreviewTarget({ path: reviseDoc.path });
     handleReviseWithAgent(reviseDoc.path);
   }, [handleReviseWithAgent, isViewer, reviseDoc]);
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (isViewer || uploading || Boolean(quotaBlockedBy)) return;
-    const v = message.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
-    if (!v) return;
-    const foundMentions: string[] = targetAgent ? [`agent:${targetAgent.id}`] : [];
-    for (const m of v.matchAll(/(?:^|\s)@([a-zA-Z0-9_.:-]+)/g)) {
-      const id = m[1]?.replace(/[.:]+$/, "");
-      if (!id) continue;
-      if (activeIds.has(id) || id === ORCHESTRATOR_AGENT_ID) {
-        const mention = `agent:${id}`;
-        if (!foundMentions.includes(mention)) foundMentions.push(mention);
-      } else if (id.startsWith("user:")) {
-        if (!foundMentions.includes(id)) foundMentions.push(id);
-      }
-    }
-    picker.update(null);
-    setText("");
-    void api()?.sendMessage(
-      v,
-      ready.length > 0 ? ready : undefined,
-      foundMentions.length > 0 ? { spaceId, threadId, mentions: foundMentions } : { spaceId, threadId },
-    );
-    if (threadAttachments.length > 0) onSent(streamKey);
-  };
 
   return (
     <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse" data-testid="space-thread">
@@ -681,307 +1469,76 @@ export function SpaceThreadView({
             )}
           </div>
         ) : (
-          <div className="chat-column mx-auto w-full max-w-chat space-y-4 px-6 py-6" data-testid="thread-column">
-            {(() => {
-              const firstUnreadTarget =
-                initialReadFloor !== null
-                  ? dialog.items.find(
-                      (x) => (x.kind === "user" || x.kind === "assistant") && x.seq !== undefined && x.seq > initialReadFloor,
-                    )
-                  : undefined;
-              return groupDialogItems(feedItems).map((entry) => {
-                if (entry.kind === "tool-group") {
-                  return <ToolActivityLine key={`tg-${entry.id}`} tools={entry.tools} testId="thread-tool" className="ms-11" />;
-                }
-                const it = entry.item;
-                const divider =
-                  it === firstUnreadTarget ? (
-                    <div
-                      key={`unread-div-${initialReadFloor}`}
-                      ref={dividerRef}
-                      data-testid="unread-divider"
-                      className="my-2 flex items-center gap-3 text-xs font-medium text-info"
-                    >
-                      <span className="h-px flex-1 bg-sky-500/35" />
-                      <span>{t("Непрочитанные сообщения")}</span>
-                      <span className="h-px flex-1 bg-sky-500/35" />
-                    </div>
-                  ) : null;
-
-                let node: ReactNode = null;
-                switch (it.kind) {
-                case "user": {
-                  const member = resolveSpaceMember(members, it.author?.id);
-                  const authorName = displaySpaceMemberName(members, it.author?.id, it.author?.name, t("Участник"));
-                  const rLabel = roleBadge(it.author?.role ?? member?.role, t);
-                  const isOwn = Boolean(selfUserId && it.author?.id === selfUserId);
-                  const isRead = Boolean(it.seq && it.seq <= effectiveOtherWatermark);
-                  const msgTime = formatMsgTime(it.ts, locale);
-                  const highlighted = highlightedMessageId === it.id;
-                  node = (
-                    <div
-                      data-message-id={it.id}
-                      data-search-highlighted={highlighted ? "true" : undefined}
-                      className={cn(
-                        "anim-rise flex items-start justify-start gap-3 rounded-2xl transition-all duration-300",
-                        highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
-                      )}
-                      data-testid="thread-msg-user"
-                      data-status={it.status}
-                    >
-                      <UserAvatar
-                        name={authorName}
-                        email={member?.email}
-                        avatarUrl={member?.avatarUrl}
-                        seed={it.author?.id ?? authorName}
-                        size="lg"
-                        className="mt-0.5"
-                      />
-                      <div className={cn("relative min-w-0 max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-[17px] [overflow-wrap:anywhere]", isOwn && "light:bg-secondary")}>
-                        <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-medium text-foreground" data-testid="msg-author">
-                            {authorName}
-                          </span>
-                          {rLabel ? (
-                            <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="msg-author-role">
-                              {rLabel}
-                            </span>
-                          ) : null}
-                          {msgTime ? <span className="ms-auto text-[11px] text-muted-foreground">{msgTime}</span> : null}
-                          {isOwn && it.status === "sending" ? (
-                            <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sending" title={t("Отправка…")}>
-                              <Clock className="h-3 w-3" />
-                            </span>
-                          ) : isOwn && it.status === "sent" && isRead && it.seq ? (
-                            <button
-                              type="button"
-                              data-testid="msg-status-read"
-                              title={t("Просмотрено")}
-                              aria-label={t("Просмотрено")}
-                              onClick={() => openReadersPopover(it.seq!)}
-                              className="inline-flex items-center text-info transition-colors hover:text-info"
-                            >
-                              <CheckCheck className="h-3.5 w-3.5" />
-                            </button>
-                          ) : isOwn && it.status === "sent" ? (
-                            <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sent" title={t("Отправлено")}>
-                              <Check className="h-3.5 w-3.5" />
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="leading-relaxed whitespace-pre-wrap">
-                          <ReferenceText text={it.text} index={references} onOpen={onOpenReference} />
-                        </p>
-                        {it.attachments?.length ? <SentAttachments paths={it.attachments} onOpen={openAttachment} /> : null}
-                        {it.seq && readersState?.seq === it.seq ? (
-                          <div
-                            data-testid="readers-popover"
-                            className="mt-2 rounded-xl border border-border bg-background/95 p-2 text-xs shadow-lg"
-                          >
-                            <div className="mb-1 flex items-center justify-between gap-2 font-medium text-muted-foreground">
-                              <span>{t("Просмотрено")}</span>
-                              <button type="button" onClick={() => setReadersState(null)} aria-label={t("Закрыть")} className="hover:text-foreground">
-                                <X className="h-3 w-3" />
-                              </button>
-                            </div>
-                            {readersState.loading ? (
-                              <p className="text-muted-foreground">{t("Загрузка…")}</p>
-                            ) : readersState.list.length === 0 ? (
-                              <p className="text-muted-foreground">{t("Пока никто не прочитал")}</p>
-                            ) : (
-                              <ul className="space-y-1">
-                                {readersState.list.map((r) => {
-                                  const rm = resolveSpaceMember(members, r.userId);
-                                  return (
-                                    <li key={r.userId} className="flex items-center justify-between gap-3">
-                                      <span className="truncate">{rm?.name ?? r.userId}</span>
-                                      <span className="shrink-0 text-[11px] text-muted-foreground">{formatMsgTime(r.readAt, locale)}</span>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            )}
-                          </div>
-                        ) : null}
-                        {it.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
-                        {it.status === "failed" && !isViewer ? (
-                          <p className="mt-1 flex items-center gap-1 text-xs text-danger">
-                            {t("Не отправлено.")}
-                            <button
-                              type="button"
-                              className="inline-flex items-center gap-1 underline"
-                              data-testid="thread-retry"
-                              onClick={() => void api()?.retryMessage(it.id, streamKey)}
-                            >
-                              <RotateCw className="h-3 w-3" /> {t("Повторить")}
-                            </button>
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                  break;
-                }
-                case "assistant": {
-                  const isOrchestrator = !it.author?.id || it.author.id === ORCHESTRATOR_AGENT_ID;
-                  const highlighted = highlightedMessageId === it.id;
-                  node = (
-                    <div
-                      data-message-id={it.id}
-                      data-search-highlighted={highlighted ? "true" : undefined}
-                      className={cn(
-                        "anim-rise flex items-start gap-3 rounded-2xl transition-all duration-300",
-                        highlighted && "bg-amber-400/15 p-1 ring-2 ring-amber-400/70",
-                      )}
-                      data-testid="thread-msg-agent"
-                      data-final={String(it.final)}
-                    >
-                      {isOrchestrator ? (
-                        <OrchestratorAvatar size="lg" spin={!it.final} className="mt-0.5" />
-                      ) : (
-                        <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-brand">
-                          {it.final ? <Bot className="h-4 w-4" /> : <SpiralMark spin className="h-4 w-4" />}
-                        </span>
-                      )}
-                      <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card/50 px-4 py-3 text-[17px] leading-relaxed">
-                        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground light:font-semibold light:text-brand" data-testid="agent-author">
-                            {it.author?.id === ORCHESTRATOR_AGENT_ID && (!it.author.name || it.author.name === ORCHESTRATOR_AGENT_ID)
-                              ? t("Оркестратор")
-                              : (it.author?.name ?? t("Агент"))}
-                          </span>
-                          {it.author?.agentVersion ? (
-                            <span className="rounded-full bg-accent px-2 py-0.5 font-mono text-[11px]" data-testid="agent-version">
-                              v{it.author.agentVersion}
-                            </span>
-                          ) : null}
-                          {it.ts ? <span className="ms-auto text-[11px]">{formatMsgTime(it.ts, locale)}</span> : null}
-                        </div>
-                        <Markdown text={it.text} openLink={openLink} citations={it.citations} onOpenCitation={handleOpenCitation} />
-                        <CitationList citations={it.citations} onOpenCitation={handleOpenCitation} />
-                      </div>
-                    </div>
-                  );
-                  break;
-                }
-                case "tool":
-                  if (it.artifact && it.outcome === "ok") {
-                    const path = it.artifact.path;
-                    const page = it.artifact.page;
-                    const doc = it.artifact.doc;
-                    node = (
-                      <ArtifactCard
-                        title={it.artifact.title}
-                        mediaType={it.artifact.mediaType}
-                        path={path}
-                        page={page}
-                        doc={doc}
-                        indexStatus={indexStatusByKey?.[contextIndexKey(path, spaceId)]}
-                        onOpen={() => setPreviewTarget({ path, page, doc })}
-                        onSave={() => files.save(path)}
-                      />
-                    );
-                  }
-                  break;
-                case "page_progress":
-                  node = <PageProgressCard item={it} onInspect={() => inspectBuild(it.runId)} spaceId={spaceId} className="ms-11" />;
-                  break;
-                case "quota_exceeded":
-                  node = (
-                    <QuotaExceededCard
-                      quota={it.quota}
-                      onCheckStatus={onCheckQuota}
-                      checking={quotaChecking}
-                      className="ms-11"
-                    />
-                  );
-                  break;
-                case "task": {
-                  const k = dialog.tasks[it.id];
-                  if (!k) break;
-                  const done = FINAL.has(k.status);
-                  if (k.kind === "agent_run" && !done) {
-                    const title = displayThreadTaskTitle(k.title, members, t);
-                    node = (
-                      <div className="ms-11 flex items-center gap-2 text-sm text-muted-foreground" data-testid="thread-task" data-status={k.status}>
-                        <SpiralMark spin={k.status === "running"} className="size-4 shrink-0 text-brand" />
-                        <span role="status">{taskStatusLabel(k.status, t)}</span>
-                        {!isViewer && (
-                          <button
-                            type="button"
-                            className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs hover:bg-accent hover:text-foreground"
-                            data-testid="thread-task-cancel"
-                            title={title}
-                            aria-label={`${t("Остановить")} — ${title}`}
-                            onClick={() => void api()?.cancelTask(k.taskId)}
-                          >
-                            <Square className="size-3" /> {t("Остановить")}
-                          </button>
-                        )}
-                      </div>
-                    );
-                    break;
-                  }
-                  node = (
-                    <div className="chat-card anim-rise ms-11 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm" data-testid="thread-task" data-status={k.status}>
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent">
-                        {done ? <ListChecks className="h-4 w-4 text-muted-foreground" /> : <SpiralMark spin className="h-4 w-4" />}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate font-medium">{displayThreadTaskTitle(k.title, members, t)}</p>
-                        <p className="text-xs text-muted-foreground">{taskStatusLabel(k.status, t)}</p>
-                      </div>
-                      {!done && !isViewer ? (
-                        <Button variant="outline" className="ms-auto" data-testid="thread-task-cancel" onClick={() => void api()?.cancelTask(k.taskId)}>
-                          <Square className="h-3 w-3" /> {t("Остановить")}
-                        </Button>
-                      ) : null}
-                    </div>
-                  );
-                  break;
-                }
-                case "approval": {
-                  const a = dialog.approvals[it.id];
-                  if (!a) break;
-                  node = (
-                    <div
-                      className={cn(
-                        "chat-card anim-rise ms-11 flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm",
-                        a.outcome === undefined ? "border-foreground/40 bg-foreground/[0.06]" : "border-border bg-card",
-                      )}
-                      data-testid="thread-approval"
-                      data-outcome={a.outcome ?? "pending"}
-                    >
-                      <ShieldCheck className={cn("h-4 w-4 shrink-0", a.outcome === undefined ? "text-brand" : "text-muted-foreground")} />
-                      <span>
-                        {t("Нужно согласование:")} <span className="font-mono">{a.tool}</span>
-                      </span>
-                      {a.outcome === undefined ? (
-                        !isViewer ? (
-                          <Button className="ms-auto" data-testid="thread-approval-open" onClick={() => void api()?.openApproval(a.requestId)}>
-                            {t("Рассмотреть")}
-                          </Button>
-                        ) : (
-                          <span className="ms-auto text-xs text-muted-foreground">{t("Ожидает решения")}</span>
-                        )
-                      ) : (
-                        <span className="ms-auto text-muted-foreground">
-                          {t({ approved: "разрешено", rejected: "отклонено", withdrawn: "снято", expired: "истекло" }[a.outcome])}
-                        </span>
-                      )}
-                    </div>
-                  );
-                  break;
-                }
-                }
-                return (
-                  <Fragment key={`${it.kind}-${it.id}`}>
-                    {divider}
+          <div className="chat-column mx-auto w-full max-w-chat space-y-4 px-6 py-6" data-testid="thread-column" data-virtualized={virtual.virtualized ? "true" : undefined}>
+            {virtual.virtualized ? <VirtualSpacer heightPx={virtual.topSpacerPx} position="top" /> : null}
+            {visibleFeedEntries.map((entry) => {
+              if (entry.kind === "tool-group") {
+                const key = `tg-${entry.id}`;
+                const node = <ToolActivityLine key={key} tools={entry.tools} testId="thread-tool" className="ms-11" />;
+                return virtual.virtualized ? (
+                  <VirtualFeedItem key={key} itemKey={key} onMeasure={virtual.measureItem}>
                     {node}
-                  </Fragment>
+                  </VirtualFeedItem>
+                ) : (
+                  node
                 );
-              });
-            })()}
+              }
+              const it = entry.item;
+              const rowKey = `${it.kind}-${it.id}`;
+              const divider =
+                it === firstUnreadTarget ? (
+                  <div
+                    key={`unread-div-${initialReadFloor}`}
+                    ref={dividerRef}
+                    data-testid="unread-divider"
+                    className="my-2 flex items-center gap-3 text-xs font-medium text-info"
+                  >
+                    <span className="h-px flex-1 bg-sky-500/35" />
+                    <span>{t("Непрочитанные сообщения")}</span>
+                    <span className="h-px flex-1 bg-sky-500/35" />
+                  </div>
+                ) : null;
+              const rowNode = (
+                <SpaceThreadRow
+                  item={it}
+                  spaceId={spaceId}
+                  streamKey={streamKey}
+                  isViewer={isViewer}
+                  selfUserId={selfUserId}
+                  effectiveOtherWatermark={effectiveOtherWatermark}
+                  members={members}
+                  references={references}
+                  highlighted={highlightedMessageId === it.id}
+                  readersForSeq={it.kind === "user" && it.seq && readersState?.seq === it.seq ? readersState : null}
+                  task={it.kind === "task" ? dialog.tasks[it.id] : undefined}
+                  approval={it.kind === "approval" ? dialog.approvals[it.id] : undefined}
+                  indexStatus={it.kind === "tool" && it.artifact ? indexStatusByKey?.[contextIndexKey(it.artifact.path, spaceId)] : undefined}
+                  quotaChecking={quotaChecking}
+                  openLink={openLink}
+                  openAttachment={openAttachment}
+                  onOpenReference={onOpenReference}
+                  onOpenCitation={handleOpenCitation}
+                  onOpenReaders={openReadersPopover}
+                  onCloseReaders={handleCloseReaders}
+                  onOpenArtifact={handleOpenArtifact}
+                  onSaveArtifact={handleSaveArtifact}
+                  onInspectBuild={inspectBuild}
+                  onCheckQuota={onCheckQuota}
+                />
+              );
+              return virtual.virtualized ? (
+                <VirtualFeedItem key={rowKey} itemKey={rowKey} onMeasure={virtual.measureItem}>
+                  {divider}
+                  {rowNode}
+                </VirtualFeedItem>
+              ) : (
+                <Fragment key={rowKey}>
+                  {divider}
+                  {rowNode}
+                </Fragment>
+              );
+            })}
+            {virtual.virtualized ? <VirtualSpacer heightPx={virtual.bottomSpacerPx} position="bottom" /> : null}
             <div ref={end} />
           </div>
         )}
@@ -1008,6 +1565,7 @@ export function SpaceThreadView({
                 setBelowUnread(0);
                 isNearBottomRef.current = true;
                 setIsNearBottom(true);
+                virtual.jumpToBottom();
                 if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.4 });
                 else void end.current?.scrollIntoView?.({ block: "end" });
               }}
@@ -1060,257 +1618,43 @@ export function SpaceThreadView({
           </div>
         </div>
       ) : (
-        <form
-          onSubmit={submit}
-          className="chat-composer relative mx-auto w-full max-w-chat px-6 pb-5 pt-2"
-          data-testid="thread-composer"
-        >
-          <ContextBar
-            spaceId={spaceId}
-            spaceTitle={spaceTitle}
-            threadId={threadId}
-            threadTitle={threadTitleText ?? (typeof threadTitle === "string" ? threadTitle : undefined)}
-            selfUserId={selfUserId}
-            online={online}
-            canAttach={!isViewer}
-            spaces={spaces}
-            refreshNonce={contextsRefreshNonce}
-            onOpenContextsTab={onOpenContextsTab}
-            onAttached={onContextsChanged}
-            onOpenFile={(req) =>
-              setPreviewTarget({
-                path: req.path,
-                spaceId: req.spaceId ?? spaceId,
-                ...(req.sourceScope && req.sourceScope !== `shared:${spaceId}` ? { sourceScope: req.sourceScope } : {}),
-                ...(req.versionId ? { versionId: req.versionId } : {}),
-                ...(req.verified !== undefined ? { verified: req.verified } : {}),
-                ...(req.contextLevel ? { contextLevel: req.contextLevel } : {}),
-                ...(req.departmentName ? { departmentName: req.departmentName } : {}),
-                ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
-                ...(req.expired !== undefined ? { expired: req.expired } : {}),
-              })
-            }
-          />
-          {ctrlPickerOpen ? (
-            <div
-              data-testid="ctrl-agent-picker"
-              role="listbox"
-              aria-label={t("Выбор агента")}
-              className="mb-2 max-h-60 overflow-y-auto rounded-2xl border border-sky-400/50 bg-card p-1.5 shadow-lg"
-            >
-              {pickerOptions.map((opt, idx) => (
-                <button
-                  key={opt.id ?? "clear"}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === ctrlPickerIndex}
-                  data-testid="ctrl-agent-option"
-                  data-agent-id={opt.id ?? "none"}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    selectCtrlOption(opt);
-                  }}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-start text-sm transition-colors",
-                    idx === ctrlPickerIndex ? "bg-sky-500/15 text-foreground" : "hover:bg-accent",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {opt.isOrchestrator ? (
-                      <OrchestratorAvatar size="xs" />
-                    ) : (
-                      <Bot className={cn("h-3.5 w-3.5 shrink-0", opt.id === null ? "text-muted-foreground" : "text-info")} />
-                    )}
-                    <span className="truncate font-medium">{opt.title}</span>
-                  </span>
-                  <span className="shrink-0 font-mono text-xs text-muted-foreground">{opt.subtitle}</span>
-                </button>
-              ))}
-            </div>
-          ) : picker.menu}
-          {targetAgent !== null ? (
-            <div className="mb-2 flex items-center gap-2" data-testid="agent-target-badge">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-0.5 text-xs text-info">
-                {targetAgent.isOrchestrator ? <OrchestratorAvatar size="xs" /> : <Bot className="h-3.5 w-3.5 text-info" />}
-                <span>
-                  {t("Для агента:")} <strong>{targetAgent.title}</strong>
-                </span>
-                <kbd className="rounded bg-sky-500/20 px-1 py-0.2 font-mono text-[10px] text-info">Ctrl</kbd>
-                <button
-                  type="button"
-                  data-testid="agent-target-clear"
-                  aria-label={t("Обычное сообщение")}
-                  onClick={() => {
-                    setTargetAgent(null);
-                    inputRef.current?.focus();
-                  }}
-                  className="ms-0.5 rounded-full p-0.5 text-info/80 transition-colors hover:bg-sky-400/20 hover:text-foreground"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            </div>
-          ) : null}
-          {quotaBlockedBy && onCheckQuota ? (
-            <QuotaLockBanner quota={quotaBlockedBy} onCheckStatus={onCheckQuota} checking={quotaChecking} />
-          ) : null}
-          {fileMsg ? (
-            <p className="mb-2 text-xs text-danger" data-testid="thread-file-msg">
-              {fileMsg}
-            </p>
-          ) : null}
-          {threadAttachments.length > 0 ? (
-            <div className="mb-2 flex flex-wrap gap-1.5" data-testid="thread-attachments">
-              {threadAttachments.map((a) => (
-                <AttachmentChip
-                  key={a.id}
-                  a={a}
-                  indexStatus={a.path ? indexStatusByKey?.[contextIndexKey(a.path, spaceId)] : undefined}
-                  onRemove={() => onRemoveAttachment(a.id)}
-                />
-              ))}
-            </div>
-          ) : null}
-          <div
-            data-testid="thread-composer-box"
-            data-agent-mode={isAgentMode ? "true" : "false"}
-            data-target-agent={targetAgent?.id ?? ""}
-            className={cn(
-              "chat-input-box flex items-end gap-2 rounded-3xl border bg-secondary px-3 py-2 transition-all duration-300",
-              isAgentMode ? "agent-composer-glow border-sky-400/75" : "border-input",
-              dragging && "ring-2 ring-foreground/50",
-            )}
-          >
-            <button
-              type="button"
-              disabled={!online || threadAttachments.length >= 10}
-              onClick={() => {
-                setFileMsg(null);
-                void api()
-                  ?.attachFiles({ spaceId, streamKey, originThreadId: threadId })
-                  ?.catch(() => setFileMsg(t("Не удалось выбрать файл.")));
-              }}
-              data-testid="thread-attach"
-              title={t("Приложить файл")}
-              aria-label={t("Приложить файл")}
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
-            >
-              <Paperclip className="h-4 w-4" />
-            </button>
-            <EmojiPicker input={inputRef} onInsert={(value, caret) => { setText(value, caret); picker.update(null); }} />
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value, e.target.selectionStart);
-                picker.update(e.target.selectionStart);
-              }}
-              onClick={() => picker.update(null)}
-              onPaste={(e) => {
-                if (!canAttach) return;
-                const list = extractTransferFiles(e.clipboardData);
-                if (list.length === 0) return;
-                e.preventDefault();
-                void attachDroppedFiles(list);
-              }}
-              onBlur={() => { resetCtrlState(); picker.update(null); }}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "k" || e.code === "KeyK")) {
-                  resetCtrlState();
-                  setCtrlPickerOpen(false);
-                  return;
-                }
-                if (e.key === "Control") {
-                  if (e.repeat || ctrlDownRef.current) return;
-                  ctrlDownRef.current = true;
-                  ctrlComboUsedRef.current = false;
-                  ctrlHoldTriggeredRef.current = false;
-                  clearCtrlHoldTimer();
-                  ctrlHoldTimerRef.current = setTimeout(() => {
-                    ctrlHoldTimerRef.current = undefined;
-                    if (ctrlDownRef.current && !ctrlComboUsedRef.current) {
-                      ctrlHoldTriggeredRef.current = true;
-                      setCtrlPickerOpen(true);
-                      setCtrlPickerIndex(0);
-                    }
-                  }, CTRL_HOLD_MS);
-                  return;
-                }
-                if (ctrlDownRef.current || e.ctrlKey) {
-                  ctrlComboUsedRef.current = true;
-                  clearCtrlHoldTimer();
-                }
-                if (ctrlPickerOpen) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setCtrlPickerIndex((prev) => (prev + 1) % pickerOptions.length);
-                    return;
-                  }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setCtrlPickerIndex((prev) => (prev - 1 + pickerOptions.length) % pickerOptions.length);
-                    return;
-                  }
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    const chosen = pickerOptions[ctrlPickerIndex];
-                    if (chosen) selectCtrlOption(chosen);
-                    return;
-                  }
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setCtrlPickerOpen(false);
-                    return;
-                  }
-                }
-                if (e.nativeEvent.isComposing || picker.keyDown(e)) return;
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  submit(e);
-                }
-              }}
-              onKeyUp={(e) => {
-                if (e.key === "Control") {
-                  clearCtrlHoldTimer();
-                  if (ctrlDownRef.current && !ctrlComboUsedRef.current && !ctrlHoldTriggeredRef.current) {
-                    if (ctrlPickerOpen) {
-                      setCtrlPickerOpen(false);
-                    } else if (targetAgent !== null) {
-                      setTargetAgent(null);
-                    } else {
-                      setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), isOrchestrator: true });
-                    }
-                  }
-                  ctrlDownRef.current = false;
-                  ctrlComboUsedRef.current = false;
-                  ctrlHoldTriggeredRef.current = false;
-                }
-              }}
-              placeholder={
-                targetAgent !== null
-                  ? t("Сообщение для агента {name} (Ctrl — обычное сообщение)…", { name: targetAgent.title })
-                  : t("Сообщение… @ участник или агент, # тред или пространство, Ctrl для агента")
-              }
-              data-testid="thread-input"
-              className="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[17px] leading-6 outline-none placeholder:text-muted-foreground"
-            />
-            <Button
-              type="submit"
-              disabled={Boolean(quotaBlockedBy) || uploading || (!text.trim() && ready.length === 0)}
-              data-testid="thread-send"
-              aria-label={t("Отправить")}
-              className="h-9 w-9 shrink-0 rounded-full p-0"
-            >
-              <ArrowUp className="h-4 w-4" />
-            </Button>
-          </div>
-        </form>
+        <SpaceThreadComposer
+          spaceId={spaceId}
+          spaceTitle={spaceTitle}
+          threadId={threadId}
+          threadTitle={threadTitle}
+          threadTitleText={threadTitleText}
+          streamKey={streamKey}
+          selfUserId={selfUserId}
+          online={online}
+          canAttach={canAttach}
+          dragging={dragging}
+          spaces={spaces}
+          agents={agents}
+          references={references}
+          threadAttachments={threadAttachments}
+          fileMsg={fileMsg}
+          indexStatusByKey={indexStatusByKey}
+          contextsRefreshNonce={contextsRefreshNonce}
+          quotaBlockedBy={quotaBlockedBy}
+          quotaChecking={quotaChecking}
+          draftInsert={draftInsert}
+          onCheckQuota={onCheckQuota}
+          onSetFileMsg={setFileMsg}
+          onRemoveAttachment={onRemoveAttachment}
+          onAttachDroppedFiles={attachDroppedFiles}
+          onSent={onSent}
+          onOpenContextsTab={onOpenContextsTab}
+          onContextsChanged={onContextsChanged}
+          onOpenContextFile={setPreviewTarget}
+        />
       )}
       </>
       )}
       </div>
-      {previewTarget ? (
+      {telegram && !previewTarget ? (
+        <TelegramFragment key={telegram.sourceId + telegram.versionId} citation={telegram} space={spaceId} onClose={() => setTelegram(null)} />
+      ) : previewTarget ? (
         <FilePreviewPane
           path={previewTarget.path}
           spaceId={previewTarget.spaceId ?? spaceId}

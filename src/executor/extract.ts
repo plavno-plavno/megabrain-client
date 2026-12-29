@@ -80,7 +80,63 @@ export async function extractPdfPages(data: Buffer | Uint8Array): Promise<Extrac
   return { pages, totalPages };
 }
 
+let parseInvocations = 0;
+
+/** Total number of actual document parser executions since process start or last reset (test/telemetry hook). */
+export function getExtractParseCount(): number {
+  return parseInvocations;
+}
+
+export function resetExtractParseCount(): void {
+  parseInvocations = 0;
+}
+
+interface ExtractCacheEntry {
+  readonly key: string;
+  readonly expiresAt: number;
+  readonly value: { readonly text: string; readonly mediaType: string };
+}
+
+const EXTRACT_CACHE_MAX_ENTRIES = 2;
+const EXTRACT_CACHE_TTL_MS = 60_000;
+const extractCache = new Map<string, ExtractCacheEntry>();
+
+export function clearExtractCache(): void {
+  extractCache.clear();
+}
+
+/**
+ * Cached wrapper around `extractText` keyed by `(realPath, mtimeMs, size)` with 2-entry / 60s TTL.
+ * Eliminates repeated re-parsing when sequential `fs.read` offset slices read the same document.
+ */
+export async function extractTextCached(
+  realPath: string,
+  meta: { readonly mtimeMs: number; readonly size: number },
+  data: Buffer,
+  now: number = Date.now(),
+): Promise<{ text: string; mediaType: string }> {
+  const key = `${realPath}\0${meta.mtimeMs}\0${meta.size}`;
+  const hit = extractCache.get(key);
+  if (hit && hit.expiresAt > now) {
+    // Refresh recency (LRU order).
+    extractCache.delete(key);
+    extractCache.set(key, hit);
+    return { text: hit.value.text, mediaType: hit.value.mediaType };
+  }
+  if (hit) extractCache.delete(key);
+
+  const extracted = await extractText(realPath, data);
+  extractCache.set(key, { key, expiresAt: now + EXTRACT_CACHE_TTL_MS, value: extracted });
+  while (extractCache.size > EXTRACT_CACHE_MAX_ENTRIES) {
+    const oldestKey = extractCache.keys().next().value as string | undefined;
+    if (oldestKey === undefined) break;
+    extractCache.delete(oldestKey);
+  }
+  return extracted;
+}
+
 export async function extractText(path: string, data: Buffer): Promise<{ text: string; mediaType: string }> {
+  parseInvocations += 1;
   const ext = extOf(path);
   if (ext === "pdf") {
     const { pages } = await extractPdfPages(data);

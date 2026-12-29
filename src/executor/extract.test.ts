@@ -1,5 +1,17 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { extractPdfPages, extractText } from "./extract.js";
+import { minimalDocx } from "../../test/fixtures/docs.js";
+import {
+  clearExtractCache,
+  extractPdfPages,
+  extractText,
+  extractTextCached,
+  getExtractParseCount,
+  resetExtractParseCount,
+} from "./extract.js";
+import { runTool } from "./run.js";
 
 /** Builds a minimal valid multi-page PDF 1.4 buffer in memory (zero external dependencies). */
 function buildMultiPagePdf(pages: readonly string[]): Buffer {
@@ -65,5 +77,49 @@ describe("executor/extract", () => {
   it("extractText корректно читает текстовый файл", async () => {
     const res = await extractText("notes.txt", Buffer.from("Привет, мир!", "utf8"));
     expect(res).toEqual({ text: "Привет, мир!", mediaType: "text/plain" });
+  });
+
+  it("extractTextCached кэширует результат по (path, mtimeMs, size) с 2 записями и инвалидируется при изменении mtimeMs", async () => {
+    clearExtractCache();
+    resetExtractParseCount();
+
+    const buf = await minimalDocx("Большой документ " + "x".repeat(600_000));
+    const meta1 = { mtimeMs: 1000, size: buf.byteLength };
+    const r1 = await extractTextCached("/tmp/big.docx", meta1, buf, 10_000);
+    const r2 = await extractTextCached("/tmp/big.docx", meta1, buf, 20_000);
+    expect(r1.text).toBe(r2.text);
+    expect(getExtractParseCount()).toBe(1);
+
+    // Changing mtimeMs forces a fresh parse.
+    await extractTextCached("/tmp/big.docx", { mtimeMs: 2000, size: buf.byteLength }, buf, 25_000);
+    expect(getExtractParseCount()).toBe(2);
+  });
+
+  it("internal.extractDocumentText извлекает крупный документ (> 500 КБ текста) ровно за 1 вызов парсера", async () => {
+    clearExtractCache();
+    resetExtractParseCount();
+    const dir = await mkdtemp(join(tmpdir(), "mb-extract-single-"));
+    try {
+      const largeBody = "Секция отчёта. ".repeat(45_000); // > 600K chars (> 2x 256 KiB fs.read chunks)
+      const docxBytes = await minimalDocx(largeBody);
+      await writeFile(join(dir, "large.docx"), docxBytes);
+
+      const res = await runTool({
+        kind: "run",
+        id: "ext-1",
+        tool: "internal.extractDocumentText",
+        args: { root: "r1", path: "large.docx", maxChars: 2_000_000 },
+        roots: [{ id: "r1", path: dir }],
+        timeoutMs: 30_000,
+      });
+      expect(res.kind).toBe("result");
+      if (res.kind !== "result" || !res.ok) throw new Error("expected ok result");
+      const out = res.result as { text: string; total: number; truncated: boolean };
+      expect(out.text.length).toBeGreaterThan(500_000);
+      expect(out.truncated).toBe(false);
+      expect(getExtractParseCount()).toBe(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -38,9 +38,9 @@ export const QuotaExceededDetail = z.object({
   window: QuotaWindowKind,
   limit: z.number().int().nonnegative(),
   used: z.number().int().nonnegative(),
-  remaining: z.number().int().nonnegative(),
+  remaining: z.literal(0),
   resetsAt: z.string(),
-  departmentName: z.string().optional(),
+  departmentName: z.string().max(200).optional(),
 });
 export type QuotaExceededDetail = z.infer<typeof QuotaExceededDetail>;
 

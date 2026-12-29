@@ -682,4 +682,73 @@ describe("App — точки входа палитры поиска (3.2)", () =
     expect(await screen.findByTestId("workspace-search-dialog")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByTestId("workspace-search-input"));
   });
+
+  it("client-ui-performance: Стабильная подписка WorkspaceSearchPalette без переподписки на каждый ввод", async () => {
+    const listeners = new Set<(e: UiEvent) => void>();
+    const unsubscribe = vi.fn();
+    const onEvent = vi.fn((fn: (e: UiEvent) => void) => {
+      listeners.add(fn);
+      return () => {
+        unsubscribe();
+        listeners.delete(fn);
+      };
+    });
+    const searchWorkspace = vi.fn(
+      async (req: SearchQueryInput): Promise<Result<SearchResults>> => ({
+        ok: true,
+        value: {
+          query: req.query,
+          totalByCategory: { spaces: 0, chats: 0, threads: 0, files: 0 },
+          hits: [],
+          hasMore: false,
+        },
+      }),
+    );
+    installMockApi({ onEvent, searchWorkspace });
+
+    const onClose = vi.fn();
+    const { rerender, unmount } = render(
+      <WorkspaceSearchPalette open online activeSpaceId="spc_1" onClose={onClose} onSelect={vi.fn()} />,
+    );
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(0);
+
+    const input = screen.getByTestId("workspace-search-input");
+    const chars = "договор123";
+    for (let i = 1; i <= chars.length; i += 1) {
+      fireEvent.change(input, { target: { value: chars.slice(0, i) } });
+    }
+    // Switching category and activeSpaceId must also keep the single IPC subscription stable.
+    fireEvent.click(screen.getByTestId("search-tab-files"));
+    rerender(<WorkspaceSearchPalette open online activeSpaceId="spc_2" onClose={onClose} onSelect={vi.fn()} />);
+
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(0);
+
+    // The single subscription still reacts to space.revoked with the latest state via ref.
+    act(() => {
+      for (const fn of [...listeners]) {
+        fn({ kind: "space.revoked", spaceId: "spc_2", reason: "member_removed" });
+      }
+    });
+    await waitFor(() => expect(screen.getByTestId("search-revoked-notice")).toBeTruthy());
+
+    // And sign-out still resets state and closes palette cleanly.
+    act(() => {
+      for (const fn of [...listeners]) {
+        fn({
+          kind: "status",
+          status: {
+            connection: "idle",
+            session: { state: "signed_out", ephemeral: false },
+            policy: null,
+          },
+        });
+      }
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
 });

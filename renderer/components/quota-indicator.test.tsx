@@ -210,4 +210,20 @@ describe("QuotaIndicator & QuotaExceededBanner", () => {
     fireEvent.click(screen.getByTestId("quota-check-status"));
     expect(onCheck).toHaveBeenCalledTimes(2);
   });
+
+  it("корректно рендерит QuotaExceededCard с пустой строкой departmentName и remaining: 0", () => {
+    const quota: QuotaExceededDetail = {
+      scope: "department",
+      window: "session",
+      limit: 1_000_000,
+      used: 1_000_000,
+      remaining: 0,
+      resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
+      departmentName: "",
+    };
+    render(<QuotaExceededCard quota={quota} />);
+    const card = screen.getByTestId("quota-exceeded-card");
+    expect(card.textContent).toContain("Исчерпан бюджет отдела");
+    expect(card.textContent).not.toContain("«»");
+  });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -37,7 +37,7 @@ import {
   type SpaceFileView,
 } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { cn, fileName, isDocxPath, isHtmlPath, isImagePath, isPdfPath, isTabularPath } from "@/lib/utils";
+import { cn, fileName, isDocxPath, isHtmlPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
 import { contextIndexKey } from "../../src/shared/context";
 import { DOC_VISUAL_STATUS_LABELS } from "../../src/shared/docx";
 import { PAGE_STATUS_LABELS, pageKindLabel } from "../../src/shared/page-agent";
@@ -46,11 +46,12 @@ import type { AttachmentEvent } from "../../src/shared/ui";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 import type { FileNavigationTarget } from "@/components/historical-context";
-import { FilePreviewPane, isTextPreviewablePath } from "@/components/markdown-preview";
 import { FileIcon } from "@/components/file-icon";
 import { FileCollection } from "./file-collection";
 import { Page } from "@/components/page";
 import { UserAvatar } from "@/components/user-avatar";
+
+const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
 
 /** Extracts file name from a workspace path. */
 export { fileName };
@@ -870,24 +871,32 @@ export function SpaceFilesPage({
         </Page>
       </div>
       {previewTarget ? (
-        <FilePreviewPane
-          path={previewTarget.path}
-          spaceId={spaceId}
-          canEdit={canWrite}
-          page={previewTarget.page}
-          reportPath={previewTarget.reportPath}
-          highlightQuery={previewTarget.searchQuery}
-          anchor={previewTarget.anchor}
-          onClose={() => setPreviewTarget(null)}
-          onOpenExternal={() => actions.open(previewTarget.path)}
-          onSave={() => actions.save(previewTarget.path)}
-          onSaved={load}
-          onPathChange={(nextPath, page) => {
-            setPreviewTarget({ path: nextPath, page });
-            load();
-          }}
-          onReviseWithAgent={canWrite ? onReviseWithAgent : undefined}
-        />
+        <Suspense
+          fallback={
+            <aside className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 items-center justify-center border-s border-border bg-card">
+              <SpiralMark spin className="h-5 w-5" />
+            </aside>
+          }
+        >
+          <LazyFilePreviewPane
+            path={previewTarget.path}
+            spaceId={spaceId}
+            canEdit={canWrite}
+            page={previewTarget.page}
+            reportPath={previewTarget.reportPath}
+            highlightQuery={previewTarget.searchQuery}
+            anchor={previewTarget.anchor}
+            onClose={() => setPreviewTarget(null)}
+            onOpenExternal={() => actions.open(previewTarget.path)}
+            onSave={() => actions.save(previewTarget.path)}
+            onSaved={load}
+            onPathChange={(nextPath, page) => {
+              setPreviewTarget({ path: nextPath, page });
+              load();
+            }}
+            onReviseWithAgent={canWrite ? onReviseWithAgent : undefined}
+          />
+        </Suspense>
       ) : null}
     </div>
   );

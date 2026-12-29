@@ -6,7 +6,7 @@ import type { LockView } from "../../src/shared/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useLightTheme } from "@/lib/appearance";
-import { SpringLogo } from "./ui/spring-logo";
+import { VideoWordmark } from "./ui/wordmark";
 
 const LockContext = createContext<{ configured: boolean; setup: () => void } | null>(null);
 
@@ -189,9 +189,8 @@ function LockScreen({ state, cancel }: { state: LockView; cancel: () => void }) 
 
   return (
     <main className="noli-lock flex h-screen flex-col overflow-y-auto bg-background px-8 py-6 text-foreground" data-testid={setup ? "lock-setup" : "lock-screen"}>
-      <div className="flex items-center gap-2 text-2xl font-black tracking-tight text-brand" dir="ltr">
-        <SpringLogo compact className="size-8" />
-        meridian0
+      <div className="flex">
+        <VideoWordmark compact />
       </div>
       <div className="mx-auto my-auto flex w-full max-w-[58rem] flex-col items-center justify-around gap-8 py-8 md:flex-row lg:gap-14">
         <PetNoli />
@@ -200,7 +199,7 @@ function LockScreen({ state, cancel }: { state: LockView; cancel: () => void }) 
           <h1 className="text-3xl font-bold tracking-tight">{setup ? t("Автоблокировка") : t("Рабочее место заблокировано")}</h1>
           {setup && (
             <>
-              <p className="text-sm text-muted-foreground">{t("Задайте отдельный пароль для meridian0 на этом устройстве.")}</p>
+              <p className="text-sm text-muted-foreground">{t("Задайте отдельный пароль для Meridian0 на этом устройстве.")}</p>
               <label className="flex flex-col gap-1.5 text-sm">
                 {t("После бездействия")}
                 <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className={field} data-testid="lock-delay">

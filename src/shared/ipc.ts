@@ -300,6 +300,7 @@ export const MAIN_INVOKE = {
       .strict(),
   ]),
   /** Open a link from a conversation in the external browser (http/https only). */
+  "connectors.command": z.tuple([z.object({ space: z.string().regex(/^[\w-]{1,64}$/).optional(), command: z.record(z.string(), z.unknown()) }).strict()]),
   "link.open": z.tuple([z.object({ url: z.string().url().max(4096) }).strict()]),
   /** Isolated HTML page preview (`WebContentsView` managed in main). */
   "pagePreview.open": z.tuple([

@@ -16,7 +16,7 @@ export class ExecutorHost {
   start(): void {
     // No network access and no main environment variables (tokens never leak there in any form).
     // Heap memory limit: a heavy or malicious document only crashes the executor; main restarts it.
-    const child = utilityProcess.fork(this.entry, [], { serviceName: "megabrain-executor", env: {}, stdio: "inherit", execArgv: ["--max-old-space-size=1024"] });
+    const child = utilityProcess.fork(this.entry, [], { serviceName: "meridian0-executor", env: {}, stdio: "inherit", execArgv: ["--max-old-space-size=1024"] });
     child.on("message", (m: ExecutorResponse) => {
       const done = this.pending.get(m.id);
       if (done) {

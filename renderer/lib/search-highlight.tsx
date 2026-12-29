@@ -48,15 +48,18 @@ export function splitHighlights(text: string, ranges: readonly SearchHighlightRa
   return out;
 }
 
-/**
- * Finds case-insensitive plain-text match ranges for `query` (or its whitespace-separated tokens) in `text`.
- * Pure string search with no regex construction from user input.
- */
-export function findQueryRanges(text: string, query: string): SearchHighlightRange[] {
+/** Pre-splits a highlight query into unique lowercase terms once per query change. */
+export function splitQueryTerms(query: string): readonly string[] {
   const trimmed = query.trim();
-  if (!text || !trimmed) return [];
+  if (!trimmed) return [];
+  const lower = trimmed.toLowerCase();
+  return Array.from(new Set([lower, ...lower.split(/\s+/).filter((w) => w.length >= 2)]));
+}
+
+/** Finds case-insensitive plain-text match ranges for pre-split lowercase terms in `text`. */
+export function findQueryRangesFromTerms(text: string, terms: readonly string[]): SearchHighlightRange[] {
+  if (!text || terms.length === 0) return [];
   const lowerText = text.toLowerCase();
-  const terms = Array.from(new Set([trimmed.toLowerCase(), ...trimmed.toLowerCase().split(/\s+/).filter((w) => w.length >= 2)]));
   const ranges: SearchHighlightRange[] = [];
   for (const term of terms) {
     let from = 0;
@@ -68,6 +71,15 @@ export function findQueryRanges(text: string, query: string): SearchHighlightRan
     }
   }
   return ranges;
+}
+
+/**
+ * Finds case-insensitive plain-text match ranges for `query` (or its whitespace-separated tokens) in `text`.
+ * Pure string search with no regex construction from user input.
+ */
+export function findQueryRanges(text: string, query: string): SearchHighlightRange[] {
+  if (!text) return [];
+  return findQueryRangesFromTerms(text, splitQueryTerms(query));
 }
 
 /** Safe React text highlighting using `<mark>` spans without `dangerouslySetInnerHTML`. */

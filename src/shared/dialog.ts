@@ -94,7 +94,7 @@ export type Approval = Omit<ApprovalRequest, "type" | "cursor"> & {
   readonly threadTitle?: string;
   readonly initiatedBy?: string;
 };
-export type Task = Omit<TaskUpdate, "type" | "cursor">;
+export type Task = Omit<TaskUpdate, "type" | "cursor"> & { readonly author?: MessageAuthor; readonly initiatedBy?: string };
 
 export interface DialogState {
   readonly items: readonly DialogItem[];
@@ -298,11 +298,12 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
     case "tool.started": {
       const author = authorOf(e);
       const runId = runIdOf(e);
+      const id = runId ? JSON.stringify([runId, e.toolCallId]) : e.toolCallId;
       return {
         ...s,
-        items: upsert(s.items, "tool", e.toolCallId, () => ({
+        items: upsert(s.items, "tool", id, () => ({
           kind: "tool",
-          id: e.toolCallId,
+          id,
           tool: e.tool,
           ...(e.summary ? { summary: e.summary } : {}),
           ...(author ? { author } : {}),
@@ -369,12 +370,13 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
       const artifact = (e as { artifact?: Artifact }).artifact;
       const author = authorOf(e);
       const runId = runIdOf(e);
-      let nextItems = upsert(s.items, "tool", e.toolCallId, (p) => {
+      const id = runId ? JSON.stringify([runId, e.toolCallId]) : e.toolCallId;
+      let nextItems = upsert(s.items, "tool", id, (p) => {
         const prev = p as Extract<DialogItem, { kind: "tool" }> | undefined;
         const nextAuthor = author ?? prev?.author;
         const nextRunId = runId ?? prev?.runId;
         return {
-          ...(prev ?? { kind: "tool", id: e.toolCallId, tool: e.tool }),
+          ...(prev ?? { kind: "tool", id, tool: e.tool }),
           outcome: e.outcome,
           ...(artifact ? { artifact } : {}),
           ...(nextAuthor ? { author: nextAuthor } : {}),

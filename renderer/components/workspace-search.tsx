@@ -290,13 +290,18 @@ export function WorkspaceSearchPalette({
     return () => window.removeEventListener("keydown", onCaptureKey, true);
   }, [onClose, open]);
 
+  const eventStateRef = useRef({ activeSpaceId, category, clearDebounce, executeSearch, onClose, open, query, t });
+  eventStateRef.current = { activeSpaceId, category, clearDebounce, executeSearch, onClose, open, query, t };
+
   // Reset current-space scope filter if the active space is revoked, and clear state on sign-out.
+  // Keep a single stable IPC subscription across typing, tab switches, and space navigation.
   useEffect(() => {
     const a = api();
     if (!a?.onEvent) return;
     return a.onEvent((e) => {
+      const st = eventStateRef.current;
       if (e.kind === "status" && e.status.session.state !== "signed_in") {
-        clearDebounce();
+        st.clearDebounce();
         seqRef.current += 1;
         setQuery("");
         setHits([]);
@@ -307,20 +312,20 @@ export function WorkspaceSearchPalette({
         setError(null);
         setRevokedNotice(null);
         setOnlyCurrentSpace(false);
-        onClose();
+        st.onClose();
         return;
       }
       if (e.kind === "space.revoked" && e.reason !== "role_changed") {
-        if (activeSpaceId && e.spaceId === activeSpaceId) {
+        if (st.activeSpaceId && e.spaceId === st.activeSpaceId) {
           setOnlyCurrentSpace(false);
-          setRevokedNotice(t("Доступ к пространству отозван — фильтр сброшен."));
-          if (open && query.trim()) {
-            executeSearch({ query, category, onlyCurrentSpace: false, offset: 0, append: false, spaceId: null });
+          setRevokedNotice(st.t("Доступ к пространству отозван — фильтр сброшен."));
+          if (st.open && st.query.trim()) {
+            st.executeSearch({ query: st.query, category: st.category, onlyCurrentSpace: false, offset: 0, append: false, spaceId: null });
           }
         }
       }
     });
-  }, [activeSpaceId, category, clearDebounce, executeSearch, onClose, open, query, t]);
+  }, []);
 
   useEffect(() => clearDebounce, [clearDebounce]);
 

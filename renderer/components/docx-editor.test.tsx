@@ -7,6 +7,7 @@ import { DocBlueprint, type DocxReadResult, type DocxWriteResult } from "../../s
 import type { MegabrainApi, UiEvent } from "@/lib/api";
 import { I18nProvider } from "@/lib/i18n";
 import { DocxEditorPane } from "./docx-editor";
+import * as docxBridge from "./docx-blueprint-tiptap";
 import { PagePreviewOcclusionProvider, usePagePreviewOcclude } from "./page-preview-occlusion";
 
 const SHA_V1 = "1".repeat(64);
@@ -623,5 +624,81 @@ describe("DocxEditorPane: встроенный редактор Word в 60% сп
     fireEvent.click(screen.getByTestId("docx-outline-toggle"));
     expect(screen.getByTestId("docx-outline").className).toContain("border-e");
     document.documentElement.dir = "ltr";
+  });
+
+  it("client-ui-performance: Ввод текста в DocxEditorPane не запускает tiptapToBlueprint и Zod на каждое нажатие клавиши", async () => {
+    // jsdom lacks Range.prototype.getClientRects used by ProseMirror's async scrollToSelection after focus().
+    const origGetClientRects = Range.prototype.getClientRects;
+    const origGetBoundingClientRect = Range.prototype.getBoundingClientRect;
+    Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    try {
+    const initialResult = makeReadResult();
+    const readDocx = vi.fn(async () => ({ ok: true as const, value: initialResult }));
+    const writeDocx = vi.fn(async (req: { path: string; blueprint: DocBlueprint }) => ({
+      ok: true as const,
+      value: makeWriteResult(req.path, SHA_V2),
+    }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { readDocx, writeDocx };
+
+    const tiptapSpy = vi.spyOn(docxBridge, "tiptapToBlueprint");
+    const zodSpy = vi.spyOn(DocBlueprint, "parse");
+
+    render(<DocxEditorPane path="docs/report.docx" onClose={vi.fn()} />);
+    await screen.findByTestId("docx-sheet");
+
+    // Loading a document must not invoke tiptapToBlueprint or DocBlueprint.parse.
+    expect(tiptapSpy).toHaveBeenCalledTimes(0);
+    expect(zodSpy).toHaveBeenCalledTimes(0);
+    expect(screen.queryByTestId("docx-dirty-badge")).toBeNull();
+
+    // Perform 20 consecutive editing transactions directly in the TipTap/ProseMirror document.
+    const pmEl = document.querySelector(".ProseMirror");
+    expect(pmEl).not.toBeNull();
+
+    // Trigger 20 distinct TipTap/ProseMirror editor updates via toolbar & callout/page-break actions.
+    const initialWordsText = screen.getByTestId("docx-stat-words").textContent;
+    for (let i = 0; i < 20; i += 1) {
+      if (i % 2 === 0) {
+        fireEvent.click(screen.getByTestId("docx-btn-bold"));
+      } else {
+        fireEvent.click(screen.getByTestId("docx-btn-italic"));
+      }
+      if (i === 5) {
+        fireEvent.click(screen.getByTestId("docx-btn-page-break"));
+      }
+      if (i === 10) {
+        fireEvent.click(screen.getByTestId("docx-btn-callout"));
+        fireEvent.change(screen.getByTestId("docx-callout-title"), { target: { value: "Итог 20" } });
+        fireEvent.click(screen.getByTestId("docx-callout-insert"));
+      }
+    }
+
+    // Dirty indicator updates synchronously via editor.state.doc.eq(...) without running tiptapToBlueprint or Zod.
+    expect(screen.getByTestId("docx-dirty-badge")).toBeTruthy();
+    expect(tiptapSpy).toHaveBeenCalledTimes(0);
+    expect(zodSpy).toHaveBeenCalledTimes(0);
+
+    // After the 300 ms debounce window, stats & outline recalculate directly from doc.descendants (still 0 blueprint/Zod calls).
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("docx-stat-pages").textContent).toContain("2");
+        expect(screen.getByTestId("docx-stat-words").textContent).not.toBe(initialWordsText);
+      },
+      { timeout: 1_500 },
+    );
+    expect(tiptapSpy).toHaveBeenCalledTimes(0);
+    expect(zodSpy).toHaveBeenCalledTimes(0);
+
+    // Explicit Save triggers tiptapToBlueprint + Zod validation exactly once and writes valid DOCX blueprint.
+    fireEvent.click(screen.getByTestId("docx-save"));
+    await waitFor(() => expect(writeDocx).toHaveBeenCalledTimes(1));
+    expect(tiptapSpy).toHaveBeenCalledTimes(1);
+    expect(zodSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("docx-dirty-badge")).toBeNull();
+    } finally {
+      Range.prototype.getClientRects = origGetClientRects;
+      Range.prototype.getBoundingClientRect = origGetBoundingClientRect;
+    }
   });
 });

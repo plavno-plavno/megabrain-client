@@ -1,16 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, Search, Table2, X } from "lucide-react";
 import type { ContextLevel, ContextTableResponse, PreviewAnchor, TablePreviewSheet, TabularCellValue } from "../../src/shared/context";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { findQueryRanges, HighlightedText } from "@/lib/search-highlight";
+import { findQueryRangesFromTerms, HighlightedText, splitQueryTerms } from "@/lib/search-highlight";
 import { cn, fileName } from "@/lib/utils";
 import { ContextMetaBadges } from "@/components/context-meta-badges";
 import { usePagePreviewOccluded } from "@/components/page-preview-occlusion";
+import { TableVirtualSpacer } from "@/components/virtual-spacer";
 import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
+
+const TABLE_ROW_HEIGHT_PX = 36;
+const TABLE_OVERSCAN = 10;
+const TABLE_DEFAULT_VIEWPORT_PX = 480;
+const TABLE_VIRTUALIZE_THRESHOLD = 40;
 
 type TableLoadState =
   | { status: "loading" }
@@ -100,8 +106,14 @@ export function TablePreviewPane({
   const [state, setState] = useState<TableLoadState>({ status: "loading" });
   const [activeSheetIndex, setActiveSheetIndex] = useState<number>(0);
   const [filterQuery, setFilterQuery] = useState<string>("");
+  const deferredFilterQuery = useDeferredValue(filterQuery);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(TABLE_DEFAULT_VIEWPORT_PX);
+  const scrollRafRef = useRef<number | null>(null);
 
   const tableAnchor = anchor?.kind === "table" ? anchor : undefined;
+  const anchorRef = useRef(anchor);
+  anchorRef.current = anchor;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,6 +145,7 @@ export function TablePreviewPane({
       (res) => {
         if (cancelled) return;
         if (res.ok) {
+          setActiveSheetIndex(findInitialSheetIndex(res.value.sheets, anchorRef.current));
           setState({ status: "ready", data: res.value });
         } else {
           setState({ status: "error", code: res.error.code });
@@ -172,8 +185,9 @@ export function TablePreviewPane({
   const highlightColLower =
     isSheetHighlighted && tableAnchor?.col?.trim() ? tableAnchor.col.trim().toLowerCase() : null;
 
-  const filterTrimmed = filterQuery.trim();
+  const filterTrimmed = deferredFilterQuery.trim();
   const activeHighlightTerm = filterTrimmed || (highlightQuery ?? "").trim();
+  const highlightTerms = useMemo(() => splitQueryTerms(activeHighlightTerm), [activeHighlightTerm]);
 
   const visibleRows = useMemo(() => {
     if (!activeSheet) return [] as Array<{ readonly rowNum: number; readonly row: Record<string, TabularCellValue> }>;
@@ -193,16 +207,86 @@ export function TablePreviewPane({
     return out;
   }, [activeSheet, filterTrimmed]);
 
-  // Auto-scroll first highlighted row into view when citation points to a row range.
+  // Measure viewport height via ResizeObserver (fallback to TABLE_DEFAULT_VIEWPORT_PX when 0 in jsdom).
+  useEffect(() => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const h = el.clientHeight;
+      setViewportHeight(h > 0 ? h : TABLE_DEFAULT_VIEWPORT_PX);
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [state.status]);
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    },
+    [],
+  );
+
+  const handleGridScroll = useCallback(() => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    if (typeof requestAnimationFrame !== "function") {
+      setScrollTop(el.scrollTop);
+      return;
+    }
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      if (gridScrollRef.current) setScrollTop(gridScrollRef.current.scrollTop);
+    });
+  }, []);
+
+  // Reset scroll to top on sheet or filter change (unless citation anchor positions us explicitly).
+  useEffect(() => {
+    if (highlightRowStart !== undefined) return;
+    setScrollTop(0);
+    if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0;
+  }, [safeSheetIndex, filterTrimmed, highlightRowStart]);
+
+  // Auto-scroll first highlighted row into view (and shift virtual window immediately) when citation points to a row range.
   useEffect(() => {
     if (state.status !== "ready" || highlightRowStart === undefined) return;
+    const targetIdx = visibleRows.findIndex((r) => r.rowNum >= highlightRowStart);
+    if (targetIdx >= 0) {
+      const targetTop = Math.max(0, targetIdx * TABLE_ROW_HEIGHT_PX - Math.floor(viewportHeight / 2));
+      setScrollTop(targetTop);
+      if (gridScrollRef.current) {
+        gridScrollRef.current.scrollTop = targetTop;
+      }
+    }
     const raf =
       typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb: () => void) => setTimeout(cb, 0);
     raf(() => {
       const firstRow = gridScrollRef.current?.querySelector<HTMLElement>('tr[data-row-highlighted="true"]');
       firstRow?.scrollIntoView?.({ block: "center" });
     });
-  }, [state, safeSheetIndex, highlightRowStart, highlightRowEnd]);
+  }, [state, safeSheetIndex, highlightRowStart, highlightRowEnd, visibleRows, viewportHeight]);
+
+  const shouldVirtualize = visibleRows.length > TABLE_VIRTUALIZE_THRESHOLD;
+  const { windowRows, topSpacerPx, bottomSpacerPx } = useMemo(() => {
+    if (!shouldVirtualize) {
+      return { windowRows: visibleRows, topSpacerPx: 0, bottomSpacerPx: 0 };
+    }
+    const total = visibleRows.length;
+    const firstVisible = Math.floor(Math.max(0, scrollTop) / TABLE_ROW_HEIGHT_PX);
+    const visibleCount = Math.ceil(Math.max(TABLE_ROW_HEIGHT_PX, viewportHeight) / TABLE_ROW_HEIGHT_PX);
+    const startIdx = Math.max(0, firstVisible - TABLE_OVERSCAN);
+    const endIdx = Math.min(total, firstVisible + visibleCount + TABLE_OVERSCAN);
+    return {
+      windowRows: visibleRows.slice(startIdx, endIdx),
+      topSpacerPx: startIdx * TABLE_ROW_HEIGHT_PX,
+      bottomSpacerPx: Math.max(0, (total - endIdx) * TABLE_ROW_HEIGHT_PX),
+    };
+  }, [scrollTop, shouldVirtualize, viewportHeight, visibleRows]);
 
   const formatLabel = state.status === "ready" ? state.data.format.toUpperCase() : fallbackFormatLabel(path);
 
@@ -346,6 +430,7 @@ export function TablePreviewPane({
       {/* Table body */}
       <div
         ref={gridScrollRef}
+        onScroll={handleGridScroll}
         data-testid="table-preview-pane"
         className="min-h-0 flex-1 overflow-auto bg-background/60"
       >
@@ -403,51 +488,55 @@ export function TablePreviewPane({
                   </td>
                 </tr>
               ) : (
-                visibleRows.map(({ row, rowNum }) => {
-                  const isRowHi =
-                    highlightRowStart !== undefined &&
-                    highlightRowEnd !== undefined &&
-                    rowNum >= highlightRowStart &&
-                    rowNum <= highlightRowEnd;
-                  return (
-                    <tr
-                      key={rowNum}
-                      data-testid="table-row"
-                      data-row-number={String(rowNum)}
-                      data-row-highlighted={isRowHi ? "true" : undefined}
-                      className={cn(
-                        "transition-colors",
-                        isRowHi ? "bg-amber-400/15 hover:bg-amber-400/20" : "hover:bg-accent/40",
-                      )}
-                    >
-                      <td className="border-e border-border/60 px-2.5 py-1.5 text-end font-mono text-[11px] text-muted-foreground tabular-nums select-none">
-                        {rowNum}
-                      </td>
-                      {activeSheet.columns.map((col, colIdx) => {
-                        const raw = row[col];
-                        const cellText = formatCellValue(raw);
-                        const isNumeric = typeof raw === "number";
-                        const isColHi = highlightColLower !== null && col.trim().toLowerCase() === highlightColLower;
-                        const ranges = activeHighlightTerm && cellText ? findQueryRanges(cellText, activeHighlightTerm) : [];
-                        return (
-                          <td
-                            key={`${rowNum}-${colIdx}`}
-                            data-col-name={col}
-                            data-col-highlighted={isColHi ? "true" : undefined}
-                            dir="auto"
-                            className={cn(
-                              "max-w-72 border-e border-border/40 px-3 py-1.5 align-top [overflow-wrap:anywhere] last:border-e-0",
-                              isNumeric && "font-mono tabular-nums",
-                              isRowHi && isColHi ? "bg-amber-400/25 font-medium" : isColHi ? "bg-brand/5" : undefined,
-                            )}
-                          >
-                            {ranges.length > 0 ? <HighlightedText text={cellText} ranges={ranges} /> : cellText}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })
+                <>
+                  <TableVirtualSpacer heightPx={topSpacerPx} colSpan={activeSheet.columns.length + 1} position="top" />
+                  {windowRows.map(({ row, rowNum }) => {
+                    const isRowHi =
+                      highlightRowStart !== undefined &&
+                      highlightRowEnd !== undefined &&
+                      rowNum >= highlightRowStart &&
+                      rowNum <= highlightRowEnd;
+                    return (
+                      <tr
+                        key={rowNum}
+                        data-testid="table-row"
+                        data-row-number={String(rowNum)}
+                        data-row-highlighted={isRowHi ? "true" : undefined}
+                        className={cn(
+                          "vtable-row transition-colors",
+                          isRowHi ? "bg-amber-400/15 hover:bg-amber-400/20" : "hover:bg-accent/40",
+                        )}
+                      >
+                        <td className="border-e border-border/60 px-2.5 py-1.5 text-end font-mono text-[11px] text-muted-foreground tabular-nums select-none">
+                          {rowNum}
+                        </td>
+                        {activeSheet.columns.map((col, colIdx) => {
+                          const raw = row[col];
+                          const cellText = formatCellValue(raw);
+                          const isNumeric = typeof raw === "number";
+                          const isColHi = highlightColLower !== null && col.trim().toLowerCase() === highlightColLower;
+                          const ranges = highlightTerms.length > 0 && cellText ? findQueryRangesFromTerms(cellText, highlightTerms) : [];
+                          return (
+                            <td
+                              key={`${rowNum}-${colIdx}`}
+                              data-col-name={col}
+                              data-col-highlighted={isColHi ? "true" : undefined}
+                              dir="auto"
+                              className={cn(
+                                "max-w-72 truncate border-e border-border/40 px-3 py-1.5 align-middle last:border-e-0",
+                                isNumeric && "font-mono tabular-nums",
+                                isRowHi && isColHi ? "bg-amber-400/25 font-medium" : isColHi ? "bg-brand/5" : undefined,
+                              )}
+                            >
+                              {ranges.length > 0 ? <HighlightedText text={cellText} ranges={ranges} /> : cellText}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                  <TableVirtualSpacer heightPx={bottomSpacerPx} colSpan={activeSheet.columns.length + 1} position="bottom" />
+                </>
               )}
             </tbody>
           </table>

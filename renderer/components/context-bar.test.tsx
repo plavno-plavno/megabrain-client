@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { queryCache } from "@/lib/query-cache";
 import { ContextBar } from "./context-bar";
 import { ContextMetaBadges, formatExpiryDate, inferContextLevelFromScope, isContextExpired } from "./context-meta-badges";
 
@@ -7,6 +8,7 @@ const ML_JARGON_RE = /вектор|чанк|\brag\b|эмбеддинг|\bvlm\b|\
 
 afterEach(() => {
   cleanup();
+  queryCache.clear();
   delete (globalThis as { megabrain?: unknown }).megabrain;
 });
 
@@ -366,5 +368,27 @@ describe("space-context-ui (Stage 5): ContextMetaBadges и адаптивный 
       departmentName: "Продажи",
       expiresAt: "2099-06-01T00:00:00.000Z",
     });
+  });
+
+  it("кэширует getActiveContexts в пределах 10s TTL при повторном монтировании и сбрасывает кэш при refreshNonce", async () => {
+    const getActiveContexts = vi.fn().mockResolvedValue({
+      ok: true,
+      value: { items: [], hasDepartmentContext: false, hasCompanyContext: true },
+    });
+    (globalThis as { megabrain?: unknown }).megabrain = { getActiveContexts };
+
+    const first = render(<ContextBar spaceId="spc_cache" threadId="thr_cache" online={true} />);
+    await waitFor(() => expect(first.getByTestId("context-chip-company")).toBeTruthy());
+    expect(getActiveContexts).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // Remounting same thread within 10s TTL serves from queryCache (0 extra IPC calls).
+    const second = render(<ContextBar spaceId="spc_cache" threadId="thr_cache" online={true} />);
+    await waitFor(() => expect(second.getByTestId("context-chip-company")).toBeTruthy());
+    expect(getActiveContexts).toHaveBeenCalledTimes(1);
+
+    // Explicit refreshNonce invalidates and re-fetches.
+    second.rerender(<ContextBar spaceId="spc_cache" threadId="thr_cache" online={true} refreshNonce={1} />);
+    await waitFor(() => expect(getActiveContexts).toHaveBeenCalledTimes(2));
   });
 });

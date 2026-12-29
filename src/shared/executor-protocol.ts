@@ -1,4 +1,14 @@
-/** Messages between main and worker (utilityProcess). The worker has neither a token nor network access to the gateway (design, decision 1). */
+/**
+ * Messages between main and worker (utilityProcess). The worker has neither a token nor network access to the gateway
+ * (design, decision 1). Binary payloads (`Uint8Array`) are passed directly via structured clone without base64.
+ */
+export type InternalExecutorTool =
+  | "internal.extractPdfPages"
+  | "internal.extractDocumentText"
+  | "internal.parseDocx"
+  | "internal.compileDocx"
+  | "internal.parseTabular";
+
 export interface RunRequest {
   readonly kind: "run";
   readonly id: string;

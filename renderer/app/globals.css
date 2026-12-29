@@ -440,8 +440,19 @@
     box-shadow: 0 0 0 10px transparent;
   }
 }
-/* Login screen intro: wordmark letters fly in from left (m e g a), right (r a i n), and top (b),
- * each with its own curve — overshoot, bounce, sharp start, or soft deceleration. */
+/* The last glyph shares the letter mask and follows the ninth entrance path. */
+.wordmark-zero {
+  display: inline-block;
+  width: 0.76em;
+  height: 0.76em;
+  margin-inline-start: 0.085em;
+  vertical-align: -0.025em;
+}
+.wordmark-zero:not(.fly-letter) {
+  width: 0.85em;
+  height: 0.85em;
+  vertical-align: -0.07em;
+}
 .fly-letter {
   display: inline-block;
   animation-fill-mode: both;
@@ -747,6 +758,21 @@ html.lenis body {
 }
 .spiral-brand {
   background: linear-gradient(135deg, #5b45d6, #3a2593 55%, #2a1b74);
+}
+/* Static multi-layered brand gradients (zero video decoder / zero inline styles). */
+.brand-wave-static {
+  background-color: #785ae8;
+  background-image:
+    radial-gradient(120% 90% at 20% 25%, #7c5cffaa 0%, transparent 58%),
+    radial-gradient(110% 85% at 82% 75%, #7655edcc 0%, transparent 60%),
+    linear-gradient(120deg, #785ae8 0%, #6945da 48%, #8c71fa 100%);
+}
+.brand-wave-static-compact {
+  background-color: #9a82ff;
+  background-image:
+    radial-gradient(125% 95% at 22% 20%, #9b82ffcc 0%, transparent 56%),
+    radial-gradient(115% 85% at 80% 78%, #8a73facc 0%, transparent 58%),
+    linear-gradient(115deg, #9a82ff 0%, #795bed 50%, #aa94ff 100%);
 }
 /* Spring spin: full turn with ease-in-out and subtle scale breathing. */
 @keyframes mb-spiral-spin {
@@ -1332,6 +1358,24 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
   transform-origin: top;
   animation: file-filter-in 180ms cubic-bezier(.2, .8, .25, 1);
 }
+
+/* CSP-safe VirtualSpacer height steps (zero inline style="..." under style-src 'self'). */
+.vh-1 { height: 1px; }
+.vh-2 { height: 2px; }
+.vh-4 { height: 4px; }
+.vh-8 { height: 8px; }
+.vh-16 { height: 16px; }
+.vh-32 { height: 32px; }
+.vh-64 { height: 64px; }
+.vh-128 { height: 128px; }
+.vh-256 { height: 256px; }
+.vh-512 { height: 512px; }
+.vh-1024 { height: 1024px; }
+.vh-2048 { height: 2048px; }
+.vh-4096 { height: 4096px; }
+.vh-8192 { height: 8192px; }
+
+.vtable-row { height: 36px; }
 
 /* Each strip has four drawings: rest, lift, paw in, paw out. */
 @keyframes noli-wave {

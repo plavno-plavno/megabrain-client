@@ -9,8 +9,8 @@ export function buildCsp(scriptHashes: readonly string[]): string {
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    // Login screen background video — served only from the app bundle.
-    "media-src 'self'",
+    // Bundled login video and authorized inline Telegram voice notes.
+    "media-src 'self' data:",
     "connect-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",

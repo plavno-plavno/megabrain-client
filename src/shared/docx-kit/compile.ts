@@ -570,7 +570,7 @@ export async function compileDocx(input: DocBlueprint): Promise<CompiledDocx> {
 
   const doc = new Document({
     title: blueprint.meta.title,
-    creator: blueprint.meta.author ?? "megabrain",
+    creator: blueprint.meta.author ?? "Meridian0",
     description: blueprint.meta.subtitle,
     features: hasToc ? { updateFields: true } : undefined,
     styles: {

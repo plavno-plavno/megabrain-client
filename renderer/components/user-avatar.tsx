@@ -109,7 +109,7 @@ export function UserAvatar({ name, email, avatarUrl, seed, size = "lg", classNam
   );
 }
 
-/** Circular Orchestrator avatar based on the megabrain spiral logo. */
+/** Circular Orchestrator avatar based on the Meridian0 spiral logo. */
 export function OrchestratorAvatar({
   size = "lg",
   spin = false,

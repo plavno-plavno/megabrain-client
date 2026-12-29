@@ -17,6 +17,28 @@ function hasOccludingDomOverlay(): boolean {
   return document.body.querySelector(OCCLUDE_SELECTOR) !== null;
 }
 
+function nodeCouldAffectOcclusion(node: Node): boolean {
+  if (node.nodeType !== 1) return false;
+  const el = node as Element;
+  if (el.matches(OCCLUDE_SELECTOR)) return true;
+  return el.childElementCount > 0 && el.querySelector(OCCLUDE_SELECTOR) !== null;
+}
+
+function mutationsCouldAffectOcclusion(records: readonly MutationRecord[]): boolean {
+  for (const m of records) {
+    if (m.type === "attributes") return true;
+    if (m.type === "childList") {
+      for (const node of m.addedNodes) {
+        if (nodeCouldAffectOcclusion(node)) return true;
+      }
+      for (const node of m.removedNodes) {
+        if (nodeCouldAffectOcclusion(node)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Tracks full-screen modal overlays in the app so the native Electron `WebContentsView`
  * (which always paints above DOM) hides immediately while any modal is visible.
@@ -74,17 +96,34 @@ export function usePagePreviewOccluded(): boolean {
 
   useEffect(() => {
     if (typeof document === "undefined" || !document.body) return;
-    const check = () => setDomOccluded(hasOccludingDomOverlay());
+    let disposed = false;
+    let scheduled = false;
+    const check = () => {
+      if (disposed) return;
+      const next = hasOccludingDomOverlay();
+      setDomOccluded((prev) => (prev === next ? prev : next));
+    };
     check();
     if (typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(check);
+    const observer = new MutationObserver((records) => {
+      if (!mutationsCouldAffectOcclusion(records)) return;
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        check();
+      });
+    });
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ["role", "aria-modal", "data-page-preview-occlude"],
     });
-    return () => observer.disconnect();
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
   }, []);
 
   return Boolean(ctx?.occluded) || domOccluded;

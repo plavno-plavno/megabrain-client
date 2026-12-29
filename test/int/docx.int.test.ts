@@ -2,6 +2,7 @@ import { tmpdir } from "node:os";
 import { PROTOCOL_VERSION } from "@megabrain/contracts";
 import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runTool } from "../../src/executor/run.js";
 import { GatewayConnection } from "../../src/main/gateway/connection.js";
 import { memoryCursorStore } from "../../src/main/gateway/cursor-store.js";
 import { SpaceActions } from "../../src/main/space-actions.js";
@@ -31,7 +32,7 @@ describe("Интеграция: DOCX чтение, запись, создани�
     let online = false;
     sf = new SpaceFiles({
       send: (m) => conn.sendRaw(m),
-      executor: { request: async () => ({ id: "e1", kind: "result", ok: true, result: {} }) },
+      executor: { request: (m) => runTool({ ...m, id: "e1" }) },
       uploadFileTypes: () => undefined,
     });
     conn = new GatewayConnection({

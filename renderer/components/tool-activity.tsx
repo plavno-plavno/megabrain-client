@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronDown, ChevronRight, CircleCheck, CircleX } from "lucide-react";
 import type { DialogItem } from "../../src/shared/dialog";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ export function groupDialogItems(items: readonly DialogItem[]): FeedEntry[] {
   };
   for (const item of items) {
     if (item.kind === "tool" && !isStandaloneArtifact(item)) {
+      if (pending.length && pending[0]!.runId !== item.runId) flush();
       pending.push(item);
       continue;
     }
@@ -49,11 +50,30 @@ function formatStepCount(n: number, t: T): string {
   return t("{n} шагов", { n });
 }
 
+const SUMMARY_PREFIXES = [
+  "Читает фрагмент", "Читает файл", "Ищет в документах", "Анализирует таблицу", "Просматривает",
+  "Загружает файл", "Разбирает документ", "Сохраняет артефакт", "Запускает агента", "Запрос к",
+];
+
 export function formatToolStep(it: ToolDialogItem, t: T, running: boolean): string {
   const rawSummary = it.summary?.trim();
-  if (rawSummary && !RAW_TOOL_ID_RE.test(rawSummary)) return rawSummary;
+  if (rawSummary && !RAW_TOOL_ID_RE.test(rawSummary)) {
+    // The gateway includes filenames and queries in its summaries. Translate only the fixed prefix.
+    const full = t(rawSummary);
+    if (full !== rawSummary) return full;
+    const prefix = SUMMARY_PREFIXES.find((key) => rawSummary.startsWith(key + " ") || rawSummary.startsWith(key + ":"));
+    return prefix ? t(prefix) + rawSummary.slice(prefix.length) : rawSummary;
+  }
   const base = it.tool.replace(/@\d+$/, "");
   switch (base) {
+    case "context.read":
+      return t("Читает фрагмент документа");
+    case "context.search":
+      return t("Ищет в документах");
+    case "context.list":
+      return t("Просматривает доступные документы");
+    case "context.query":
+      return t("Анализирует таблицу");
     case "space.read":
     case "fs.read":
       return running ? t("Читает файл") : t("Прочитан файл");
@@ -137,7 +157,7 @@ function StepIcon({ outcome }: { outcome: ToolOutcome }) {
 }
 
 /** Claude-style single-line live progress indicator collapsing a sequence of background tool calls. */
-export function ToolActivityLine({
+export const ToolActivityLine = memo(function ToolActivityLine({
   tools,
   testId,
   className,
@@ -213,4 +233,9 @@ export function ToolActivityLine({
       ) : null}
     </div>
   );
-}
+}, (prev, next) =>
+  prev.testId === next.testId &&
+  prev.className === next.className &&
+  prev.tools.length === next.tools.length &&
+  prev.tools.every((item, i) => item === next.tools[i]),
+);

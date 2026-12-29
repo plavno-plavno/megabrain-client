@@ -24,6 +24,8 @@ function fallbackFileName(file: File, index: number): string {
   return ext && !base.toLowerCase().endsWith(ext) ? `${base}${ext}` : base;
 }
 
+const MAX_DROPPED_FILE_BYTES = 50 * 1024 * 1024;
+
 async function attachDroppedFiles(files: File[], space?: { spaceId?: string; streamKey?: string; originThreadId?: string }): Promise<string[]> {
   const target = {
     ...(space?.spaceId ? { spaceId: space.spaceId } : {}),
@@ -43,8 +45,11 @@ async function attachDroppedFiles(files: File[], space?: { spaceId?: string; str
       paths.push(localPath);
       continue;
     }
+    if (typeof f.size === "number" && f.size > MAX_DROPPED_FILE_BYTES) {
+      continue;
+    }
     const data = new Uint8Array(await f.arrayBuffer());
-    if (data.byteLength <= 50 * 1024 * 1024) {
+    if (data.byteLength <= MAX_DROPPED_FILE_BYTES) {
       buffers.push({ name: fallbackFileName(f, i), data });
     }
   }
@@ -159,6 +164,7 @@ const api = {
   setLanguage: (language: string) => invoke("settings.setLanguage", language),
   getLanguage: () => invoke("settings.getLanguage"),
   openApproval: (requestId: string) => invoke("approval.open", { requestId }),
+  connectors: (command: Record<string, unknown>, space?: string) => invoke("connectors.command", { command, space }),
   openLink: (url: string) => invoke("link.open", { url }),
   openPagePreview: (req: { path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }) =>
     invoke("pagePreview.open", req),

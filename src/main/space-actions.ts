@@ -34,6 +34,7 @@ import {
 } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
 import { SpaceFilesError, type SpaceFiles } from "./space-files.js";
+import { ByteLruCache } from "./byte-lru-cache.js";
 import { parseTabularPreviewInMain } from "./tabular-preview.js";
 
 /** Attachments per message — no more than what the gateway accepts. */
@@ -53,7 +54,12 @@ export const canOpen = (path: string): boolean => OPENABLE.test(path);
 
 export interface SpaceActionsDeps {
   readonly files: Pick<SpaceFiles, "upload" | "downloadUrl"> &
-    Partial<Pick<SpaceFiles, "write" | "previewDocument" | "list" | "readBlocks" | "readTable" | "extractPdfPages">>;
+    Partial<
+      Pick<
+        SpaceFiles,
+        "write" | "previewDocument" | "list" | "readBlocks" | "readTable" | "extractPdfPages" | "parseDocx" | "compileDocx" | "parseTabular"
+      >
+    >;
   readonly emit: (e: UiEvent) => void;
   /** Directory for files to be opened (temporary). */
   readonly tempDir: () => string;
@@ -63,6 +69,7 @@ export interface SpaceActionsDeps {
   readonly pickSavePath: (defaultPath: string) => Promise<string | undefined>;
   readonly openPath: (path: string) => Promise<string>;
   readonly fetch?: typeof fetch;
+  readonly cache?: ByteLruCache;
   readonly log?: (msg: string) => void;
   readonly tr?: (key: string) => string;
 }
@@ -75,9 +82,32 @@ function uploadThread(target?: { spaceId?: string; streamKey?: string; originThr
   return stream?.spaceId === target.spaceId ? stream.threadId : undefined;
 }
 
+function cacheKeyFor(path: string, spaceId?: string): string {
+  return `${spaceId ?? "personal"}\0${path}`;
+}
+
 /** User actions on space files: attach, open, save. */
 export class SpaceActions {
-  constructor(private readonly d: SpaceActionsDeps) {}
+  private readonly cache: ByteLruCache;
+
+  constructor(private readonly d: SpaceActionsDeps) {
+    this.cache = d.cache ?? new ByteLruCache();
+  }
+
+  /** Invalidates a single cached file download (called on local writes, deletes, conflicts, and artifact updates). */
+  invalidateCache(path: string, spaceId?: string): void {
+    this.cache.delete(cacheKeyFor(path, spaceId));
+  }
+
+  /** Invalidates all cached downloads belonging to a revoked/archived collaborative space. */
+  invalidateSpaceCache(spaceId: string): void {
+    this.cache.deleteByPrefix(`${spaceId}\0`);
+  }
+
+  /** Clears the entire in-memory download cache (called on logout or session invalidation). */
+  clearCache(): void {
+    this.cache.clear();
+  }
 
   /** Files from the system file picker dialog. Returns attachment IDs; upload progress is reported via `attachment` events. */
   async attachPicked(opts?: { spaceId?: string; streamKey?: string; originThreadId?: string }): Promise<string[]> {
@@ -163,14 +193,69 @@ export class SpaceActions {
   }
 
   private async download(path: string, spaceId?: string, maxBytes: number = MAX_DOWNLOAD): Promise<Uint8Array> {
+    const key = cacheKeyFor(path, spaceId);
+    const cached = this.cache.get(key);
+    if (cached !== undefined) {
+      if (cached.byteLength > maxBytes) throw new SpaceFilesError("too_large", "file is too large");
+      return cached;
+    }
     const url = await this.d.files.downloadUrl(path, spaceId);
     if (!/^https?:\/\//i.test(url)) throw new SpaceFilesError("failed", "unexpected download link");
-    const res = await (this.d.fetch ?? fetch)(url, { signal: AbortSignal.timeout(5 * 60_000) });
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5 * 60_000)]);
+    const res = await (this.d.fetch ?? fetch)(url, { signal });
     if (!res.ok) throw new SpaceFilesError("failed", `download failed (${res.status})`);
-    const contentLen = Number(res.headers.get("content-length"));
-    if (Number.isFinite(contentLen) && contentLen > maxBytes) throw new SpaceFilesError("too_large", "file is too large");
+    const rawContentLen = res.headers.get("content-length");
+    if (rawContentLen !== null && rawContentLen.trim() !== "") {
+      const contentLen = Number(rawContentLen);
+      if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+        await res.body?.cancel?.().catch(() => undefined);
+        controller.abort();
+        throw new SpaceFilesError("too_large", "file is too large");
+      }
+    }
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            controller.abort();
+            throw new SpaceFilesError("too_large", "file is too large");
+          }
+          chunks.push(value);
+        }
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          // lock already released
+        }
+      }
+      let out: Uint8Array;
+      if (chunks.length === 0) out = new Uint8Array(0);
+      else if (chunks.length === 1) out = chunks[0]!;
+      else {
+        const merged = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        out = merged;
+      }
+      this.cache.set(key, out);
+      return out;
+    }
     const buf = new Uint8Array(await res.arrayBuffer());
     if (buf.byteLength > maxBytes) throw new SpaceFilesError("too_large", "file is too large");
+    this.cache.set(key, buf);
     return buf;
   }
 
@@ -192,7 +277,10 @@ export class SpaceActions {
     if (/^(png|jpe?g|webp|gif|bmp)$/.test(ext)) {
       const data = await this.download(path, spaceId, MAX_BINARY_PREVIEW);
       const mime = detectRasterImageMime(data) ?? (/^GIF8[79]a$/.test(Buffer.from(data.subarray(0, 6)).toString("latin1")) ? "image/gif" : null);
-      if (!mime) throw new SpaceFilesError("unsupported", "invalid image");
+      if (!mime) {
+        this.invalidateCache(path, spaceId);
+        throw new SpaceFilesError("unsupported", "invalid image");
+      }
       return { kind: "image", dataUrl: `data:${mime};base64,${Buffer.from(data).toString("base64")}` };
     }
     if (!isExtractableDocument(path) || !this.d.files.previewDocument) throw new SpaceFilesError("unsupported", "no inline preview");
@@ -202,6 +290,9 @@ export class SpaceActions {
       const target = join(dir, `preview.${ext}`);
       await writeFile(target, data, { mode: 0o600 });
       return { kind: "document", text: await this.d.files.previewDocument(target) };
+    } catch (e) {
+      this.invalidateCache(path, spaceId);
+      throw e;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -275,8 +366,13 @@ export class SpaceActions {
     }
     const data = await this.download(path, spaceId, MAX_BINARY_PREVIEW);
     try {
+      if (this.d.files.parseTabular) {
+        return await this.d.files.parseTabular(path, data);
+      }
       return await parseTabularPreviewInMain(path, data);
-    } catch {
+    } catch (e) {
+      this.invalidateCache(path, spaceId);
+      if (e instanceof SpaceFilesError) throw e;
       throw new SpaceFilesError("invalid_tabular", "failed to parse tabular file");
     }
   }
@@ -284,7 +380,7 @@ export class SpaceActions {
   /** Downloads and decodes a Markdown file (`.md`) for in-app preview. */
   async readMarkdown(path: string, spaceId?: string): Promise<string> {
     if (!/\.md$/i.test(path)) throw new SpaceFilesError("unsupported", "only markdown files can be previewed");
-    const data = await this.download(path, spaceId);
+    const data = await this.download(path, spaceId, MAX_PREVIEW);
     if (data.byteLength > MAX_PREVIEW) throw new SpaceFilesError("too_large", "file is too large");
     return new TextDecoder("utf-8").decode(data);
   }
@@ -292,19 +388,27 @@ export class SpaceActions {
   /** Downloads and decodes any supported text file (`.md`, `.json`, `.txt`, etc.). */
   async readText(path: string, spaceId?: string): Promise<string> {
     if (!isTextPreviewablePath(path)) throw new SpaceFilesError("unsupported", "file type cannot be previewed as text");
-    const data = await this.download(path, spaceId);
+    const data = await this.download(path, spaceId, MAX_PREVIEW);
     if (data.byteLength > MAX_PREVIEW) throw new SpaceFilesError("too_large", "file is too large");
     const sample = data.subarray(0, Math.min(8192, data.byteLength));
-    if (sample.includes(0)) throw new SpaceFilesError("unsupported", "binary file cannot be previewed as text");
+    if (sample.includes(0)) {
+      this.invalidateCache(path, spaceId);
+      throw new SpaceFilesError("unsupported", "binary file cannot be previewed as text");
+    }
     return new TextDecoder("utf-8").decode(data);
   }
 
-  /** Writes an edited text file to the space (creates a new version). */
+  /** Writes an edited text file to the space (creates a new version) and invalidates cached bytes. */
   async writeText(path: string, content: string, spaceId?: string): Promise<SpaceFile> {
     if (!isTextPreviewablePath(path)) throw new SpaceFilesError("unsupported", "file type cannot be edited as text");
     if (Buffer.byteLength(content, "utf8") > MAX_PREVIEW) throw new SpaceFilesError("too_large", "file is too large");
     if (!this.d.files.write) throw new SpaceFilesError("unavailable", "file writing is not supported");
-    return this.d.files.write(path, content, mediaTypeForTextPath(path), spaceId);
+    this.invalidateCache(path, spaceId);
+    try {
+      return await this.d.files.write(path, content, mediaTypeForTextPath(path), spaceId);
+    } finally {
+      this.invalidateCache(path, spaceId);
+    }
   }
 
   /** Saves to a user-selected location (defaults to "Downloads"). Returns false if the user cancelled. */
@@ -360,13 +464,13 @@ export class SpaceActions {
     if (err) throw new SpaceFilesError("failed", err);
   }
 
-  /** Downloads a `.docx` in main (<= 10 MiB), enforces ZIP-bomb guards, and returns a validated `DocBlueprint` v1. */
+  /** Downloads a `.docx` (<= 10 MiB), enforces ZIP-bomb guards in the isolated executor, and returns `DocBlueprint` v1. */
   async readDocx(path: string, spaceId?: string): Promise<DocxReadResult> {
     if (!isDocxPath(path)) throw new SpaceFilesError("unsupported", "only docx files can be read");
     const data = await this.download(path, spaceId, DOCX_MAX_BYTES);
     const sha256 = createHash("sha256").update(data).digest("hex");
     try {
-      const parsed = await parseDocx(data);
+      const parsed = this.d.files.parseDocx ? await this.d.files.parseDocx(data) : await parseDocx(data);
       return {
         blueprint: parsed.blueprint,
         sha256,
@@ -378,25 +482,32 @@ export class SpaceActions {
         size: parsed.size,
       };
     } catch (e) {
+      this.invalidateCache(path, spaceId);
       throw mapDocxKitError(e);
     }
   }
 
-  /** Compiles a `DocBlueprint` v1 in main (<= 10 MiB) and writes base64 bytes with optional `expectedSha256`. */
+  /** Compiles a `DocBlueprint` v1 in the isolated executor (<= 10 MiB) and writes bytes with optional `expectedSha256`. */
   async writeDocx(path: string, blueprint: DocBlueprint, expectedSha256?: string, spaceId?: string): Promise<DocxWriteResult> {
     if (!isDocxPath(path)) throw new SpaceFilesError("unsupported", "only docx files can be written");
     if (!this.d.files.write) throw new SpaceFilesError("unavailable", "file writing is not supported");
     let compiled;
     try {
-      compiled = await compileDocx(blueprint);
+      compiled = this.d.files.compileDocx ? await this.d.files.compileDocx(blueprint) : await compileDocx(blueprint);
     } catch (e) {
       throw mapDocxKitError(e);
     }
     const base64 = Buffer.from(compiled.bytes).toString("base64");
-    const file = await this.d.files.write(path, base64, DOCX_MIME, spaceId, {
-      encoding: "base64",
-      ...(expectedSha256 ? { expectedSha256 } : {}),
-    });
+    this.invalidateCache(path, spaceId);
+    let file: SpaceFile;
+    try {
+      file = await this.d.files.write(path, base64, DOCX_MIME, spaceId, {
+        encoding: "base64",
+        ...(expectedSha256 ? { expectedSha256 } : {}),
+      });
+    } finally {
+      this.invalidateCache(path, spaceId);
+    }
     return {
       file,
       sha256: file.sha256 ?? compiled.sha256,
@@ -406,7 +517,7 @@ export class SpaceActions {
     };
   }
 
-  /** Creates a new `docs/<safe-slug>.docx` from a starter template, compiles in main, and writes to space. */
+  /** Creates a new `docs/<safe-slug>.docx` from a starter template, compiles in the isolated executor, and writes to space. */
   async createDocx(opts: { name: string; title?: string; template?: DocTemplateId; spaceId?: string }): Promise<DocxCreateResult> {
     if (!this.d.files.write) throw new SpaceFilesError("unavailable", "file writing is not supported");
     const baseSlug = toSafeDocxSlug(opts.name);
@@ -431,12 +542,18 @@ export class SpaceActions {
     const blueprint = createBlueprintFromTemplate(opts.template ?? "blank", displayTitle, this.d.tr);
     let compiled;
     try {
-      compiled = await compileDocx(blueprint);
+      compiled = this.d.files.compileDocx ? await this.d.files.compileDocx(blueprint) : await compileDocx(blueprint);
     } catch (e) {
       throw mapDocxKitError(e);
     }
     const base64 = Buffer.from(compiled.bytes).toString("base64");
-    const file = await this.d.files.write(path, base64, DOCX_MIME, opts.spaceId, { encoding: "base64" });
+    this.invalidateCache(path, opts.spaceId);
+    let file: SpaceFile;
+    try {
+      file = await this.d.files.write(path, base64, DOCX_MIME, opts.spaceId, { encoding: "base64" });
+    } finally {
+      this.invalidateCache(path, opts.spaceId);
+    }
     return {
       file,
       blueprint,

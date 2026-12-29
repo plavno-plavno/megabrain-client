@@ -299,7 +299,7 @@ export function Settings() {
   };
 
   const lead =
-    step === "overview" ? t("Куда megabrain пишет вам, когда приложение закрыто.") : t("Задача готова, а приложение закрыто? Расскажем, куда сообщить — это займёт минуту.");
+    step === "overview" ? t("Куда Meridian0 пишет вам, когда приложение закрыто.") : t("Задача готова, а приложение закрыто? Расскажем, куда сообщить — это займёт минуту.");
 
   return (
     <Page testId="settings" title={t("Уведомления")} lead={lead}>
@@ -321,7 +321,7 @@ export function Settings() {
             })()}
             {s.mailbox?.state === "reauth_required" ? (
               <p className="rounded-2xl border border-amber-300/30 bg-amber-300/[0.06] px-4 py-3 text-sm text-warning" data-testid="reauth">
-                {t("{provider} больше не пускает megabrain в ящик {address}. Пока письма идут на рабочую почту — войдите ещё раз, чтобы вернуть.", {
+                {t("{provider} больше не пускает Meridian0 в ящик {address}. Пока письма идут на рабочую почту — войдите ещё раз, чтобы вернуть.", {
                   provider: PROVIDER[s.mailbox.provider].name,
                   address: s.mailbox.address,
                 })}{" "}
@@ -392,7 +392,7 @@ export function Settings() {
         {step === "mail" && s ? (
           <>
             <Back onClick={() => go("choose")} />
-            <Lead>{t("Какой почтой вы пользуетесь? Мы откроем страницу входа в браузере — пароль вводится только там, megabrain его не видит.")}</Lead>
+            <Lead>{t("Какой почтой вы пользуетесь? Мы откроем страницу входа в браузере — пароль вводится только там, Meridian0 его не видит.")}</Lead>
             {(["google", "microsoft"] as const).map((p) => {
               const available = s.mailProviders.includes(p);
               return (
@@ -418,7 +418,7 @@ export function Settings() {
               <div>
                 <p className="text-[15px] font-medium">{t("Ждём вас в браузере…")}</p>
                 <p className="text-sm text-muted-foreground">
-                  {t("Войдите в {provider} и разрешите megabrain отправлять вам письма. Как только закончите — эта страница сама продолжит.", {
+                  {t("Войдите в {provider} и разрешите Meridian0 отправлять вам письма. Как только закончите — эта страница сама продолжит.", {
                     provider: PROVIDER[provider].name,
                   })}
                 </p>
@@ -426,7 +426,7 @@ export function Settings() {
             </div>
             <ol className="space-y-2 text-sm text-muted-foreground">
               <li>{t("1. Выберите свой аккаунт {company}.", { company: PROVIDER[provider].company })}</li>
-              <li>{t("2. Нажмите «Разрешить» — так megabrain сможет присылать письма вам самим. Читать почту он не будет.")}</li>
+              <li>{t("2. Нажмите «Разрешить» — так Meridian0 сможет присылать письма вам самим. Читать почту он не будет.")}</li>
               <li>{t("3. Вернитесь сюда.")}</li>
             </ol>
             <div className="flex flex-wrap gap-3">

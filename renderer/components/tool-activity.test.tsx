@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DialogState } from "../../src/shared/dialog";
 import type { SpaceAgentView } from "@/lib/api";
 import { SpaceThreadView } from "./space-thread";
-import { groupDialogItems, ToolActivityLine } from "./tool-activity";
+import en from "@/lib/i18n/en.json";
+import { translate } from "../../src/shared/i18n";
+import { formatToolStep, groupDialogItems, ToolActivityLine } from "./tool-activity";
 
 afterEach(() => {
   cleanup();
@@ -12,6 +14,12 @@ afterEach(() => {
 const agents: SpaceAgentView[] = [{ agentId: "harness", title: "Оркестратор", status: "active" }];
 
 describe("ToolActivityLine и сворачивание фоновых шагов", () => {
+  it("localizes the activity while keeping the attached filename intact", () => {
+    const item = { kind: "tool" as const, id: "t", tool: "context.read@1", summary: "Читает фрагмент Delivery schedule.csv" };
+    expect(formatToolStep(item, (s) => translate(en, s), true)).toBe("Reading excerpt from Delivery schedule.csv");
+    expect(formatToolStep(item, (s) => s, true)).toBe(item.summary);
+  });
+
   it("сворачивает 9 подряд вызовов space.read@1 в одну строку с числом шагов и раскрывает по клику", () => {
     const tools = Array.from({ length: 9 }, (_, i) => ({
       kind: "tool" as const,

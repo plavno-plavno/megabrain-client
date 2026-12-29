@@ -5,6 +5,7 @@ import type { DialogState } from "../../src/shared/dialog";
 import type { ApprovalView, UiEvent } from "../../src/shared/ui";
 import { ApprovalScreen } from "./approval";
 import { CodeEditor } from "./code-editor";
+import { ContextMetaBadges } from "./context-meta-badges";
 import { DocxEditorPane } from "./docx-editor";
 import { ArtifactCard, AttachmentChip, SpaceFilesPage } from "./space-files";
 import { SpaceThreadView } from "./space-thread";
@@ -702,5 +703,25 @@ describe("space-context-ui: цитаты, originThreadId, статусы инд�
     expect(pdfPane.textContent).toContain("Проверено");
     expect(queryByTestId("md-preview-open-external")).toBeNull();
     expect(queryByTestId("md-preview-save")).toBeNull();
+  });
+
+  it("Stage 1 (3.3): пустая строка departmentName не рисует пустой бейдж, а просроченность без поля expired вычисляется по expiresAt", () => {
+    const pastIso = "2020-01-01T00:00:00.000Z";
+    const { container, queryByTestId, getByTestId } = render(
+      <ContextMetaBadges
+        level="department"
+        scope="dept:7"
+        departmentName=""
+        verified={true}
+        expiresAt={pastIso}
+      />,
+    );
+
+    // Empty departmentName does not render an empty department badge.
+    expect(queryByTestId("context-level-badge")).toBeNull();
+    // Omitted `expired` is computed from `expiresAt` in the past: shows «Устарело» and hides «Проверено».
+    expect(getByTestId("context-expired-badge").textContent).toContain("Устарело");
+    expect(queryByTestId("context-verified-badge")).toBeNull();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 });

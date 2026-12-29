@@ -9,8 +9,9 @@ import { formatQuotaReset, formatQuotaUnits } from "./quota-indicator";
 
 export function quotaScopeTitle(quota: QuotaExceededDetail, t: T): string {
   if (quota.scope === "department") {
-    return quota.departmentName
-      ? t("Исчерпан бюджет отдела «{name}»", { name: quota.departmentName })
+    const dept = quota.departmentName?.trim();
+    return dept
+      ? t("Исчерпан бюджет отдела «{name}»", { name: dept })
       : t("Исчерпан бюджет отдела");
   }
   if (quota.scope === "tenant") return t("Исчерпан общий лимит организации");

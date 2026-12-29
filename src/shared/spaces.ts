@@ -12,7 +12,7 @@ export type ThreadNotifyMode = z.infer<typeof ThreadNotifyMode>;
 
 export const SpaceId = z.string().regex(/^[a-zA-Z0-9_:-]{1,128}$/);
 export const ThreadId = z.string().regex(/^[a-zA-Z0-9_:-]{1,128}$/);
-export const Mention = z.string().regex(/^(agent|user):[a-zA-Z0-9_.:-]{1,128}$/);
+export const Mention = z.union([z.literal("team:auto"), z.string().max(200).regex(/^team:follow:run\/[^/\s]+\/[0-9a-f]{16}$/), z.string().regex(/^(agent|user):[a-zA-Z0-9_.:-]{1,128}$/)]);
 
 export const PERSONAL_STREAM_KEY = "personal";
 

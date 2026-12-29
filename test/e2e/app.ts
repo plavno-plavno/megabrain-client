@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, type ElectronApplication, type Page } from "@playwright/test";
@@ -15,8 +15,10 @@ export async function launchApp(env: Record<string, string> = {}, userData = mkd
     process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
       ? ["--ozone-platform=headless", "--disable-gpu", "--screen-info={1280x800}"]
       : [];
+  // These fixtures assert Russian copy before sign-in. Keep any language saved by a previous launch.
+  const preference = join(userData, "language.json");
+  if (!existsSync(preference)) writeFileSync(preference, JSON.stringify({ language: "ru" }));
   const app = await electron.launch({
-    // OS language is Russian: before sign-in the client uses the OS language, and tests assert Russian strings.
     args: [".", "--lang=ru", ...headlessOzone],
     env: {
       ...process.env,

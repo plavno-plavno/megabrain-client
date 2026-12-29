@@ -12,6 +12,16 @@ import {
   type ThreadSummary,
 } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import {
+  CONTEXTS_CACHE_PREFIX,
+  contextsListKey,
+  DEFAULT_CONCURRENCY_LIMIT,
+  DEFAULT_CONTEXTS_LIST_TTL_MS,
+  DEFAULT_SPACES_LIST_TTL_MS,
+  mapWithConcurrency,
+  queryCache,
+  SPACES_LIST_KEY,
+} from "@/lib/query-cache";
 import { cn } from "@/lib/utils";
 import { usePagePreviewOcclude } from "@/components/page-preview-occlusion";
 import { Button } from "@/components/ui/button";
@@ -110,14 +120,34 @@ export function ShareContextDialog({
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
+    const a = api();
+    queryCache.syncApiScope(a);
     const loadSpaces = async (): Promise<readonly SpaceSummary[]> => {
       if (initialSpaces && initialSpaces.length > 0) {
         setSpaces(initialSpaces);
         return initialSpaces;
       }
-      const res = await api()?.listSpaces?.();
+      if (!a?.listSpaces) {
+        setSpaces([]);
+        return [];
+      }
+      const list = await queryCache
+        .getOrFetch(
+          SPACES_LIST_KEY,
+          async () => {
+            const res = await a.listSpaces();
+            if (!res.ok) throw new Error(res.error.code);
+            return res.value;
+          },
+          {
+            ttlMs: DEFAULT_SPACES_LIST_TTL_MS,
+            onRevalidate: (fresh) => {
+              if (!cancelled) setSpaces(fresh);
+            },
+          },
+        )
+        .catch(() => [] as SpaceSummary[]);
       if (cancelled) return [];
-      const list = res?.ok ? res.value : [];
       setSpaces(list);
       return list;
     };
@@ -132,27 +162,34 @@ export function ShareContextDialog({
           setSelectedSpaceId(preferred);
           return;
         }
-        // `attach-here`: collect own named contexts from personal space and writable Spaces.
-        const a = api();
+        // `attach-here`: collect own named contexts from personal space and writable Spaces with bounded concurrency & SWR/TTL cache.
         if (!a?.listContexts) {
           setAvailableContexts([]);
           setSelectedContextId("");
           return;
         }
-        const requests: Array<Promise<NamedContextSummary[]>> = [
-          a.listContexts({ includeShared: false }).then((r) => (r.ok ? r.value : []), () => []),
-        ];
         const writableSpaceIds = new Set<string>();
         for (const sp of loadedSpaces) {
           if (sp.role === "owner" || sp.role === "editor") writableSpaceIds.add(sp.id);
         }
         if (attachTarget?.currentSpaceId) writableSpaceIds.add(attachTarget.currentSpaceId);
-        for (const sid of writableSpaceIds) {
-          requests.push(
-            a.listContexts({ spaceId: sid, includeShared: false }).then((r) => (r.ok ? r.value : []), () => []),
-          );
-        }
-        const results = await Promise.all(requests);
+        const targets: Array<{ readonly spaceId?: string }> = [{}, ...Array.from(writableSpaceIds, (sid) => ({ spaceId: sid }))];
+
+        const results = await mapWithConcurrency(targets, DEFAULT_CONCURRENCY_LIMIT, (target) =>
+          queryCache
+            .getOrFetch(
+              contextsListKey(target.spaceId, false),
+              async () => {
+                const res = await a.listContexts(
+                  target.spaceId ? { spaceId: target.spaceId, includeShared: false } : { includeShared: false },
+                );
+                if (!res.ok) throw new Error(res.error.code);
+                return res.value;
+              },
+              { ttlMs: DEFAULT_CONTEXTS_LIST_TTL_MS },
+            )
+            .catch(() => [] as NamedContextSummary[]),
+        );
         if (cancelled) return;
         const byId = new Map<string, NamedContextSummary>();
         for (const list of results) {
@@ -272,6 +309,7 @@ export function ShareContextDialog({
         ...(expiresAt ? { expiresAt } : {}),
       });
       if (res.ok) {
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
         onShared?.(res.value);
         onClose();
       } else {

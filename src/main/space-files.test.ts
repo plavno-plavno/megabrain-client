@@ -9,6 +9,7 @@ import { applyDialogEvent, emptyDialog, type DialogEvent } from "../shared/dialo
 import { MAIN_INVOKE, IpcValidationError, validateInvoke } from "../shared/ipc.js";
 import { withExtensions } from "../shared/space-files.js";
 import type { UiEvent } from "../shared/ui.js";
+import { ByteLruCache } from "./byte-lru-cache.js";
 import { canOpen, safeName, SpaceActions, toSafeDocxSlug } from "./space-actions.js";
 import { SpaceFiles, SpaceFilesError } from "./space-files.js";
 
@@ -51,7 +52,10 @@ function harness(opts: { reply?: (m: Record<string, unknown>) => unknown; execut
         runs.push(m);
         if (opts.executor) return opts.executor(m);
         if (m.tool === "fs.upload") return { kind: "result", id: "x", ok: true, result: { size: 3, sha256: "a".repeat(64) } };
-        const offset = (m.args as { offset: number }).offset;
+        if (m.tool === "internal.extractDocumentText") {
+          return { kind: "result", id: "x", ok: true, result: { text: "Коммерческое предложение", total: 24, truncated: false, mediaType: "application/pdf" } };
+        }
+        const offset = (m.args as { offset?: number }).offset ?? 0;
         return { kind: "result", id: "x", ok: true, result: offset === 0 ? { text: "Коммерческое ", truncated: true } : { text: "предложение", truncated: false } };
       },
     },
@@ -276,7 +280,11 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
       expect(await a.readPreview("artifacts/r/test.docx")).toMatchObject({ kind: "document", text: expect.stringContaining("План продаж") });
       data = await minimalXlsx([["Статья", 125]]);
       expect(await a.readPreview("artifacts/r/test.xlsx")).toMatchObject({ kind: "document", text: expect.stringContaining("Статья\t125") });
-      expect(runs.map((r) => r.tool)).toEqual(["fs.read", "fs.read", "fs.read"]);
+      expect(runs.map((r) => r.tool)).toEqual([
+        "internal.extractDocumentText",
+        "internal.extractDocumentText",
+        "internal.extractDocumentText",
+      ]);
       expect(await readdir(dir)).toEqual([]);
       data = Buffer.from("broken");
       await expect(a.readPreview("artifacts/r/broken.docx")).rejects.toMatchObject({ code: "failed" });
@@ -967,5 +975,290 @@ describe("SpaceFiles & SpaceActions: контекст общего простр�
       expired: true,
       sensitivity: "internal",
     });
+  });
+
+  it("client-runtime-efficiency: Потоковое прерывание загрузки слишком большого Markdown без Content-Length", async () => {
+    const CHUNK_SIZE = 64 * 1024;
+    const TOTAL_CHUNKS = Math.ceil((25 * 1024 * 1024) / CHUNK_SIZE); // 25 MiB stream
+
+    const runCase = async (call: (a: SpaceActions) => Promise<string>) => {
+      let producedBytes = 0;
+      let canceled = false;
+      let signalAborted = false;
+
+      const actions = new SpaceActions({
+        files: { upload: async () => file, downloadUrl: async () => "http://127.0.0.1:18333/huge" },
+        emit: () => undefined,
+        tempDir: () => tmpdir(),
+        downloadsDir: () => tmpdir(),
+        pickFiles: async () => [],
+        pickSavePath: async () => undefined,
+        openPath: async () => "",
+        fetch: (async (_url: string, init?: RequestInit) => {
+          init?.signal?.addEventListener("abort", () => {
+            signalAborted = true;
+          });
+          let sentChunks = 0;
+          const stream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sentChunks >= TOTAL_CHUNKS) {
+                controller.close();
+                return;
+              }
+              sentChunks += 1;
+              const chunk = new Uint8Array(CHUNK_SIZE);
+              chunk.fill(0x61); // 'a'
+              producedBytes += chunk.byteLength;
+              controller.enqueue(chunk);
+            },
+            cancel() {
+              canceled = true;
+            },
+          });
+          // Intentionally omit Content-Length header to simulate chunked streaming response.
+          return new Response(stream, { status: 200 });
+        }) as unknown as typeof fetch,
+      });
+
+      await expect(call(actions)).rejects.toMatchObject({ code: "too_large" });
+      expect(canceled).toBe(true);
+      expect(signalAborted).toBe(true);
+      // Aborted immediately after crossing 2 MiB threshold, nowhere near 25 MiB.
+      expect(producedBytes).toBeLessThanOrEqual(2 * 1024 * 1024 + 2 * CHUNK_SIZE);
+    };
+
+    await runCase((a) => a.readMarkdown("docs/huge.md"));
+    await runCase((a) => a.readText("docs/huge.txt"));
+  });
+
+  it("client-runtime-efficiency: Успешное чтение текстового файла в пределах лимита 2 МБ", async () => {
+    const exactLimitText = `# Заголовок\n${"б".repeat(512 * 1024)}`; // ~1 MiB valid UTF-8
+    const encoded = new TextEncoder().encode(exactLimitText);
+    const maxExactBytes = new Uint8Array(2 * 1024 * 1024);
+    maxExactBytes.fill(0x78); // 'x' — exactly 2 MiB
+
+    const makeStream = (bytes: Uint8Array, chunkSize = 64 * 1024) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+            controller.enqueue(bytes.subarray(i, Math.min(bytes.byteLength, i + chunkSize)));
+          }
+          controller.close();
+        },
+      });
+
+    const actions = new SpaceActions({
+      files: {
+        upload: async () => file,
+        downloadUrl: async (p) => `http://127.0.0.1:18333/${encodeURIComponent(p)}`,
+      },
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+      fetch: (async (url: string) => {
+        if (url.includes("exact.txt")) return new Response(makeStream(maxExactBytes), { status: 200 });
+        return new Response(makeStream(encoded), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    expect(await actions.readMarkdown("docs/readme.md")).toBe(exactLimitText);
+    const twoMbText = await actions.readText("docs/exact.txt");
+    expect(twoMbText.length).toBe(2 * 1024 * 1024);
+  });
+
+  it("client-ui-performance: Однократное извлечение текста крупного документа в SpaceFiles.extract", async () => {
+    const { runTool } = await import("../executor/run.js");
+    const { clearExtractCache, getExtractParseCount, resetExtractParseCount } = await import("../executor/extract.js");
+    const { minimalDocx } = await import("../../test/fixtures/docs.js");
+    clearExtractCache();
+    resetExtractParseCount();
+
+    const dir = await mkdtemp(join(tmpdir(), "mb-sf-single-extract-"));
+    try {
+      const largeBody = "Договор поставки раздел. ".repeat(35_000); // > 800 KB of extracted text (> 3x 256 KiB chunks)
+      const docxBytes = await minimalDocx(largeBody);
+      const localPath = join(dir, "large-contract.docx");
+      await writeFile(localPath, docxBytes);
+
+      const { sf, sent, runs } = harness({
+        executor: (m) => {
+          if (m.tool === "fs.upload") {
+            return { kind: "result", id: "up", ok: true, result: { size: docxBytes.byteLength, sha256: "b".repeat(64) } };
+          }
+          return runTool({ ...m, id: "ext" });
+        },
+      });
+
+      await sf.upload(localPath, docxBytes.byteLength);
+      const extractRuns = runs.filter((r) => r.tool === "internal.extractDocumentText" || r.tool === "fs.read");
+      expect(extractRuns).toHaveLength(1);
+      expect(extractRuns[0]?.tool).toBe("internal.extractDocumentText");
+      expect(getExtractParseCount()).toBe(1);
+
+      const confirmMsg = sent.find((m) => m.type === "files.upload.confirm") as { text?: string } | undefined;
+      expect(confirmMsg?.text?.length).toBeGreaterThan(500_000);
+      expect(confirmMsg?.text).toContain("Договор поставки раздел.");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("client-ui-performance: Вынос разбора DOCX/XLSX и PDF в ExecutorHost с прямой передачей Uint8Array", async () => {
+    const { runTool } = await import("../executor/run.js");
+    const { minimalPdf, minimalXlsx } = await import("../../test/fixtures/docs.js");
+    const bp = createBlueprintFromTemplate("blank", "Исполнитель");
+    const compiledFixture = await compileDocx(bp);
+    const xlsxBytes = await minimalXlsx([
+      ["Статья", "Сумма"],
+      ["Серверы", 1200],
+    ]);
+    const pdfBytes = minimalPdf("Executor PDF page 1");
+
+    let simulateCrashOnce = false;
+    const { sf, runs } = harness({
+      executor: async (m) => {
+        if (simulateCrashOnce) {
+          simulateCrashOnce = false;
+          return { kind: "result", id: "crash", ok: false, error: { code: "failed", message: "executor crashed" } };
+        }
+        return runTool({ ...m, id: "exec-doc" });
+      },
+    });
+
+    const payloads: Record<string, Uint8Array> = {
+      "docs/spec.docx": compiledFixture.bytes,
+      "docs/budget.xlsx": new Uint8Array(xlsxBytes),
+      "docs/guide.pdf": new Uint8Array(pdfBytes),
+    };
+
+    const actions = new SpaceActions({
+      files: sf,
+      emit: () => undefined,
+      tempDir: () => tmpdir(),
+      downloadsDir: () => tmpdir(),
+      pickFiles: async () => [],
+      pickSavePath: async () => undefined,
+      openPath: async () => "",
+      fetch: (async (url: string) => {
+        const key = Object.keys(payloads).find((k) => url.includes(encodeURIComponent(k))) ?? "docs/spec.docx";
+        return new Response(new Uint8Array(payloads[key]!));
+      }) as unknown as typeof fetch,
+    });
+
+    // Override downloadUrl to encode path so our fetch stub serves exact file bytes.
+    vi.spyOn(sf, "downloadUrl").mockImplementation(async (p) => `http://127.0.0.1:18333/${encodeURIComponent(p)}`);
+    vi.spyOn(sf, "readTable").mockRejectedValue(new SpaceFilesError("unavailable", "gateway fallback"));
+    vi.spyOn(sf, "readBlocks").mockRejectedValue(new SpaceFilesError("unavailable", "gateway fallback"));
+
+    // 1. DOCX parse & compile run in ExecutorHost with direct Uint8Array (no base64).
+    const readRes = await actions.readDocx("docs/spec.docx");
+    expect(readRes.blueprint.meta.title).toBe("Исполнитель");
+    const writeRes = await actions.writeDocx("docs/spec.docx", readRes.blueprint);
+    expect(writeRes.wordCount).toBeGreaterThanOrEqual(0);
+
+    // 2. XLSX tabular parsing runs in ExecutorHost with direct Uint8Array.
+    const tableRes = await actions.readTable("docs/budget.xlsx");
+    expect(tableRes.format).toBe("xlsx");
+    expect(tableRes.sheets[0]?.columns).toEqual(["Статья", "Сумма"]);
+
+    // 3. PDF per-page extraction runs in ExecutorHost with direct Uint8Array (no base64).
+    const blocksRes = await actions.readBlocks("docs/guide.pdf");
+    expect(blocksRes.blocks[0]?.text).toContain("Executor PDF page 1");
+
+    expect(runs.map((r) => r.tool)).toEqual([
+      "internal.parseDocx",
+      "internal.compileDocx",
+      "internal.parseTabular",
+      "internal.extractPdfPages",
+    ]);
+    for (const r of runs) {
+      const args = r.args as { bytes?: unknown; base64?: unknown };
+      expect(args.base64).toBeUndefined();
+      if (r.tool !== "internal.compileDocx") {
+        expect(args.bytes).toBeInstanceOf(Uint8Array);
+      }
+    }
+
+    // 4. Simulated executor crash returns clean error without taking down main, and next request recovers.
+    actions.invalidateCache("docs/spec.docx");
+    simulateCrashOnce = true;
+    await expect(actions.readDocx("docs/spec.docx")).rejects.toMatchObject({ code: "failed" });
+    const recovered = await actions.readDocx("docs/spec.docx");
+    expect(recovered.blueprint.meta.title).toBe("Исполнитель");
+  });
+
+  it("client-ui-performance: Оперативный LRU-кэш загрузок без записи на диск и с инвалидацией при записи", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mb-lru-nodisk-"));
+    try {
+      let nowMs = 10_000;
+      const cache = new ByteLruCache({ maxBytes: 16, maxEntryBytes: 10, ttlMs: 5_000, now: () => nowMs });
+      cache.set("k1", new Uint8Array(8));
+      cache.set("k2", new Uint8Array(8));
+      expect(cache.totalBytes).toBe(16);
+      // Touch k1 so k2 becomes LRU, then insert k3 (8 bytes) -> k2 evicted, budget <= 16.
+      const k1First = cache.get("k1");
+      expect(k1First?.byteLength).toBe(8);
+      // Caller zeroing returned bytes (like PagePreviewManager on slot dispose) must NOT corrupt cached entry.
+      cache.set("k3", new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]));
+      expect(cache.get("k2")).toBeUndefined();
+      const k3First = cache.get("k3")!;
+      k3First.fill(0);
+      expect(Array.from(cache.get("k3")!)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(cache.get("k1")?.byteLength).toBe(8);
+      expect(cache.totalBytes).toBe(16);
+      // Oversized entry (> maxEntryBytes) is skipped without evicting existing entries.
+      cache.set("huge", new Uint8Array(12));
+      expect(cache.get("huge")).toBeUndefined();
+      expect(cache.totalBytes).toBe(16);
+      // TTL expiry evicts stale entries.
+      nowMs += 6_000;
+      expect(cache.get("k1")).toBeUndefined();
+
+      let content = "# Версия 1";
+      const downloadUrlSpy = vi.fn(async (p: string) => `http://127.0.0.1:18333/${encodeURIComponent(p)}`);
+      const fetchSpy = vi.fn(async () => new Response(content));
+      const writeSpy = vi.fn(async (p: string, next: string) => {
+        content = next;
+        return { ...file, path: p };
+      });
+      const actionsCache = new ByteLruCache({ maxBytes: 48 * 1024 * 1024 });
+      const actions = new SpaceActions({
+        files: { upload: async () => file, downloadUrl: downloadUrlSpy, write: writeSpy },
+        emit: () => undefined,
+        tempDir: () => dir,
+        downloadsDir: () => dir,
+        pickFiles: async () => [],
+        pickSavePath: async () => undefined,
+        openPath: async () => "",
+        fetch: fetchSpy as unknown as typeof fetch,
+        cache: actionsCache,
+      });
+
+      // Repeated read hits RAM cache (1 network fetch total) and creates 0 files on disk.
+      expect(await actions.readMarkdown("docs/notes.md", "spc_1")).toBe("# Версия 1");
+      expect(await actions.readMarkdown("docs/notes.md", "spc_1")).toBe("# Версия 1");
+      expect(downloadUrlSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(await readdir(dir)).toEqual([]);
+
+      // Writing invalidates cached entry -> next read fetches fresh version 2.
+      await actions.writeText("docs/notes.md", "# Версия 2", "spc_1");
+      expect(await actions.readMarkdown("docs/notes.md", "spc_1")).toBe("# Версия 2");
+      expect(downloadUrlSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      // Logout clears RAM cache completely -> next read misses cache.
+      actions.clearCache();
+      expect(actionsCache.size).toBe(0);
+      expect(actionsCache.totalBytes).toBe(0);
+      expect(await actions.readMarkdown("docs/notes.md", "spc_1")).toBe("# Версия 2");
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

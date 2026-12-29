@@ -1,6 +1,6 @@
 # Phase 1 builds are for internal pilot only, without signing or auto-update (design, Non-Goals).
 appId: ai.plavno.megabrain
-productName: megabrain
+productName: Meridian0
 directories:
   output: release
 files:

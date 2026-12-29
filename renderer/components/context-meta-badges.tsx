@@ -1,9 +1,12 @@
 "use client";
 
 import { AlertTriangle, Building2, Clock, Globe2, ShieldCheck } from "lucide-react";
+import { isContextExpired } from "../../src/shared/context";
 import type { ContextLevel } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+export { isContextExpired };
 
 /** Resolves the effective context hierarchy level from an explicit level or a canonical scope identifier. */
 export function inferContextLevelFromScope(
@@ -17,18 +20,6 @@ export function inferContextLevelFromScope(
   if (scope.startsWith("shared:")) return "space";
   if (scope.startsWith("personal:")) return "personal";
   return undefined;
-}
-
-/** Whether a context or source has passed its expiration timestamp. */
-export function isContextExpired(
-  expiresAt?: string,
-  explicitExpired?: boolean,
-  nowMs: number = Date.now(),
-): boolean {
-  if (explicitExpired === true) return true;
-  if (!expiresAt) return false;
-  const parsed = Date.parse(expiresAt);
-  return Number.isFinite(parsed) && parsed <= nowMs;
 }
 
 /** Formats an ISO timestamp as UTC `DD.MM.YYYY` for compact, timezone-stable expiry labels. */
@@ -80,7 +71,11 @@ export function ContextMetaBadges({
   const t = useT();
   const resolvedLevel = inferContextLevelFromScope(scope, level);
   const isExpired = isContextExpired(expiresAt, expired);
-  const showLevel = !hideLevel && (resolvedLevel === "company" || resolvedLevel === "department");
+  const trimmedDepartment = departmentName?.trim() ?? "";
+  const showLevel =
+    !hideLevel &&
+    (resolvedLevel === "company" ||
+      (resolvedLevel === "department" && (departmentName === undefined || trimmedDepartment.length > 0)));
   const showVerified = Boolean(verified) && !isExpired;
   const expiryDate = formatExpiryDate(expiresAt);
   const showFutureExpiry = !isExpired && showExpiryDate && Boolean(expiryDate);
@@ -108,7 +103,7 @@ export function ContextMetaBadges({
             <Building2 className={cn(iconSize, "shrink-0 text-muted-foreground")} />
           )}
           <span className="max-w-36 truncate">
-            {resolvedLevel === "company" ? t("Компания") : (departmentName || t("Департамент"))}
+            {resolvedLevel === "company" ? t("Компания") : (trimmedDepartment || t("Департамент"))}
           </span>
         </span>
       ) : null}

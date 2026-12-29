@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { AppLock } from "./app-lock.js";
@@ -31,9 +33,15 @@ import { CortexApi, CortexError } from "./session/cortex-api.js";
 import { LoginError, OidcLogin } from "./session/oidc.js";
 import { deferredSecretStore, encryptedFileSecretStore, memorySecretStore, type SecretStore } from "./session/secret-store.js";
 import { SessionManager } from "./session/session-manager.js";
+import { UiEventCoalescer } from "./ui-event-coalescer.js";
 import { createSecureWindow, openExternalSafe } from "./window.js";
 
+// Keep existing sessions, device keys and preferences when upgrading to Meridian0.
+const legacyProfile = join(app.getPath("appData"), app.isPackaged ? "megabrain" : "megabrain-client");
+const lowercaseProfile = join(app.getPath("appData"), "meridian0");
 if (process.env.MB_USER_DATA) app.setPath("userData", process.env.MB_USER_DATA);
+else if (existsSync(legacyProfile)) app.setPath("userData", legacyProfile);
+else if (existsSync(lowercaseProfile)) app.setPath("userData", lowercaseProfile);
 app.enableSandbox();
 // Linux: system file picker dialog — GTK instead of XDG portal. The GNOME portal hangs on file selection
 // (log: xdg-desktop-portal-gnome killed, "Request cancelled by user"), preventing file attachment.
@@ -68,6 +76,10 @@ const CONFIG = {
   gatewayCa: !app.isPackaged || E2E ? (process.env.MB_GATEWAY_CA_FILE ? readFileSync(process.env.MB_GATEWAY_CA_FILE, "utf8") : undefined) : undefined,
 };
 
+// An opt-in local presentation view. Keep existing conversations and spaces intact on the server.
+const atlasDemo = !app.isPackaged && process.env.MB_ATLAS_DEMO === "1" && CONFIG.cortexUrl === "http://127.0.0.1:3100";
+const englishTitle = (text: string) => !/\p{Script=Cyrillic}/u.test(text);
+
 const executor = new ExecutorHost(join(root, "dist", "executor", "executor.cjs"));
 let mainWindow: BrowserWindow | undefined;
 let approvalWindow: BrowserWindow | undefined;
@@ -85,12 +97,22 @@ const appLock = new AppLock(profile, (state) => {
   if (!state.locked && state.configured) approvals.resume();
 });
 
-const emit = (e: UiEvent) => {
+const sendUiEvent = (e: UiEvent) => {
   if (e.kind === "space.revoked" && e.reason !== "role_changed") {
+    spaceActions?.invalidateSpaceCache(e.spaceId);
     void pagePreview?.closeForSpace(e.spaceId);
+  } else if (e.kind === "status" && e.status.session.state !== "signed_in") {
+    spaceActions?.clearCache();
+  } else if (e.kind === "dialog" && e.event.type === "tool.finished") {
+    const ev = e.event as { artifact?: { path?: string }; spaceId?: string };
+    if (ev.artifact?.path) {
+      spaceActions?.invalidateCache(ev.artifact.path, ev.spaceId);
+    }
   }
   if (!appLock.locked && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(UI_EVENT_CHANNEL, e);
 };
+const uiCoalescer = new UiEventCoalescer(sendUiEvent);
+const emit = (e: UiEvent) => uiCoalescer.emit(e);
 const logAttach = (msg: string) => {
   if (!app.isPackaged && !E2E) console.log(msg);
 };
@@ -135,10 +157,9 @@ const oidc: OidcLogin = new OidcLogin({
   },
 });
 
-// UI language: cortex profile, last known before sign-in, otherwise OS language. Changes are broadcast to windows via an event.
+// UI language: cortex profile, last known before sign-in, otherwise English. Changes are broadcast to windows via an event.
 const language = new LanguageService({
   file: join(profile, "language.json"),
-  osLocale: () => app.getLocale(),
   fetchProfile: () => {
     const token = session.token;
     return token ? cortex.getSettings(token).then((r) => r.language) : undefined;
@@ -146,7 +167,7 @@ const language = new LanguageService({
   onChange: () => {
     emit({ kind: "language", ...language.view() });
     if (approvalWindow && !approvalWindow.isDestroyed()) {
-      approvalWindow.setTitle(tr("Согласование — megabrain"));
+      approvalWindow.setTitle(tr("Согласование — Meridian0"));
       approvalWindow.webContents.send("approval.changed");
     }
   },
@@ -228,7 +249,7 @@ const approvals = new ApprovalQueue(
         url: `${APP_SCHEME}://${APP_HOST}/approval`,
         width: 620,
         height: 640,
-        title: tr("Согласование — megabrain"),
+        title: tr("Согласование — Meridian0"),
         ...(mainWindow ? { parent: mainWindow } : {}),
       });
       approvalWindow.on("show", () => {
@@ -446,6 +467,7 @@ handle("session.login", async () => {
   }
 });
 handle("session.logout", async () => {
+  spaceActions.clearCache();
   await pagePreview.closeAll();
   approvals.clear();
   await core.logout();
@@ -624,9 +646,30 @@ handle("space.save", (a) => {
 });
 handle("space.delete", (a) => {
   const m = first<{ path: string; spaceId?: string }>(a);
-  return fileResult(() => spaceFiles.delete(m.path, m.spaceId));
+  return fileResult(async () => {
+    spaceActions.invalidateCache(m.path, m.spaceId);
+    try {
+      await spaceFiles.delete(m.path, m.spaceId);
+    } finally {
+      spaceActions.invalidateCache(m.path, m.spaceId);
+    }
+  });
 });
-handle("conversations.list", () => fileResult(() => conversations.list()));
+handle("conversations.list", () =>
+  fileResult(async () => {
+    // A saved cursor only resumes new events. On a cold start the selected transcript is still empty.
+    const before = core.dialogState;
+    const list = await conversations.list();
+    if (!before.items.length && before === core.dialogState && list.conversations.some((c) => c.id === list.currentId && c.messageCount > 0)) {
+      void conversations.read(list.currentId).then(({ messages }) => {
+        // A stream event or local switch during the read takes priority over this snapshot.
+        if (messages.length && before === core.dialogState) core.showConversation(messages);
+      }).catch(() => undefined);
+    }
+    if (!atlasDemo) return list;
+    return { ...list, conversations: list.conversations.filter((c) => c.id === list.currentId || englishTitle(c.title)) };
+  }),
+);
 handle("conversations.switch", (a) =>
   fileResult(async () => {
     const id = first<{ conversationId?: string }>(a).conversationId;
@@ -639,7 +682,12 @@ handle("dialog.retry", (a) => {
   const m = first<{ clientMessageId: string; streamKey?: string }>(a);
   return core.retryMessage(m.clientMessageId, m.streamKey);
 });
-handle("spaces.list", () => fileResult(() => spacesService.listSpaces()));
+handle("spaces.list", () =>
+  fileResult(async () => {
+    const list = await spacesService.listSpaces();
+    return atlasDemo ? list.filter((s) => englishTitle(s.title)) : list;
+  }),
+);
 handle("spaces.get", (a) => fileResult(() => spacesService.getSpace(first<{ spaceId: string }>(a).spaceId)));
 handle("spaces.create", (a) =>
   fileResult(async () => {
@@ -808,6 +856,41 @@ handle("approval.open", (a) => {
   approvals.reopen(pending);
   return true;
 });
+handle("connectors.command", async (args) => {
+  const token = session.token;
+  const url = new URL("/v1/connectors", CONFIG.gatewayUrl);
+  // The unpackaged stand runs on loopback. Its HTTP exception is for availability checks only.
+  const input = first<{ command: { op: string } }>(args);
+  const local = !app.isPackaged && url.protocol === "ws:" && url.hostname === "127.0.0.1" && input.command.op === "list";
+  if (!token || (!local && url.protocol !== "wss:")) throw new Error("unavailable");
+  url.protocol = local ? "http:" : "https:";
+  return new Promise<unknown>((resolve, reject) => {
+    const fail = () => reject(new Error("connector_unavailable"));
+    const request = local ? httpRequest : httpsRequest;
+    const req = request(url, {
+      method: "POST", ca: CONFIG.gatewayCa, signal: AbortSignal.timeout(26000),
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("error", fail);
+      res.on("data", (chunk: Buffer) => {
+        if ((size += chunk.length) > 12 * 1024 * 1024) return res.destroy(new Error("too_large"));
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        if (res.statusCode !== 200 || session.token !== token) return fail();
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch {
+          fail();
+        }
+      });
+    });
+    req.on("error", fail);
+    req.end(JSON.stringify(input));
+  });
+});
 handle("link.open", (a) => openExternalSafe(first<{ url: string }>(a).url));
 handle("pagePreview.open", (a) => {
   const m = first<{ path: string; spaceId?: string; expectedSha256?: string; reportPath?: string }>(a);
@@ -956,6 +1039,7 @@ function openMain(): void {
     core.setWindowFocused(false);
   });
   mainWindow.on("closed", () => {
+    uiCoalescer.dispose();
     void pagePreview.closeAll();
     mainWindow = undefined;
   });
@@ -990,6 +1074,19 @@ void app.whenReady().then(async () => {
     // Only for testing without the Playwright control protocol (verifying no listening ports).
     await session.login().then(onSignedIn, () => undefined);
   } else emit({ kind: "status", status: core.status() });
+});
+
+let cursorsFlushedForQuit = false;
+app.on("before-quit", (e) => {
+  if (cursorsFlushedForQuit) return;
+  e.preventDefault();
+  cursorsFlushedForQuit = true;
+  void core
+    .flushCursors(2_000)
+    .catch(() => undefined)
+    .finally(() => {
+      app.quit();
+    });
 });
 
 app.on("window-all-closed", () => {

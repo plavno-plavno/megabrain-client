@@ -104,7 +104,7 @@ export const CitationRef = z.object({
   expiresAt: z.iso.datetime().optional(),
   expired: z.boolean().optional(),
   sensitivity: ContextSensitivity.optional(),
-  departmentName: z.string().min(1).max(200).optional(),
+  departmentName: z.string().max(200).optional(),
 });
 export type CitationRef = z.infer<typeof CitationRef>;
 
@@ -246,7 +246,7 @@ export const NamedContextSummary = z.object({
   expiresAt: z.iso.datetime().optional(),
   expired: z.boolean().optional(),
   sensitivity: ContextSensitivity.optional(),
-  departmentName: z.string().min(1).max(200).optional(),
+  departmentName: z.string().max(200).optional(),
   rules: z.record(z.string(), z.unknown()).optional(),
   memberCount: z.number().int().nonnegative(),
   shareCount: z.number().int().nonnegative().default(0),
@@ -279,7 +279,7 @@ export const ActiveContextChip = z.object({
   expiresAt: z.iso.datetime().optional(),
   expired: z.boolean().optional(),
   sensitivity: ContextSensitivity.optional(),
-  departmentName: z.string().min(1).max(200).optional(),
+  departmentName: z.string().max(200).optional(),
 });
 export type ActiveContextChip = z.infer<typeof ActiveContextChip>;
 
@@ -362,6 +362,18 @@ export type ContextIndexingEvent = z.infer<typeof ContextIndexingEvent>;
 
 /** Canonical map key for indexing status tracking by scope + file path. */
 export const contextIndexKey = (path: string, spaceId?: string): string => `${spaceId ?? "personal"}:${path}`;
+
+/** Whether a context or citation has passed its expiration timestamp (computes from `expiresAt` when `expired` is omitted). */
+export function isContextExpired(
+  expiresAt?: string,
+  explicitExpired?: boolean,
+  nowMs: number = Date.now(),
+): boolean {
+  if (explicitExpired === true) return true;
+  if (!expiresAt) return false;
+  const parsed = Date.parse(expiresAt);
+  return Number.isFinite(parsed) && parsed <= nowMs;
+}
 
 export const isPdfPath = (path: string): boolean => /\.pdf$/i.test(path);
 

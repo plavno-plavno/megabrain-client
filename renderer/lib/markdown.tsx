@@ -2,7 +2,7 @@
  * Safe rendering of model output (task 4.3): parses a Markdown subset into React elements.
  * Raw HTML is not interpreted (rendered as text); links allow http(s) only and open exclusively via main (`link.open`).
  */
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import { Database, FileText, Image as ImageIcon, MessageSquare, Table2, X } from "lucide-react";
 import type { CitationRef, ContextAnchor } from "../../src/shared/context";
 import {
@@ -48,6 +48,9 @@ function renderTextChunk(chunk: string, highlightQuery?: string): ReactNode {
   return ranges.length > 0 ? <HighlightedText text={chunk} ranges={ranges} /> : chunk;
 }
 
+const INLINE_TOKEN_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))|(\[(\d+)\])/g;
+const LINK_TOKEN_RE = /^\[([^\]]+)\]\(([^)]+)\)$/;
+
 /** Inline formatting: `code`, **bold**, *italic*, [text](url), and matched citation markers `[1]`. */
 export function renderInline(
   text: string,
@@ -57,12 +60,11 @@ export function renderInline(
   citationOpts?: InlineCitationOpts,
 ): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))|(\[(\d+)\])/g;
   let last = 0;
-  let m: RegExpExecArray | null;
   let n = 0;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) out.push(<Fragment key={`${key}-t${n++}`}>{renderTextChunk(text.slice(last, m.index), highlightQuery)}</Fragment>);
+  for (const m of text.matchAll(INLINE_TOKEN_RE)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out.push(<Fragment key={`${key}-t${n++}`}>{renderTextChunk(text.slice(last, idx), highlightQuery)}</Fragment>);
     const tok = m[0];
     const k = `${key}-${n++}`;
     if (m[1])
@@ -74,7 +76,7 @@ export function renderInline(
     else if (m[2]) out.push(<strong key={k}>{renderInline(tok.slice(2, -2), openLink, k, highlightQuery, citationOpts)}</strong>);
     else if (m[3]) out.push(<em key={k}>{renderInline(tok.slice(1, -1), openLink, k, highlightQuery, citationOpts)}</em>);
     else if (m[4]) {
-      const [, label = "", url = ""] = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok) ?? [];
+      const [, label = "", url = ""] = LINK_TOKEN_RE.exec(tok) ?? [];
       if (isSafeUrl(url))
         out.push(
           <a
@@ -91,8 +93,8 @@ export function renderInline(
         );
       else out.push(<Fragment key={k}>{renderTextChunk(tok, highlightQuery)}</Fragment>);
     } else if (m[5] && m[6]) {
-      const idx = Number.parseInt(m[6], 10);
-      const cit = citationOpts?.citationsByIndex?.get(idx);
+      const citIdx = Number.parseInt(m[6], 10);
+      const cit = citationOpts?.citationsByIndex?.get(citIdx);
       if (cit) {
         out.push(
           <button
@@ -111,7 +113,7 @@ export function renderInline(
         out.push(<Fragment key={k}>{renderTextChunk(tok, highlightQuery)}</Fragment>);
       }
     }
-    last = m.index + tok.length;
+    last = idx + tok.length;
   }
   if (last < text.length) out.push(<Fragment key={`${key}-tail`}>{renderTextChunk(text.slice(last), highlightQuery)}</Fragment>);
   return out;
@@ -130,7 +132,7 @@ const isTableStart = (lines: string[], i: number) => (lines[i] as string).includ
 const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
 
 /** Blocks: fenced code in ```, headings, tables, blockquotes, horizontal rules, lists, paragraphs. */
-export function Markdown({
+export const Markdown = memo(function Markdown({
   text,
   openLink,
   highlightQuery,
@@ -284,7 +286,7 @@ export function Markdown({
     b += 1;
   }
   return <div className="break-words">{blocks}</div>;
-}
+});
 
 /** Formats a human-readable anchor location without technical ML jargon. */
 export function formatCitationLocation(anchor: ContextAnchor, t: T): string | null {
@@ -323,7 +325,7 @@ export function formatCitationLocation(anchor: ContextAnchor, t: T): string | nu
 }
 
 /** Compact "Sources" block rendered under assistant messages with citations (zero ML jargon). */
-export function CitationList({
+export const CitationList = memo(function CitationList({
   citations,
   onOpenCitation,
 }: {
@@ -388,10 +390,10 @@ export function CitationList({
       </div>
     </div>
   );
-}
+});
 
 /** Compact inline notice shown when clicking a database citation (`anchor.kind === "db"`). */
-export function DbCitationNotice({
+export const DbCitationNotice = memo(function DbCitationNotice({
   citation,
   onClose,
 }: {
@@ -445,4 +447,4 @@ export function DbCitationNotice({
       </button>
     </div>
   );
-}
+});

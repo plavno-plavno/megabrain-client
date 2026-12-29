@@ -5,7 +5,7 @@
  */
 export const LANGUAGES = ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"] as const;
 export type Language = (typeof LANGUAGES)[number];
-export const DEFAULT_LANGUAGE: Language = "ru";
+export const DEFAULT_LANGUAGE: Language = "en";
 /** Right-to-left languages. */
 export const RTL_LANGUAGES: readonly Language[] = ["ar", "ur"];
 

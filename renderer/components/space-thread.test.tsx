@@ -884,7 +884,7 @@ describe("SpaceThreadView", () => {
       window: "weekly" as const,
       limit: 5_000_000,
       used: 5_000_000,
-      remaining: 0,
+      remaining: 0 as const,
       resetsAt: new Date(Date.now() + 7_200_000).toISOString(),
       departmentName: "Отдел продаж",
     };
@@ -921,4 +921,198 @@ describe("SpaceThreadView", () => {
     fireEvent.click(screen.getByTestId("quota-lock-check"));
     expect(onCheckQuota).toHaveBeenCalledTimes(1);
   });
+
+  it("client-ui-performance: Виртуализация длинной ленты чата свыше 50 сообщений", async () => {
+    const readSpaceText = vi.fn(async () => ({ ok: true as const, value: "# Документ" }));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = {
+      readSpaceText,
+      readSpaceMarkdown: readSpaceText,
+    };
+
+    const items: DialogState["items"] = Array.from({ length: 300 }, (_, i) => {
+      const n = i + 1;
+      if (n % 2 === 1) {
+        return {
+          kind: "user" as const,
+          id: `m-${n}`,
+          text: `Сообщение пользователя #${n}`,
+          status: "sent" as const,
+          seq: n,
+          author: { kind: "user" as const, id: "user:1", name: "Анна" },
+        };
+      }
+      return {
+        kind: "assistant" as const,
+        id: `m-${n}`,
+        text: n === 300 ? "Итог по отчёту [1]" : `Ответ агента #${n}`,
+        final: true,
+        seq: n,
+        author: { kind: "agent" as const, id: "harness", name: "Оркестратор" },
+        ...(n === 300
+          ? {
+              citations: [
+                {
+                  index: 1,
+                  citationId: "cit-300",
+                  scope: "shared:spc_1",
+                  spaceId: "spc_1",
+                  sourceId: "docs/summary.md",
+                  filePath: "docs/summary.md",
+                  title: "summary.md",
+                  snippet: "Итог",
+                  anchor: { kind: "doc" as const, heading: "Итог" },
+                },
+              ],
+            }
+          : {}),
+      };
+    });
+
+    const dialog: DialogState = { ...emptyDialog(), items };
+    const baseProps = {
+      spaceId: "spc_1",
+      threadId: "th_long",
+      threadTitle: "Длинный тред",
+      spaceRole: "editor" as const,
+      lastReadSeq: 300,
+      agents,
+      dialog,
+      attachments: [],
+      online: true,
+      onRemoveAttachment: vi.fn(),
+      onSent: vi.fn(),
+    };
+
+    const { container, rerender } = render(<SpaceThreadView {...baseProps} />);
+
+    // Feed switches to virtualized mode (> 50 messages), mounts <= 60 items, keeps latest message visible, 0 inline styles.
+    expect(screen.getByTestId("thread-column").getAttribute("data-virtualized")).toBe("true");
+    const mountedNodes = container.querySelectorAll("[data-virtual-feed-item]");
+    expect(mountedNodes.length).toBeGreaterThan(0);
+    expect(mountedNodes.length).toBeLessThanOrEqual(60);
+    expect(container.querySelector('[data-virtual-spacer="top"]')).not.toBeNull();
+    expect(container.querySelector('[data-message-id="m-300"]')).not.toBeNull();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+
+    // Clicking a citation inside the virtualized feed opens the 60% split pane without any dialog.
+    fireEvent.click(screen.getByTestId("citation-chip"));
+    const pane = await screen.findByTestId("file-preview-pane");
+    expect(pane.className).toContain("w-[60%]");
+    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+
+    // Focusing an early message (#42) shifts the virtualized window, highlights it, and keeps <= 60 mounted nodes.
+    rerender(<SpaceThreadView {...baseProps} focusTarget={{ nonce: 1, messageId: "m-42", seq: 42 }} />);
+    await waitFor(() => {
+      const targetEl = container.querySelector('[data-message-id="m-42"]');
+      expect(targetEl).not.toBeNull();
+      expect(targetEl?.getAttribute("data-search-highlighted")).toBe("true");
+    });
+    expect(container.querySelectorAll("[data-virtual-feed-item]").length).toBeLessThanOrEqual(60);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+});
+
+describe("Space team composer", () => {
+  afterEach(() => {
+    cleanup();
+    delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
+  });
+  const props = {
+    spaceId: "spc_1", threadId: "th_1", threadTitle: "Team", spaceRole: "editor" as const,
+    agents, dialog: emptyDialog(), attachments: [], online: true, onRemoveAttachment: vi.fn(), onSent: vi.fn(),
+  };
+
+  it("combines checkboxes and @mentions in one request, clears the selection, hides stopped agents", () => {
+    const sendMessage = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+    render(<SpaceThreadView {...props} />);
+    fireEvent.click(screen.getByTestId("team-trigger"));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText("Аналитик продаж"));
+    fireEvent.click(screen.getByLabelText("Заказы"));
+    fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "@order-desk проверьте план @user:12" } });
+    expect(screen.getByTestId("team-count").textContent).toContain("2");
+    fireEvent.click(screen.getByTestId("thread-send"));
+    expect(sendMessage).toHaveBeenCalledWith("@order-desk проверьте план @user:12", undefined, {
+      spaceId: "spc_1", threadId: "th_1", mentions: ["agent:sales-report", "agent:order-desk", "user:12"],
+    });
+    expect(screen.queryByTestId("agent-target-badge")).toBeNull();
+  });
+
+  it("keeps automatic and manual requests distinct and blocks a stale selection", () => {
+    const sendMessage = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+    const view = render(<SpaceThreadView {...props} />);
+    fireEvent.click(screen.getByTestId("team-trigger"));
+    fireEvent.click(screen.getByTestId("team-auto"));
+    fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "@order-desk report" } });
+    expect((screen.getByTestId("thread-send") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "report" } });
+    fireEvent.click(screen.getByTestId("thread-send"));
+    expect(sendMessage).toHaveBeenCalledWith("report", undefined, {
+      spaceId: "spc_1", threadId: "th_1", mentions: ["agent:harness", "team:auto"],
+    });
+    fireEvent.click(screen.getByTestId("team-trigger"));
+    fireEvent.click(screen.getByLabelText("Заказы"));
+    fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "stock" } });
+    view.rerender(<SpaceThreadView {...props} agents={[]} />);
+    fireEvent.keyDown(screen.getByTestId("thread-input"), { key: "Enter" });
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    view.rerender(<SpaceThreadView {...props} spaceRole="viewer" />);
+    expect(screen.queryByTestId("team-trigger")).toBeNull();
+  });
+
+  it("sends participation commands to the thread even when an agent is selected", () => {
+    const sendMessage = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+    render(<SpaceThreadView {...props} />);
+    fireEvent.click(screen.getByTestId("team-trigger"));
+    expect(screen.getByTestId("team-picker").textContent).toContain("/quiet");
+    fireEvent.click(screen.getByTestId("team-auto"));
+    for (const value of ["/quiet", "/participate"]) {
+      fireEvent.change(screen.getByTestId("thread-input"), { target: { value } });
+      fireEvent.click(screen.getByTestId("thread-send"));
+      expect(sendMessage).toHaveBeenLastCalledWith(value, undefined, { spaceId: "spc_1", threadId: "th_1" });
+    }
+  });
+
+  it("labels parallel runs and stops only the selected one", () => {
+    const cancelTask = vi.fn();
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { cancelTask };
+    const tasks = agents.slice(0, 2).map(({ agentId, title }) => ({
+      taskId: agentId, status: "running" as const, kind: "agent_run" as const, title: "report",
+      author: { kind: "agent" as const, id: agentId, name: title },
+    }));
+    render(<SpaceThreadView {...props} dialog={{ ...emptyDialog(), tasks: Object.fromEntries(tasks.map(t => [t.taskId, t])),
+      items: tasks.map(t => ({ kind: "task", id: t.taskId })) }} />);
+    expect(screen.getAllByTestId("thread-task").map(el => el.textContent)).toEqual([expect.stringContaining("Аналитик продаж"), expect.stringContaining("Заказы")]);
+    fireEvent.click(screen.getAllByTestId("thread-task-cancel")[1]!);
+    expect(cancelTask).toHaveBeenCalledWith("order-desk");
+    expect(cancelTask).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("sends an inline clarification to the initiator's active task without launching another agent", () => {
+  const sendMessage = vi.fn();
+  (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { sendMessage };
+  const taskId = "run/acme/1234567812345678";
+  const task = { taskId, title: "Report", kind: "agent_run" as const, status: "running" as const, initiatedBy: "user:42",
+    author: { kind: "agent" as const, id: "sales-report", name: "Sales" } };
+  const dialog: DialogState = { ...emptyDialog(), tasks: { [taskId]: task }, items: [{ kind: "task", id: taskId }] };
+  const props = { spaceId: "spc_1", threadId: "th_1", threadTitle: "Team", spaceRole: "editor" as const,
+    agents, dialog, attachments: [], online: true, onRemoveAttachment: vi.fn(), onSent: vi.fn() };
+  const view = render(<SpaceThreadView {...props} selfUserId="user:8" />);
+  try {
+    expect(screen.queryByTestId("thread-task-clarify")).toBeNull();
+    view.rerender(<SpaceThreadView {...props} selfUserId="user:42" />);
+    fireEvent.click(screen.getByTestId("thread-task-clarify"));
+    const input = screen.getByLabelText("Уточнение для Sales");
+    fireEvent.change(input, { target: { value: "Q1" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(sendMessage).toHaveBeenCalledWith("Q1", undefined, { spaceId: "spc_1", threadId: "th_1", mentions: ["team:follow:" + taskId] });
+  } finally {
+    cleanup();
+    delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
+  }
 });

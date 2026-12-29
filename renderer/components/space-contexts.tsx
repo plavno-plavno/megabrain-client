@@ -1,5 +1,7 @@
 "use client";
 
+import { TelegramSources } from "./telegram";
+
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Building2, Camera, Database, FileText, FolderKanban, Globe2, Layers, MessageSquare, Plus, Share2, Table2, Trash2, Unlink } from "lucide-react";
 import {
@@ -15,6 +17,7 @@ import {
   type ThreadSummary,
 } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { CONTEXTS_CACHE_PREFIX, contextsListKey, DEFAULT_CONTEXTS_LIST_TTL_MS, queryCache } from "@/lib/query-cache";
 import { cn, fileName, isTabularPath } from "@/lib/utils";
 import { formatSnapshotDayMonth } from "@/components/context-bar";
 import {
@@ -125,28 +128,40 @@ export function SpaceContextsPage({
   const threadsById = useMemo(() => new Map(threads.map((th) => [th.id, th])), [threads]);
 
   const loadList = useCallback(async () => {
-    const listFn = api()?.listContexts;
+    const a = api();
+    const listFn = a?.listContexts;
     if (!listFn) {
       setLoadingList(false);
       return;
     }
+    queryCache.syncApiScope(a);
     setLoadingList(true);
     setError(null);
+    const applyList = (items: NamedContextSummary[]) => {
+      const activeList = items.filter((c) => !c.archivedAt);
+      setContexts(activeList);
+      setSelectedId((prev) => {
+        if (focusContextId && activeList.some((c) => c.id === focusContextId)) return focusContextId;
+        if (prev && activeList.some((c) => c.id === prev)) return prev;
+        return activeList[0]?.id ?? null;
+      });
+    };
     try {
-      const res = await listFn({ spaceId, includeShared: true });
-      if (res.ok) {
-        const activeList = res.value.filter((c) => !c.archivedAt);
-        setContexts(activeList);
-        setSelectedId((prev) => {
-          if (focusContextId && activeList.some((c) => c.id === focusContextId)) return focusContextId;
-          if (prev && activeList.some((c) => c.id === prev)) return prev;
-          return activeList[0]?.id ?? null;
-        });
-      } else {
-        setError(res.error.message || t("Не удалось загрузить контексты."));
-      }
-    } catch {
-      setError(t("Не удалось загрузить контексты."));
+      const items = await queryCache.getOrFetch(
+        contextsListKey(spaceId, true),
+        async () => {
+          const res = await listFn({ spaceId, includeShared: true });
+          if (!res.ok) throw new Error(res.error.message || t("Не удалось загрузить контексты."));
+          return res.value;
+        },
+        {
+          ttlMs: DEFAULT_CONTEXTS_LIST_TTL_MS,
+          onRevalidate: applyList,
+        },
+      );
+      applyList(items);
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : t("Не удалось загрузить контексты."));
     } finally {
       setLoadingList(false);
     }
@@ -269,6 +284,7 @@ export function SpaceContextsPage({
         ...(newDesc.trim() ? { description: newDesc.trim() } : {}),
       });
       if (res.ok) {
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
         const created = res.value;
         setNewName("");
         setNewDesc("");
@@ -300,6 +316,7 @@ export function SpaceContextsPage({
         members: [{ refType: "file", refId: selectedFileToAdd, label: fileName(selectedFileToAdd) }],
       });
       if (res.ok) {
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
         const nextMembers = res.value;
         setDetail((prev) => (prev ? { ...prev, members: nextMembers, memberCount: nextMembers.length } : prev));
         setContexts((prev) =>
@@ -330,6 +347,7 @@ export function SpaceContextsPage({
         members: [{ refType: "thread", refId: selectedThreadToAdd, ...(th ? { label: th.title } : {}) }],
       });
       if (res.ok) {
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
         const nextMembers = res.value;
         setDetail((prev) => (prev ? { ...prev, members: nextMembers, memberCount: nextMembers.length } : prev));
         setContexts((prev) =>
@@ -361,6 +379,7 @@ export function SpaceContextsPage({
         refId: m.refId,
       });
       if (res.ok) {
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
         const nextMembers = res.value;
         setDetail((prev) => (prev ? { ...prev, members: nextMembers, memberCount: nextMembers.length } : prev));
         setContexts((prev) =>
@@ -386,6 +405,7 @@ export function SpaceContextsPage({
     try {
       const res = await revokeFn({ contextId: detail.id, shareId, spaceId });
       if (res.ok) {
+        queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
         setDetail((prev) => {
           if (!prev) return prev;
           const nextShares = (prev.shares ?? []).filter((s) => s.id !== shareId);
@@ -415,9 +435,9 @@ export function SpaceContextsPage({
       ...(m.pinnedVersion ? { versionId: m.pinnedVersion } : {}),
       ...(detail?.verified ? { verified: true } : {}),
       ...(orgLevel ? { contextLevel: orgLevel } : {}),
-      ...(orgLevel === "department" && detail?.departmentName ? { departmentName: detail.departmentName } : {}),
+      ...(orgLevel === "department" && detail?.departmentName?.trim() ? { departmentName: detail.departmentName.trim() } : {}),
       ...(detail?.expiresAt ? { expiresAt: detail.expiresAt } : {}),
-      ...(detail?.expired ? { expired: true } : {}),
+      ...(isContextExpired(detail?.expiresAt, detail?.expired) ? { expired: true } : {}),
     });
   };
 
@@ -459,6 +479,7 @@ export function SpaceContextsPage({
           </p>
         ) : null}
 
+        {canMutate && online && <TelegramSources key={spaceId} space={spaceId} />}
         {createOpen && canMutate ? (
           <form
             onSubmit={(e) => void handleCreate(e)}

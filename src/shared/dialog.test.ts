@@ -264,7 +264,7 @@ describe("модель диалога", () => {
       window: "weekly" as const,
       limit: 5_000_000,
       used: 5_000_000,
-      remaining: 0,
+      remaining: 0 as const,
       resetsAt: "2026-12-14T00:00:00.000Z",
       departmentName: "Отдел продаж",
     };
@@ -343,4 +343,14 @@ describe("модель диалога", () => {
     expect(snapAssistant && snapAssistant.kind === "assistant" ? snapAssistant.citations : undefined).toEqual([cit]);
     expect(snapState.approvals["req-u2"]?.reason).toBe("untrusted_context");
   });
+});
+
+it("keeps tool status separate when two agents reuse a call ID", () => {
+  const events = ["run/a", "run/b"].map((runId) => ({
+    type: "tool.started", cursor: "1", tool: "mcp:erp/stock.get", toolCallId: "c1", runId,
+  }));
+  const state = run([...events, { ...events[1], type: "tool.finished", outcome: "ok" }] as DialogEvent[]);
+  expect(state.items).toHaveLength(2);
+  expect(state.items[0]).not.toHaveProperty("outcome");
+  expect(state.items[1]).toMatchObject({ runId: "run/b", outcome: "ok" });
 });

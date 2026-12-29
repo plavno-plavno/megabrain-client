@@ -1,4 +1,4 @@
-# Parametric megabrain logo spiral measured from original logo.png: concentric rings stepping to the adjacent ring in the bottom sector.
+# Parametric meridian0 logo spiral measured from original logo.png: concentric rings stepping to the adjacent ring in the bottom sector.
 import math, sys
 CX, CY, STEP, W = 490.0, 490.0, 47.2, 19.0
 RINGS = 6

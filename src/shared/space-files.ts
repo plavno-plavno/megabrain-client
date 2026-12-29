@@ -158,24 +158,42 @@ const ShortTs = z.string().max(40);
 
 function pickContext(raw: Record<string, unknown>): Record<string, unknown> {
   const extra: Record<string, unknown> = {};
-  const sk = StreamKeySchema.safeParse(raw.streamKey);
-  if (sk.success) extra.streamKey = sk.data;
-  const sid = SpaceId.safeParse(raw.spaceId);
-  if (sid.success) extra.spaceId = sid.data;
-  const tid = ThreadId.safeParse(raw.threadId);
-  if (tid.success) extra.threadId = tid.data;
-  const rid = ShortId.safeParse(raw.runId);
-  if (rid.success) extra.runId = rid.data;
-  const au = MessageAuthor.safeParse(raw.author);
-  if (au.success) extra.author = au.data;
-  const st = ShortTitle.safeParse(raw.spaceTitle);
-  if (st.success) extra.spaceTitle = st.data;
-  const tt = ShortTitle.safeParse(raw.threadTitle);
-  if (tt.success) extra.threadTitle = tt.data;
-  const ib = ShortTitle.safeParse(raw.initiatedBy);
-  if (ib.success) extra.initiatedBy = ib.data;
-  const rs = ApprovalReason.safeParse(raw.reason);
-  if (rs.success) extra.reason = rs.data;
+  if (raw.streamKey !== undefined) {
+    const sk = StreamKeySchema.safeParse(raw.streamKey);
+    if (sk.success) extra.streamKey = sk.data;
+  }
+  if (raw.spaceId !== undefined) {
+    const sid = SpaceId.safeParse(raw.spaceId);
+    if (sid.success) extra.spaceId = sid.data;
+  }
+  if (raw.threadId !== undefined) {
+    const tid = ThreadId.safeParse(raw.threadId);
+    if (tid.success) extra.threadId = tid.data;
+  }
+  if (raw.runId !== undefined) {
+    const rid = ShortId.safeParse(raw.runId);
+    if (rid.success) extra.runId = rid.data;
+  }
+  if (raw.author !== undefined) {
+    const au = MessageAuthor.safeParse(raw.author);
+    if (au.success) extra.author = au.data;
+  }
+  if (raw.spaceTitle !== undefined) {
+    const st = ShortTitle.safeParse(raw.spaceTitle);
+    if (st.success) extra.spaceTitle = st.data;
+  }
+  if (raw.threadTitle !== undefined) {
+    const tt = ShortTitle.safeParse(raw.threadTitle);
+    if (tt.success) extra.threadTitle = tt.data;
+  }
+  if (raw.initiatedBy !== undefined) {
+    const ib = ShortTitle.safeParse(raw.initiatedBy);
+    if (ib.success) extra.initiatedBy = ib.data;
+  }
+  if (raw.reason !== undefined) {
+    const rs = ApprovalReason.safeParse(raw.reason);
+    if (rs.success) extra.reason = rs.data;
+  }
   return extra;
 }
 
@@ -199,11 +217,40 @@ export const isTextPreviewablePath = (path: string): boolean => TEXT_PREVIEW_EXT
 export function withExtensions<T extends { type: string }>(parsed: T, raw: unknown): T {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== "object") return parsed;
+
+  // Fast path for high-frequency streaming deltas: inspect only routing/author extensions present on the frame.
+  if (parsed.type === "assistant.delta") {
+    let extra: Record<string, unknown> | undefined;
+    if (r.streamKey !== undefined) {
+      const sk = StreamKeySchema.safeParse(r.streamKey);
+      if (sk.success) (extra ??= {}).streamKey = sk.data;
+    }
+    if (r.spaceId !== undefined) {
+      const sid = SpaceId.safeParse(r.spaceId);
+      if (sid.success) (extra ??= {}).spaceId = sid.data;
+    }
+    if (r.threadId !== undefined) {
+      const tid = ThreadId.safeParse(r.threadId);
+      if (tid.success) (extra ??= {}).threadId = tid.data;
+    }
+    if (r.runId !== undefined) {
+      const rid = ShortId.safeParse(r.runId);
+      if (rid.success) (extra ??= {}).runId = rid.data;
+    }
+    if (r.author !== undefined) {
+      const au = MessageAuthor.safeParse(r.author);
+      if (au.success) (extra ??= {}).author = au.data;
+    }
+    return extra ? ({ ...parsed, ...extra } as T) : parsed;
+  }
+
   const extra = pickContext(r);
   let out: Record<string, unknown> = Object.keys(extra).length > 0 ? { ...parsed, ...extra } : parsed;
   if (typeof r.seq === "number" && Number.isInteger(r.seq) && r.seq > 0) out = { ...out, seq: r.seq };
-  const tsVal = ShortTs.safeParse(r.ts);
-  if (tsVal.success) out = { ...out, ts: tsVal.data };
+  if (r.ts !== undefined) {
+    const tsVal = ShortTs.safeParse(r.ts);
+    if (tsVal.success) out = { ...out, ts: tsVal.data };
+  }
   if (typeof r.lastReadSeq === "number" && Number.isInteger(r.lastReadSeq) && r.lastReadSeq >= 0) {
     out = { ...out, lastReadSeq: r.lastReadSeq };
   }
@@ -239,6 +286,13 @@ export function withExtensions<T extends { type: string }>(parsed: T, raw: unkno
   }
 
   if (parsed.type === "stream.snapshot") {
+    if (Array.isArray(r.tasks) && Array.isArray(out.tasks)) {
+      const tasks = new Map<string, Record<string, unknown>>();
+      for (const task of r.tasks) {
+        if (task && typeof task.taskId === "string") tasks.set(task.taskId, pickContext(task));
+      }
+      out = { ...out, tasks: out.tasks.map((task) => ({ ...task, ...tasks.get(task.taskId) })) };
+    }
     if (Array.isArray(r.messages)) {
       const msgExt = new Map<string, Record<string, unknown>>();
       for (const m of r.messages as Record<string, unknown>[]) {

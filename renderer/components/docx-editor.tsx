@@ -55,19 +55,12 @@ import {
   type DocPage,
   type DocTheme,
 } from "../../src/shared/docx";
-import { countWords, estimatePageCount, extractPlainText } from "../../src/shared/docx-kit/stats";
+import { countWords } from "../../src/shared/docx-kit/stats";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { cn, fileName } from "@/lib/utils";
-import {
-  blueprintToTiptap,
-  canonicalBlueprintJson,
-  createDocxEditorExtensions,
-  extractOutlineHeadings,
-  SEARCH_HIGHLIGHT_PLUGIN_KEY,
-  tiptapToBlueprint,
-  type DocHeadingOutlineItem,
-} from "@/components/docx-blueprint-tiptap";
+import * as docxBridge from "@/components/docx-blueprint-tiptap";
+import type { DocHeadingOutlineItem } from "@/components/docx-blueprint-tiptap";
 import { useArtifactUpdate } from "./use-artifact-update";
 import { usePagePreviewOccluded } from "@/components/page-preview-occlusion";
 import { Button } from "@/components/ui/button";
@@ -119,6 +112,59 @@ function docxErrorMessage(code: string, t: ReturnType<typeof useT>): string {
   return t("Не удалось загрузить документ Word.");
 }
 
+const STATS_DEBOUNCE_MS = 300;
+
+interface DocMetaSnapshot {
+  readonly page: DocPage;
+  readonly theme: DocTheme;
+  readonly headerFooter: DocHeaderFooter;
+}
+
+function metaEquals(a: DocMetaSnapshot, b: DocMetaSnapshot): boolean {
+  return (
+    a.theme === b.theme &&
+    a.page.size === b.page.size &&
+    a.page.orientation === b.page.orientation &&
+    a.page.margins === b.page.margins &&
+    (a.headerFooter.headerText ?? "") === (b.headerFooter.headerText ?? "") &&
+    (a.headerFooter.footerText ?? "") === (b.headerFooter.footerText ?? "") &&
+    Boolean(a.headerFooter.showPageNumbers) === Boolean(b.headerFooter.showPageNumbers)
+  );
+}
+
+type ProseMirrorDoc = NonNullable<ReturnType<typeof useEditor>>["state"]["doc"];
+
+function computeDocMetrics(
+  doc: ProseMirrorDoc,
+  page: DocPage,
+): { outline: DocHeadingOutlineItem[]; wordCount: number; charCount: number; estimatedPages: number } {
+  const outline: DocHeadingOutlineItem[] = [];
+  let words = 0;
+  let chars = 0;
+  let breaks = 0;
+  doc.descendants((node) => {
+    if (node.type.name === "heading") {
+      const rawLevel = Number(node.attrs?.level ?? 1);
+      const level: 1 | 2 | 3 = rawLevel === 1 || rawLevel === 2 || rawLevel === 3 ? rawLevel : 3;
+      const text = node.textContent.trim();
+      if (text) {
+        outline.push({ index: outline.length, level, text });
+      }
+    } else if (node.type.name === "pageBreak") {
+      breaks += 1;
+    } else if (node.isText && node.text) {
+      chars += node.text.length;
+      words += countWords(node.text);
+    }
+    return true;
+  });
+  const baseByMargins = page.margins === "narrow" ? 460 : page.margins === "wide" ? 300 : 380;
+  const wordsPerPage = page.orientation === "landscape" ? Math.round(baseByMargins * 1.15) : baseByMargins;
+  const fromWords = Math.max(1, Math.ceil(words / wordsPerPage));
+  const estimatedPages = Math.max(1, breaks + 1, fromWords + breaks);
+  return { outline, wordCount: words, charCount: chars, estimatedPages };
+}
+
 function renderHeaderFooterPreview(text: string | undefined, estimatedPages: number): string {
   if (!text) return "";
   return text.replace(/\{page\}/g, "1").replace(/\{pages\}/g, String(estimatedPages));
@@ -151,7 +197,6 @@ export function DocxEditorPane({
   const [fidelity, setFidelity] = useState<DocFidelity>("lossless");
   const [warnings, setWarnings] = useState<readonly DocImportWarning[]>([]);
   const [baseBlueprint, setBaseBlueprint] = useState<DocBlueprint | null>(null);
-  const [baselineJson, setBaselineJson] = useState<string>("");
   const [dirty, setDirty] = useState(false);
 
   const [page, setPage] = useState<DocPage>({ size: "A4", orientation: "portrait", margins: "normal" });
@@ -182,7 +227,9 @@ export function DocxEditorPane({
   const sheetRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const baseBlueprintRef = useRef<DocBlueprint | null>(null);
-  const baselineJsonRef = useRef<string>("");
+  const savedDocRef = useRef<ProseMirrorDoc | null>(null);
+  const savedMetaRef = useRef<DocMetaSnapshot | null>(null);
+  const statsTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pageRef = useRef(page);
   const themeRef = useRef(theme);
   const headerFooterRef = useRef(headerFooter);
@@ -194,7 +241,6 @@ export function DocxEditorPane({
   const skipNextLoadPathRef = useRef<string | null>(null);
 
   baseBlueprintRef.current = baseBlueprint;
-  baselineJsonRef.current = baselineJson;
   pageRef.current = page;
   themeRef.current = theme;
   headerFooterRef.current = headerFooter;
@@ -202,9 +248,18 @@ export function DocxEditorPane({
   activePathRef.current = activePath;
   highlightQueryRef.current = effectiveHighlight;
 
+  const clearStatsTimer = useCallback(() => {
+    if (statsTimerRef.current !== undefined) {
+      clearTimeout(statsTimerRef.current);
+      statsTimerRef.current = undefined;
+    }
+  }, []);
+
+  useEffect(() => clearStatsTimer, [clearStatsTimer]);
+
   const extensions = useMemo(
     () =>
-      createDocxEditorExtensions({
+      docxBridge.createDocxEditorExtensions({
         pageBreakLabel: t("Разрыв страницы"),
         tocDefaultTitle: t("Оглавление"),
         initialHighlightQuery: highlightQueryRef.current ?? "",
@@ -221,30 +276,48 @@ export function DocxEditorPane({
       theme: themeRef.current,
       headerFooter: headerFooterRef.current,
     };
-    return tiptapToBlueprint(docJson, mergedBase);
+    return docxBridge.tiptapToBlueprint(docJson, mergedBase);
   }, []);
+
+  const recomputeDirty = useCallback((doc: ProseMirrorDoc) => {
+    const savedDoc = savedDocRef.current;
+    const savedMeta = savedMetaRef.current;
+    if (!savedDoc || !savedMeta) return;
+    const docChanged = !doc.eq(savedDoc);
+    const metaChanged = !metaEquals(
+      { page: pageRef.current, theme: themeRef.current, headerFooter: headerFooterRef.current },
+      savedMeta,
+    );
+    const isDirty = docChanged || metaChanged;
+    setDirty((prev) => (prev === isDirty ? prev : isDirty));
+    if (isDirty) {
+      setSaveStatus((prev) => (prev === "idle" ? prev : "idle"));
+      setSaveError((prev) => (prev === null ? prev : null));
+    }
+  }, []);
+
+  const scheduleStatsUpdate = useCallback(
+    (ed: NonNullable<typeof editor>) => {
+      clearStatsTimer();
+      statsTimerRef.current = setTimeout(() => {
+        statsTimerRef.current = undefined;
+        if (ed.isDestroyed) return;
+        const metrics = computeDocMetrics(ed.state.doc, pageRef.current);
+        setOutline(metrics.outline);
+        setWordCount(metrics.wordCount);
+        setCharCount(ed.storage.characterCount?.characters?.() ?? metrics.charCount);
+        setEstimatedPages(metrics.estimatedPages);
+      }, STATS_DEBOUNCE_MS);
+    },
+    [clearStatsTimer],
+  );
 
   const syncStatsAndDirty = useCallback(
     (ed: NonNullable<typeof editor>) => {
-      const json = ed.getJSON();
-      setOutline(extractOutlineHeadings(json));
-      const bp = buildCurrentBlueprint(json);
-      if (bp) {
-        const plain = extractPlainText(bp);
-        const words = countWords(plain);
-        setWordCount(words);
-        setCharCount(ed.storage.characterCount?.characters?.() ?? plain.length);
-        setEstimatedPages(estimatePageCount(bp, words));
-        const nextCanonical = canonicalBlueprintJson(bp);
-        const isDirty = Boolean(baselineJsonRef.current) && nextCanonical !== baselineJsonRef.current;
-        setDirty(isDirty);
-        if (isDirty) {
-          setSaveStatus("idle");
-          setSaveError(null);
-        }
-      }
+      recomputeDirty(ed.state.doc);
+      scheduleStatsUpdate(ed);
     },
-    [buildCurrentBlueprint],
+    [recomputeDirty, scheduleStatsUpdate],
   );
 
   const editor = useEditor({
@@ -331,18 +404,17 @@ export function DocxEditorPane({
         setEstimatedPages(res.value.estimatedPages);
         setLoadStatus("ready");
 
-        const tiptapDoc = blueprintToTiptap(bp);
-        setOutline(extractOutlineHeadings(tiptapDoc));
-
+        clearStatsTimer();
+        const tiptapDoc = docxBridge.blueprintToTiptap(bp);
         editor.commands.setContent(tiptapDoc, { emitUpdate: false });
-        const normalized = tiptapToBlueprint(editor.getJSON(), bp);
-        const canon = canonicalBlueprintJson(normalized);
-        baselineJsonRef.current = canon;
-        setBaselineJson(canon);
-        setCharCount(editor.storage.characterCount?.characters?.() ?? extractPlainText(normalized).length);
+        savedDocRef.current = editor.state.doc;
+        savedMetaRef.current = { page: bp.page, theme: bp.theme, headerFooter: bp.headerFooter };
+        const metrics = computeDocMetrics(editor.state.doc, bp.page);
+        setOutline(metrics.outline);
+        setCharCount(editor.storage.characterCount?.characters?.() ?? metrics.charCount);
         const hq = highlightQueryRef.current;
         if (hq?.trim()) {
-          editor.view.dispatch(editor.state.tr.setMeta(SEARCH_HIGHLIGHT_PLUGIN_KEY, hq));
+          editor.view.dispatch(editor.state.tr.setMeta(docxBridge.SEARCH_HIGHLIGHT_PLUGIN_KEY, hq));
         }
       },
       () => {
@@ -361,7 +433,7 @@ export function DocxEditorPane({
   // Synchronize search/citation highlight decorations & scroll to matching quote or heading anchor.
   useEffect(() => {
     if (!editor || loadStatus !== "ready") return;
-    editor.view.dispatch(editor.state.tr.setMeta(SEARCH_HIGHLIGHT_PLUGIN_KEY, effectiveHighlight));
+    editor.view.dispatch(editor.state.tr.setMeta(docxBridge.SEARCH_HIGHLIGHT_PLUGIN_KEY, effectiveHighlight));
     const headingTarget = anchorHeading?.trim().toLowerCase();
     if (!effectiveHighlight && !headingTarget) return;
     const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb: () => void) => setTimeout(cb, 0);
@@ -422,9 +494,12 @@ export function DocxEditorPane({
           ...(spaceId ? { spaceId } : {}),
         });
         if (res.ok) {
-          const canon = canonicalBlueprintJson(bp);
-          baselineJsonRef.current = canon;
-          setBaselineJson(canon);
+          clearStatsTimer();
+          savedDocRef.current = editor.state.doc;
+          savedMetaRef.current = { page: bp.page, theme: bp.theme, headerFooter: bp.headerFooter };
+          const metrics = computeDocMetrics(editor.state.doc, bp.page);
+          setOutline(metrics.outline);
+          setCharCount(editor.storage.characterCount?.characters?.() ?? metrics.charCount);
           setBaseBlueprint(bp);
           setSha256(res.value.sha256);
           setDirty(false);

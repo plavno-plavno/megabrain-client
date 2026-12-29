@@ -36,12 +36,12 @@ fi
 # Handler for megabrain:// → this script.
 desktop="$HOME/.local/share/applications/megabrain-dev.desktop"
 want="Exec=$ROOT/scripts/stand.sh %u"
-if ! grep -qxF "$want" "$desktop" 2>/dev/null; then
+if ! grep -qxF "$want" "$desktop" 2>/dev/null || ! grep -qxF "Name=Meridian0 (стенд)" "$desktop"; then
   mkdir -p "$(dirname "$desktop")"
   cat >"$desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=megabrain (стенд)
+Name=Meridian0 (стенд)
 $want
 NoDisplay=true
 MimeType=x-scheme-handler/megabrain;

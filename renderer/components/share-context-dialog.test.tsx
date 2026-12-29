@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { queryCache } from "@/lib/query-cache";
 import { PagePreviewOcclusionProvider, usePagePreviewOccluded } from "./page-preview-occlusion";
 import { ShareContextDialog } from "./share-context-dialog";
 
@@ -7,6 +8,7 @@ const ML_JARGON_RE = /вектор|чанк|\brag\b|эмбеддинг|\bvlm\b|\
 
 afterEach(() => {
   cleanup();
+  queryCache.clear();
   delete (globalThis as { megabrain?: unknown }).megabrain;
 });
 
@@ -219,5 +221,93 @@ describe("space-context-ui (Stage 3): ShareContextDialog", () => {
     expect(select.textContent).toContain("Тендер Ромашка");
     expect(select.textContent).not.toContain("Регламенты продаж");
     expect(select.textContent).not.toContain("Стандарты компании");
+  });
+
+  it("client-ui-performance: SWR/TTL-кэш устраняет всплеск 1+N запросов listContexts и инвалидируется после мутаций", async () => {
+    const now = "2026-12-18T00:00:00.000Z";
+    const twelveSpaces = Array.from({ length: 12 }, (_, i) => ({
+      id: `spc_${i + 1}`,
+      title: `Space ${i + 1}`,
+      role: "editor" as const,
+      memberCount: 2,
+      threadCount: 1,
+      updatedAt: now,
+    }));
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const listSpaces = vi.fn().mockResolvedValue({ ok: true, value: twelveSpaces });
+    const listContexts = vi.fn(async (opts?: { spaceId?: string }) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return {
+        ok: true as const,
+        value: opts?.spaceId === "spc_1"
+          ? [
+              {
+                id: "ctx_1",
+                level: "space" as const,
+                scopeId: "shared:spc_1",
+                spaceId: "spc_1",
+                name: "Тендер Альфа",
+                description: "",
+                isDefault: false,
+                verified: false,
+                memberCount: 1,
+                shareCount: 0,
+                createdBy: "u1",
+                updatedAt: now,
+              },
+            ]
+          : [],
+      };
+    });
+    const shareContext = vi.fn().mockResolvedValue({
+      ok: true,
+      value: {
+        id: "shr_new",
+        contextId: "ctx_1",
+        mode: "live",
+        targetType: "thread",
+        targetId: "spc_1/thr_1",
+        permissions: ["search", "read"],
+        canReshare: false,
+        grantedBy: "u1",
+        createdAt: now,
+      },
+    });
+    (globalThis as { megabrain?: unknown }).megabrain = { listSpaces, listContexts, shareContext };
+
+    const baseProps = {
+      mode: "attach-here" as const,
+      attachTarget: { targetType: "thread" as const, targetId: "spc_1/thr_1", label: "Space 1 / #general", currentSpaceId: "spc_1" },
+      onClose: vi.fn(),
+    };
+
+    // 1. First open: fetches personal + 12 spaces with concurrency capped <= 4.
+    const { getByTestId, rerender } = render(<ShareContextDialog {...baseProps} open={true} />);
+    await waitFor(() => expect(getByTestId("attach-context-select")).toBeTruthy());
+    expect(listSpaces).toHaveBeenCalledTimes(1);
+    expect(listContexts).toHaveBeenCalledTimes(13);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+
+    // 2. Close and re-open within 15s TTL -> 0 additional listSpaces / listContexts calls!
+    rerender(<ShareContextDialog {...baseProps} open={false} />);
+    rerender(<ShareContextDialog {...baseProps} open={true} />);
+    await waitFor(() => expect(getByTestId("attach-context-select")).toBeTruthy());
+    expect(listSpaces).toHaveBeenCalledTimes(1);
+    expect(listContexts).toHaveBeenCalledTimes(13);
+
+    // 3. Submit shareContext mutation -> invalidates `contexts:` prefix so next open refreshes listContexts.
+    fireEvent.click(getByTestId("share-context-submit"));
+    await waitFor(() => expect(shareContext).toHaveBeenCalledTimes(1));
+
+    rerender(<ShareContextDialog {...baseProps} open={false} />);
+    rerender(<ShareContextDialog {...baseProps} open={true} />);
+    await waitFor(() => expect(listContexts).toHaveBeenCalledTimes(26));
+    // `spaces:list` remains cached (still 1 call).
+    expect(listSpaces).toHaveBeenCalledTimes(1);
   });
 });
