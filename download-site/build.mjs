@@ -13,6 +13,13 @@ mkdirSync(join(out, assets), { recursive: true });
 for (const file of ["manrope-cyrillic-wght-normal.woff2", "manrope-latin-wght-normal.woff2", "manrope-license.txt", "site.css", "site.js"])
   copyFileSync(file, join(out, assets, file));
 for (const file of ["meridian-icon.png", "logo-mask.png", "noli-wave.webp", "noli-notices.webp"]) copyFileSync(join("../renderer/public/media", file), join(out, assets, file));
+const demo = join("demo", "retail");
+mkdirSync(join(out, demo), { recursive: true });
+for (const file of ["index.html", "retail.css", "retail.js", "icon.png", "cover.jpg", "meridian-retail.mp4", "stock.xlsx", "offer.docx", "offer.pdf"])
+  copyFileSync(join(demo, file), join(out, demo, file));
+for (const file of ["manrope-cyrillic-wght-normal.woff2", "manrope-latin-wght-normal.woff2", "manrope-license.txt"])
+  copyFileSync(file, join(out, demo, file));
+
 const escape = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const history = releases

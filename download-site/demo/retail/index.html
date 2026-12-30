@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Meridian для опта и розницы — видео о работе с заказами</title>
+    <meta name="description" content="За 90 секунд посмотрите, как менеджер и Атлас проверяют запасы трёх магазинов, считают скидку и готовят предложение в Word." />
+    <meta name="theme-color" content="#fffaf3" />
+    <meta property="og:title" content="Заказ на 600 чайников. Хватит ли товара магазинам?" />
+    <meta property="og:description" content="Живой диалог в Meridian. От остатков в Excel до коммерческого предложения в Word за 90 секунд видео." />
+    <meta property="og:type" content="video.other" />
+    <meta property="og:url" content="https://meridian.plavno.app/demo/retail/" />
+    <meta property="og:image" content="https://meridian.plavno.app/demo/retail/cover.jpg" />
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="retail.css" />
+    <script defer src="retail.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#player">К видео</a>
+    <header>
+      <a class="brand" href="/"><img src="icon.png" width="32" height="32" alt="" />Meridian</a>
+      <nav aria-label="На странице"><a href="#player" aria-current="location">Видео</a><a href="#files">Материалы</a></nav>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>Meridian для опта и розницы</h1>
+        <p>Клиент из Алматы просит 600 чайников. Как выполнить заказ и сохранить запас для магазинов в Минске, Москве и Алматы?</p>
+      </div>
+      <section class="show" id="player" aria-label="Демонстрация Meridian">
+        <div>
+          <div class="screen">
+            <video
+              controls
+              playsinline
+              preload="metadata"
+              width="1920"
+              height="1080"
+              poster="cover.jpg"
+              src="meridian-retail.mp4"
+              aria-label="Диалог менеджера с Атласом об оптовом заказе"
+              aria-describedby="description"
+            >
+              <a href="meridian-retail.mp4">Скачать видео</a>
+            </video>
+            <button class="play" type="button" aria-label="Смотреть видео, полторы минуты" hidden>
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 6q0-3 3-1.5l17 10q2 1.5 0 3l-17 10Q9 29 9 26Z" /></svg>
+            </button>
+          </div>
+          <p class="failure" role="status" hidden>Видео не загрузилось. Попробуйте открыть <a href="meridian-retail.mp4">файл MP4</a>.</p>
+          <div class="meta"><span>1:30 · Без озвучки</span><a href="meridian-retail.mp4" download>Скачать видео ↓</a></div>
+        </div>
+        <aside aria-label="Переход по видео">
+          <h2>В этом видео</h2>
+          <ol>
+            <li>
+              <a href="meridian-retail.mp4#t=0" data-at="0"><span>00:00</span>Заявка из Алматы</a>
+            </li>
+            <li>
+              <a href="meridian-retail.mp4#t=15" data-at="15"><span>00:15</span>Резерв для магазинов</a>
+            </li>
+            <li>
+              <a href="meridian-retail.mp4#t=36.25" data-at="36.25"><span>00:36</span>Скидка и самовывоз</a>
+            </li>
+            <li>
+              <a href="meridian-retail.mp4#t=47.5" data-at="47.5"><span>00:48</span>Предложение в Word</a>
+            </li>
+            <li>
+              <a href="meridian-retail.mp4#t=67.5" data-at="67.5"><span>01:08</span>Второй заказ</a>
+            </li>
+          </ol>
+          <p id="description">Запись экрана Meridian на учебных данных. Паузы и ввод текста сокращены.</p>
+        </aside>
+      </section>
+      <section id="files">
+        <h2>От таблицы с остатками<br />до предложения клиенту</h2>
+        <p>Скачайте исходные данные, проверьте расчёт и посмотрите, какие условия менеджер включил в предложение.</p>
+        <div class="docs">
+          <a href="stock.xlsx" download="Остатки ТК-20.xlsx"><small>XLSX</small>Остатки и продажи</a>
+          <a href="offer.docx" download="КП Арман.docx"><small>DOCX</small>Предложение в Word</a>
+          <a href="offer.pdf" download="КП Арман.pdf"><small>PDF</small>Версия для печати</a>
+        </div>
+      </section>
+      <section class="questions">
+        <h2>О демонстрации</h2>
+        <details>
+          <summary>Это реальная переписка в Meridian?</summary>
+          <p>
+            Да. Менеджер задаёт вопросы в десктопном клиенте, а Атлас отвечает по загруженной таблице. Для записи использован тестовый стенд. Компании, цены и остатки вымышлены.
+          </p>
+        </details>
+        <details>
+          <summary>Почему нельзя сразу отдать клиенту все 600 чайников?</summary>
+          <p>На складе 820 штук. Чтобы довести запас магазинов до 14 дней продаж, Минску нужно ещё 100, Москве 120, а Алматы 60 штук. Для оптовика остаётся 540.</p>
+        </details>
+        <details>
+          <summary>Когда можно забрать заказ одной машиной?</summary>
+          <p>После приёмки 150 чайников, ожидаемых 18 февраля. Тогда для оптовых заказов будет доступно 690 штук.</p>
+        </details>
+        <details>
+          <summary>Как получилась сумма предложения?</summary>
+          <p>После скидки 5 % цена снижается с 2 400 до 2 280 ₽ за штуку. За 600 чайников клиент заплатит 1 368 000 ₽.</p>
+        </details>
+        <details>
+          <summary>Можно ли изменить документ?</summary>
+          <p>Да. В видео менеджер добавляет адресата в редакторе Meridian рядом с перепиской. Для самостоятельной правки скачайте файл DOCX.</p>
+        </details>
+        <details>
+          <summary>Заказ оформлен в учётной системе?</summary>
+          <p>Нет. В этом примере менеджер только проверяет возможность отгрузки и готовит предложение. Товар не бронировали, письмо клиенту не отправляли.</p>
+        </details>
+      </section>
+    </main>
+    <footer><a href="/">← На главную Meridian</a><a href="/#builds">Скачать Meridian</a></footer>
+  </body>
+</html>
