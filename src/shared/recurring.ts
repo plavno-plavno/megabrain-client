@@ -9,7 +9,7 @@ export const TaskCommand = z
   .strictObject({
     id: z.string().min(1).max(200),
     revision: z.number().int().positive(),
-    command: z.enum(["pause", "resume", "cancel", "restart", "approve", "reschedule"]),
+    command: z.enum(["pause", "resume", "cancel", "delete", "restart", "approve", "reschedule"]),
     everyMinutes: z.number().int().min(5).max(43200).optional(),
   })
   .refine((c) => (c.command === "reschedule") === (c.everyMinutes !== undefined));

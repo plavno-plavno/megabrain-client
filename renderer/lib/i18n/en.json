@@ -975,5 +975,8 @@
   "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Meridian could not restart automatically. Close and reopen the app to install the update.",
   "Звуки": "Sounds",
   "Новые сообщения": "New messages",
-  "Прослушать": "Preview sound"
+  "Прослушать": "Preview sound",
+  "Удалить поручение «{title}» и историю проверок?": "Delete “{title}” and its check history?",
+  "Новые проверки прекратятся.": "Future checks will stop.",
+  "Поручение исчезнет у всех участников пространства.": "The job will disappear for everyone in the space."
 }

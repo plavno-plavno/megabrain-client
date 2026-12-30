@@ -102,6 +102,7 @@ const labels: Record<string, string> = {
   restart: "Перезапустить",
   approve: "Подтвердить запись",
   cancel: "Отменить поручение",
+  delete: "Удалить",
   notify: "Уведомление",
   transfer: "Перенос",
   analyze: "Анализ",

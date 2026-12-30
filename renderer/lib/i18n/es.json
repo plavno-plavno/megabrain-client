@@ -968,5 +968,8 @@
   "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Meridian no pudo reiniciarse automáticamente. Cierra la aplicación y vuelve a abrirla para instalar la actualización.",
   "Звуки": "Sonidos",
   "Новые сообщения": "Mensajes nuevos",
-  "Прослушать": "Escuchar"
+  "Прослушать": "Escuchar",
+  "Удалить поручение «{title}» и историю проверок?": "¿Eliminar «{title}» y su historial de comprobaciones?",
+  "Новые проверки прекратятся.": "Se detendrán las próximas comprobaciones.",
+  "Поручение исчезнет у всех участников пространства.": "La tarea desaparecerá para todos los miembros del espacio."
 }

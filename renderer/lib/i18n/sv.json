@@ -968,5 +968,8 @@
   "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Meridian kunde inte starta om automatiskt. Stäng och öppna appen igen för att installera uppdateringen.",
   "Звуки": "Ljud",
   "Новые сообщения": "Nya meddelanden",
-  "Прослушать": "Lyssna"
+  "Прослушать": "Lyssna",
+  "Удалить поручение «{title}» и историю проверок?": "Ta bort ”{title}” och dess kontrollhistorik?",
+  "Новые проверки прекратятся.": "Fortsatta kontroller stoppas.",
+  "Поручение исчезнет у всех участников пространства.": "Uppdraget försvinner för alla i utrymmet."
 }

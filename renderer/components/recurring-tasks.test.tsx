@@ -155,3 +155,39 @@ it("показывает порядок и результат этапов в к
   expect(results).toHaveLength(2);
   expect(results[0]?.textContent).toMatch(/inventory.*reviewer.*v3.*72.*Сбой/);
 });
+
+it.each(["waiting", "running", "paused", "waiting_approval", "failed", "completed", "cancelled", "expired"])("confirms deletion of a %s job and refreshes the list", async (status) => {
+  let rows = [{ ...sample, status, approval: undefined }];
+  const controlRecurring = vi.fn().mockImplementation(async () => {
+    rows = [];
+    return { ok: true, value: { ok: true } };
+  });
+  vi.stubGlobal("megabrain", { listRecurring: async () => ({ ok: true, value: rows }), controlRecurring });
+  render(<RecurringTasks />);
+  fireEvent.click(await screen.findByRole("button", { name: "Удалить · " + sample.title }));
+  expect(screen.getByRole("alert").textContent).toContain(sample.title);
+  expect(controlRecurring).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Назад" }));
+  expect(controlRecurring).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+  fireEvent.click(screen.getByRole("button", { name: /Да, Удалить/ }));
+  await waitFor(() => expect(screen.queryByTestId("job-details")).toBeNull());
+  expect(controlRecurring).toHaveBeenCalledExactlyOnceWith({ id: sample.id, revision: sample.revision, command: "delete" });
+  expect(screen.queryByText(sample.title)).toBeNull();
+});
+
+it.each(["view", "supervise"] as const)("does not let %s delete a teammate's job", async (access) => {
+  mount({ ...sample, access, approval: undefined, status: "waiting" });
+  fireEvent.click(await screen.findByRole("button", { name: "Просмотр · " + sample.title }));
+  expect(screen.queryByRole("button", { name: /Удалить/ })).toBeNull();
+});
+
+it("warns that shared jobs disappear for everyone and keeps the row after an error", async () => {
+  const control = mount({ ...sample, approval: undefined, status: "waiting", routing: { ownership: "space", destination: "thread", notifications: "profile" } });
+  control.mockResolvedValue({ ok: false });
+  fireEvent.click(await screen.findByRole("button", { name: "Удалить · " + sample.title }));
+  expect(screen.getByRole("alert").textContent).toContain("у всех участников");
+  fireEvent.click(screen.getByRole("button", { name: /Да, Удалить/ }));
+  await screen.findByText(/Команда не выполнена/);
+  expect(screen.getByTestId("job-details")).toBeTruthy();
+});

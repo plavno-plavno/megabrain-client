@@ -10,6 +10,7 @@ import {
   CalendarClock,
   Warehouse,
   Truck,
+  Trash2,
   ReceiptText,
   Calculator,
   Handshake,
@@ -200,6 +201,10 @@ export function RecurringTasks() {
         const result = await api()?.listRecurring(page);
         if (!live) return;
         if (!result?.ok) throw new Error();
+        if (page > 0 && result.value.length === 0) {
+          setPage(page - 1);
+          return;
+        }
         setRows(result.value);
         setError("");
       } catch {
@@ -223,7 +228,13 @@ export function RecurringTasks() {
     try {
       const result = await api()?.controlRecurring(input);
       if (!result?.ok) throw new Error();
-      await new Promise((resolve) => setTimeout(resolve, 750));
+      if (input.command === "delete") {
+        setRows((items) => items?.filter((r) => r.id !== input.id));
+        setSelected((id) => id === input.id ? undefined : id);
+        setError("");
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
       setRefresh((n) => n + 1);
     } catch {
       setError("Команда не выполнена. Обновите статус и повторите.");
@@ -290,21 +301,22 @@ export function RecurringTasks() {
     { key: "Токены", n: sum("tokens"), Icon: Sparkles, color: "text-foreground" },
   ];
   function buttons(r: RecurringTask, quick = false) {
-    if (finished(r) || r.access === "view") return null;
+    if (r.access === "view" || (finished(r) && (quick || r.access))) return null;
     const command = (action: TaskCommand["command"]) => {
       const input = { id: r.id, revision: r.revision, command: action };
       return (
         <Button
           className="px-3 text-xs"
-          variant={action === "approve" ? "default" : action === "cancel" ? "ghost" : "outline"}
+          variant={action === "approve" ? "default" : action === "cancel" || action === "delete" ? "ghost" : "outline"}
           disabled={!!busy}
           onClick={() => {
-            if (action === "cancel" || action === "approve") {
+            if (action === "cancel" || action === "approve" || action === "delete") {
               setSelected(r.id);
               setConfirm(input);
             } else void control(input);
           }}
         >
+          {action === "delete" && <Trash2 size={14} aria-hidden />}
           {label(t, action)}
         </Button>
       );
@@ -315,7 +327,14 @@ export function RecurringTasks() {
       <div className="flex flex-wrap items-center gap-2">
         {confirming ? (
           <>
-            <Button disabled={!!busy} variant={confirm.command === "cancel" ? "destructive" : "default"} onClick={() => void control(confirm)}>
+            {confirm.command === "delete" && (
+              <p className="w-full text-sm" role="alert">
+                {t("Удалить поручение «{title}» и историю проверок?", { title: r.title })}{" "}
+                {!finished(r) && t("Новые проверки прекратятся.")}{" "}
+                {r.routing?.ownership === "space" && t("Поручение исчезнет у всех участников пространства.")}
+              </p>
+            )}
+            <Button disabled={!!busy} variant={confirm.command === "cancel" || confirm.command === "delete" ? "destructive" : "default"} onClick={() => void control(confirm)}>
               {t("Да")}, {label(t, confirm.command)}
             </Button>
             <Button variant="outline" onClick={() => setConfirm(undefined)}>
@@ -327,8 +346,9 @@ export function RecurringTasks() {
             {!quick && r.status === "waiting" && command("pause")}
             {!r.access && !quick && r.status === "paused" && command("resume")}
             {!r.access && r.status === "failed" && command("restart")}
-            {!r.access && r.approval && command("approve")}
-            {!quick && command("cancel")}
+            {!finished(r) && !r.access && r.approval && command("approve")}
+            {!quick && !finished(r) && command("cancel")}
+            {!quick && !r.access && command("delete")}
           </>
         )}
       </div>
@@ -577,7 +597,7 @@ export function RecurringTasks() {
                     {heading("nextAt", "Следующая проверка")}
                     {heading("matches", "Результатов")}
                     <th className="hidden w-[122px] @5xl:table-cell">{t("Последние проверки")}</th>
-                    <th className="w-12" aria-label={t("Просмотр")} />
+                    <th className="w-24" aria-label={t("Просмотр")} />
                   </tr>
                 </thead>
                 <tbody className="block divide-y @3xl:table-row-group">
@@ -630,7 +650,26 @@ export function RecurringTasks() {
                           <td className="col-start-3 row-start-2 @3xl:hidden @5xl:table-cell">
                             <Recent job={r} />
                           </td>
-                          <td className="col-start-3 row-start-1 justify-self-end">{toggle}</td>
+                          <td className="col-start-3 row-start-1 justify-self-end">
+                            <div className="flex justify-end">
+                              {!expanded && !r.access && (
+                                <Button
+                                  variant="ghost"
+                                  className="size-8 p-0 text-muted-foreground hover:text-destructive"
+                                  aria-label={t("Удалить") + " · " + r.title}
+                                  title={t("Удалить")}
+                                  disabled={!!busy}
+                                  onClick={() => {
+                                    setSelected(r.id);
+                                    setConfirm({ id: r.id, revision: r.revision, command: "delete" });
+                                  }}
+                                >
+                                  <Trash2 size={15} aria-hidden />
+                                </Button>
+                              )}
+                              {toggle}
+                            </div>
+                          </td>
                         </tr>
                         {expanded && (
                           <tr className="block @3xl:table-row">
