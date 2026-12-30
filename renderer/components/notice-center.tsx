@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { usePagePreviewOccluded } from "./page-preview-occlusion";
 
 const lifetime = 7000;
+const portraits = { invitation: "noli-wave", message: "noli-search", result: "emoji-party" };
 
 function Copy({ item }: { item: Item }) {
   const { t } = useI18n();
@@ -81,8 +82,10 @@ function Pop({ item, more, onRead, onExpire, onView, onList }: { item: Item; mor
         if (!e.currentTarget.contains(e.relatedTarget)) setFocus(false);
       }}
     >
-      <div className="notice-portrait" aria-hidden="true">
-        <span className="notice-kitten" data-pose={item.kind} />
+      <div className="notice-portrait" data-pose={item.kind} aria-hidden="true">
+        <span className="block size-20 overflow-hidden">
+          <img src={`/media/${portraits[item.kind]}.webp`} alt="" draggable={false} />
+        </span>
       </div>
       <div className="min-w-0 flex-1">
         <div role="status" aria-atomic="true" className="pe-5">

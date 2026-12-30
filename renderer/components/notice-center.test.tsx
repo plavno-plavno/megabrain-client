@@ -41,6 +41,7 @@ afterEach(() => {
 it("показывает приглашения по очереди, приостанавливает таймер и открывает нужный Space", () => {
   render(view([invite(2), invite(1, Date.now() - 500)]));
   expect(screen.getAllByTestId("notice-toast")).toHaveLength(1);
+  expect(pop().querySelector("img")?.getAttribute("src")).toBe("/media/noli-wave.webp");
   expect(pop().textContent).toContain("Дмитрий приглашает вас в «Команда 1»");
   act(() => vi.advanceTimersByTime(2000));
   fireEvent.mouseEnter(pop());
@@ -105,6 +106,7 @@ it("сворачивает всплеск сообщений, учитывает
     emit({ kind: "thread.activity", event, announce: true });
     emit({ kind: "thread.activity", event: { ...event, messageId: "two", preview: "Проверишь?" }, announce: true });
   });
+  expect(pop().querySelector("img")?.getAttribute("src")).toBe("/media/noli-search.webp");
   expect(pop().textContent).toContain("Вас упомянули");
   expect(pop().textContent).toContain("Проверишь?");
   fireEvent.click(within(pop()).getByText("Посмотреть"));
@@ -118,4 +120,10 @@ it("ограничивает число всплывающих карточек,
   expect(screen.queryByTestId("notice-toast")).toBeNull();
   bell();
   expect(screen.getByTestId("notice-inbox").textContent).toContain("Команда 12");
+});
+
+it("Нолик отмечает готовый результат", () => {
+  render(view([]));
+  act(() => emit({ kind: "dialog", event: { type: "notification", cursor: "1-0", notificationId: "n-1", title: "Отчёт готов", body: "Сводка за неделю" } }));
+  expect(pop().querySelector("img")?.getAttribute("src")).toBe("/media/emoji-party.webp");
 });
