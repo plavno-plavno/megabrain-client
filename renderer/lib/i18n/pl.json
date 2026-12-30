@@ -945,5 +945,18 @@
   "Переименовать тред": "Zmień nazwę wątku",
   "Права действуют во всём пространстве": "Uprawnienia dotyczą całej przestrzeni",
   "Пространства и участники": "Przestrzenie i uczestnicy",
-  "Создать пространство": "Utwórz przestrzeń"
+  "Создать пространство": "Utwórz przestrzeń",
+  "Дождитесь ответа помощника.": "Poczekaj na odpowiedź asystenta.",
+  "Недостаточно прав.": "Brak uprawnień.",
+  "Сообщение изменилось. Откройте его заново.": "Wiadomość się zmieniła. Otwórz ją ponownie.",
+  "Не удалось выполнить действие.": "Nie udało się wykonać działania.",
+  "Вы": "Ty",
+  "Отменить ответ": "Anuluj odpowiedź",
+  "Предыдущий вариант": "Poprzednia wersja",
+  "Следующий вариант": "Następna wersja",
+  "изменено": "edytowano",
+  "Ответить": "Odpowiedz",
+  "Копировать": "Kopiuj",
+  "Редактировать": "Edytuj",
+  "Новый ответ в ветке": "Odpowiedz w nowej gałęzi"
 }

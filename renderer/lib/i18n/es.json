@@ -945,5 +945,18 @@
   "Переименовать тред": "Renombrar hilo",
   "Права действуют во всём пространстве": "Los permisos se aplican a todo el espacio",
   "Пространства и участники": "Espacios y miembros",
-  "Создать пространство": "Crear espacio"
+  "Создать пространство": "Crear espacio",
+  "Дождитесь ответа помощника.": "Espera la respuesta del asistente.",
+  "Недостаточно прав.": "Permisos insuficientes.",
+  "Сообщение изменилось. Откройте его заново.": "El mensaje ha cambiado. Vuelve a abrirlo.",
+  "Не удалось выполнить действие.": "No se pudo realizar la acción.",
+  "Вы": "Tú",
+  "Отменить ответ": "Cancelar respuesta",
+  "Предыдущий вариант": "Versión anterior",
+  "Следующий вариант": "Versión siguiente",
+  "изменено": "editado",
+  "Ответить": "Responder",
+  "Копировать": "Copiar",
+  "Редактировать": "Editar",
+  "Новый ответ в ветке": "Responder en una rama nueva"
 }

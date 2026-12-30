@@ -1,3 +1,4 @@
+import {readMeta,type MessageMeta} from "./interactions";
 /**
  * Conversation feed model: shared between main (UI snapshot) and renderer (applying events).
  * Free of Node.js and Electron. State is server-authoritative (spec `conversation`); only the send status
@@ -20,7 +21,7 @@ import type { QuotaExceededDetail, QuotaExceededEvent } from "./quotas.js";
 
 export type UserMessageStatus = "sending" | "sent" | "failed";
 
-export type DialogItem =
+export type DialogItem = MessageMeta & (
   | {
       readonly kind: "user";
       readonly id: string;
@@ -83,7 +84,7 @@ export type DialogItem =
       readonly quota: QuotaExceededDetail;
       readonly message?: string;
       readonly runId?: string;
-    };
+    });
 
 export type Approval = Omit<ApprovalRequest, "type" | "cursor"> & {
   readonly outcome?: "approved" | "rejected" | "withdrawn" | "expired";
@@ -185,11 +186,13 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         ...s,
         items: upsert(s.items, "user", e.messageId, (p) => {
           const prev = p as Extract<DialogItem, { kind: "user" }> | undefined;
+          if(prev && (prev.revision??1)>(e.revision??1))return prev;
           const seq = e.seq ?? prev?.seq;
           const ts = e.ts ?? prev?.ts;
           return {
             kind: "user",
             id: e.messageId,
+            ...readMeta(e),
             text: e.text,
             status: "sent",
             author: e.author,
@@ -437,6 +440,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         return m.role === "user"
           ? {
               kind: "user",
+              ...readMeta(m),
               id: m.id,
               text: m.text,
               status: "sent",
@@ -447,6 +451,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
             }
           : {
               kind: "assistant",
+              ...readMeta(m),
               id: m.id,
               text: m.text,
               final: true,

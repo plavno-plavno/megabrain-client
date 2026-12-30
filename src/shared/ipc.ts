@@ -1,3 +1,4 @@
+import {ActionInput} from "./interactions.js";
 import { TaskCommand } from "./recurring.js";
 import { LANGUAGES } from "./i18n.js";
 import { z } from "zod";
@@ -248,6 +249,7 @@ export const MAIN_INVOKE = {
   ]),
   "space.writeText": z.tuple([z.object({ path: spacePath, content: z.string().max(2_000_000), spaceId: SpaceId.optional() }).strict()]),
   "conversations.list": z.tuple([]),
+  "conversations.action":z.tuple([ActionInput]),
   "conversations.switch": z.tuple([z.object({ conversationId: z.string().min(1).max(100).optional() }).strict()]),
   "space.save": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),
   "space.delete": z.tuple([z.object({ path: spacePath, spaceId: SpaceId.optional() }).strict()]),

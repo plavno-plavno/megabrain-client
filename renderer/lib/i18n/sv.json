@@ -945,5 +945,18 @@
   "Переименовать тред": "Byt namn på tråd",
   "Права действуют во всём пространстве": "Behörigheterna gäller hela utrymmet",
   "Пространства и участники": "Utrymmen och medlemmar",
-  "Создать пространство": "Skapa utrymme"
+  "Создать пространство": "Skapa utrymme",
+  "Дождитесь ответа помощника.": "Vänta på assistentens svar.",
+  "Недостаточно прав.": "Behörighet saknas.",
+  "Сообщение изменилось. Откройте его заново.": "Meddelandet ändrades. Öppna det igen.",
+  "Не удалось выполнить действие.": "Åtgärden misslyckades.",
+  "Вы": "Du",
+  "Отменить ответ": "Avbryt svar",
+  "Предыдущий вариант": "Föregående version",
+  "Следующий вариант": "Nästa version",
+  "изменено": "redigerat",
+  "Ответить": "Svara",
+  "Копировать": "Kopiera",
+  "Редактировать": "Redigera",
+  "Новый ответ в ветке": "Svara i en ny gren"
 }

@@ -712,6 +712,7 @@ handle("conversations.list", () =>
     return { ...list, conversations: list.conversations.filter((c) => c.id === list.currentId || englishTitle(c.title)) };
   }),
 );
+handle("conversations.action",a=>fileResult(()=>conversations.action(first<import("../shared/interactions.js").ActionInput>(a))));
 handle("conversations.switch", (a) =>
   fileResult(async () => {
     const id = first<{ conversationId?: string }>(a).conversationId;

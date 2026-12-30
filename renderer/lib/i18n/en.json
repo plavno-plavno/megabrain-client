@@ -952,5 +952,18 @@
   "Переименовать тред": "Rename thread",
   "Права действуют во всём пространстве": "Access applies to the entire space",
   "Пространства и участники": "Spaces and members",
-  "Создать пространство": "Create space"
+  "Создать пространство": "Create space",
+  "Дождитесь ответа помощника.": "Wait for the assistant to finish.",
+  "Недостаточно прав.": "Insufficient permissions.",
+  "Сообщение изменилось. Откройте его заново.": "The message changed. Reopen it.",
+  "Не удалось выполнить действие.": "Action failed.",
+  "Вы": "You",
+  "Отменить ответ": "Cancel reply",
+  "Предыдущий вариант": "Previous version",
+  "Следующий вариант": "Next version",
+  "изменено": "edited",
+  "Ответить": "Reply",
+  "Копировать": "Copy",
+  "Редактировать": "Edit",
+  "Новый ответ в ветке": "Answer in a new branch"
 }

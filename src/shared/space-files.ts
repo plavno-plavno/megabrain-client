@@ -53,6 +53,7 @@ import {
 } from "./context.js";
 import { ArtifactDocMeta, isDocxPath, Sha256Hex } from "./docx.js";
 import { ArtifactPageMeta } from "./page-agent.js";
+import {readMeta} from "./interactions";
 import { MessageAuthor, SpaceId, ThreadId } from "./spaces.js";
 
 export {
@@ -297,7 +298,7 @@ export function withExtensions<T extends { type: string }>(parsed: T, raw: unkno
       const msgExt = new Map<string, Record<string, unknown>>();
       for (const m of r.messages as Record<string, unknown>[]) {
         if (!m || typeof m.id !== "string") continue;
-        const mExtra: Record<string, unknown> = {};
+        const mExtra: Record<string, unknown> = {...readMeta(m)};
         const att = Attachments.safeParse(m.attachments);
         if (att.success) mExtra.attachments = att.data;
         const au = MessageAuthor.safeParse(m.author);

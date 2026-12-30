@@ -945,5 +945,18 @@
   "Переименовать тред": "Thread umbenennen",
   "Права действуют во всём пространстве": "Die Rechte gelten im gesamten Bereich",
   "Пространства и участники": "Bereiche und Mitglieder",
-  "Создать пространство": "Bereich erstellen"
+  "Создать пространство": "Bereich erstellen",
+  "Дождитесь ответа помощника.": "Warte auf die Antwort des Assistenten.",
+  "Недостаточно прав.": "Keine Berechtigung.",
+  "Сообщение изменилось. Откройте его заново.": "Nachricht geändert. Öffne sie erneut.",
+  "Не удалось выполнить действие.": "Aktion fehlgeschlagen.",
+  "Вы": "Du",
+  "Отменить ответ": "Antwort abbrechen",
+  "Предыдущий вариант": "Vorherige Variante",
+  "Следующий вариант": "Nächste Variante",
+  "изменено": "bearbeitet",
+  "Ответить": "Antworten",
+  "Копировать": "Kopieren",
+  "Редактировать": "Bearbeiten",
+  "Новый ответ в ветке": "Antwort in neuem Zweig"
 }

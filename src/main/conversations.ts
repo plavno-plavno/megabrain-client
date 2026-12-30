@@ -69,6 +69,12 @@ export class Conversations {
     }
   }
 
+  async action(input:import("../shared/interactions.js").ActionInput) {
+    const target=input.target??{conversationId:input.originConversationId??(await this.list()).currentId};
+    const result=await this.request({type:"conversations.action",target,action:input.action},"conversations.result");
+    return {...(result.error?{error:result.error}:{}),...(result.history?{history:result.history}:{})};
+  }
+
   async list(): Promise<ConversationList> {
     const r = await this.request({ type: "conversations.list" }, "conversations.listing");
     return { currentId: r.currentId, conversations: r.conversations };

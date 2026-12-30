@@ -1,3 +1,4 @@
+import {messageMeta} from "./interactions";
 /**
  * Shared schemas and types for collaborative spaces (collaborative-spaces-ui).
  * No Node.js or Electron dependencies: used in main, shared, and renderer.
@@ -130,6 +131,7 @@ export type ThreadSummary = z.infer<typeof ThreadSummary>;
 const requestId = z.string().min(1).max(200);
 
 export const ThreadsShownMessage = z.object({
+  ...messageMeta,
   role: z.enum(["user", "assistant"]),
   id: z.string().min(1).max(200),
   text: z.string().max(200_000),
@@ -169,6 +171,7 @@ export const ArtifactPinnedReply = z.object({
 export type ArtifactPinnedReply = z.infer<typeof ArtifactPinnedReply>;
 
 export const ThreadMessageEvent = z.object({
+  ...messageMeta,
   type: z.literal("thread.message"),
   cursor: z.string().max(100),
   messageId: z.string().min(1).max(200),

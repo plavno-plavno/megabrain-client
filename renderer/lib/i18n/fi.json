@@ -945,5 +945,18 @@
   "Переименовать тред": "Nimeä viestiketju uudelleen",
   "Права действуют во всём пространстве": "Oikeudet koskevat koko tilaa",
   "Пространства и участники": "Tilat ja jäsenet",
-  "Создать пространство": "Luo tila"
+  "Создать пространство": "Luo tila",
+  "Дождитесь ответа помощника.": "Odota avustajan vastausta.",
+  "Недостаточно прав.": "Oikeudet eivät riitä.",
+  "Сообщение изменилось. Откройте его заново.": "Viesti muuttui. Avaa se uudelleen.",
+  "Не удалось выполнить действие.": "Toiminto epäonnistui.",
+  "Вы": "Sinä",
+  "Отменить ответ": "Peru vastaus",
+  "Предыдущий вариант": "Edellinen versio",
+  "Следующий вариант": "Seuraava versio",
+  "изменено": "muokattu",
+  "Ответить": "Vastaa",
+  "Копировать": "Kopioi",
+  "Редактировать": "Muokkaa",
+  "Новый ответ в ветке": "Vastaa uudessa haarassa"
 }

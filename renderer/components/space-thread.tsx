@@ -1,4 +1,5 @@
 "use client";
+import {MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
 import { TelegramFragment } from "./telegram";
 
@@ -274,6 +275,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
                 </span>
               ) : null}
             </div>
+            <MessageActions item={item}/>
             <p className="leading-relaxed whitespace-pre-wrap">
               <ReferenceText text={item.text} index={references} onOpen={onOpenReference} />
             </p>
@@ -330,7 +332,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
       const isOrchestrator = !item.author?.id || item.author.id === ORCHESTRATOR_AGENT_ID;
       return (
         <div
-          data-message-id={item.id}
+          data-source-id={item.runId} data-message-id={item.id}
           data-search-highlighted={highlighted ? "true" : undefined}
           className={cn(
             "anim-rise flex items-start gap-3 rounded-2xl transition-all duration-300",
@@ -360,6 +362,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
               ) : null}
               {item.ts ? <span className="ms-auto text-[11px]">{formatMsgTime(item.ts, locale)}</span> : null}
             </div>
+            <MessageActions item={item}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
           </div>
@@ -659,6 +662,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
     pendingCaret.current = caret;
   });
 
+  const actions=useActions(),keys=useMessageKeys();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (uploading || Boolean(quotaBlockedBy)) return;
@@ -666,6 +670,15 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
     if (!v) return;
     if (teamError || (isAgentMode && !online)) return;
     const foundMentions = [...mentions];
+    if(actions?.reply){
+      void actions.run({...messageRef(actions.reply,true),op:"reply",text:v,mentions:foundMentions,attachments:ready}).then(result=>{
+        if(!result)return;
+        actions.choose();picker.update(null);
+        setDrafts(prev=>prev[streamKey]?.text===text?{...prev,[streamKey]:{text:"",targets:autoTeam||recipients.length>1?[]:targets}}:prev);
+        if(threadAttachments.length)onSent(streamKey);
+      });
+      return;
+    }
     picker.update(null);
     setTeamOpen(false);
     // Keep the existing Ctrl single-agent conversation. A team is chosen for one request.
@@ -684,6 +697,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
       className="chat-composer relative mx-auto w-full max-w-chat px-6 pb-5 pt-2"
       data-testid="thread-composer"
     >
+      <ReplyBar/>
       <ContextBar
         spaceId={spaceId}
         spaceTitle={spaceTitle}
@@ -849,7 +863,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
           <UsersRound className="size-[18px]" />
         </button>
         <EmojiPicker input={inputRef} onInsert={(value, caret) => { setText(value, caret); picker.update(null); }} />
-        <textarea
+        <textarea onKeyDownCapture={keys}
           ref={inputRef}
           rows={1}
           value={text}
@@ -1424,6 +1438,7 @@ export function SpaceThreadView({
   }, [handleReviseWithAgent, isViewer, reviseDoc]);
 
   return (
+<MessageScope target={{spaceId,threadId}} self={selfUserId} viewer={isViewer}>
     <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse" data-testid="space-thread">
       <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="space-thread-main" {...dropHandlers}>
       {dragging && canAttach ? (
@@ -1679,5 +1694,6 @@ export function SpaceThreadView({
         <FilePreviewPane progress={build.item} spaceId={spaceId} onClose={build.close} />
       ) : null}
     </div>
+    </MessageScope>
   );
 }

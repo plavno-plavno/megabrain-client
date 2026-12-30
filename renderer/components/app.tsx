@@ -1,4 +1,5 @@
 "use client";
+import {MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
 import { TelegramFragment, TelegramSources } from "./telegram";
 
@@ -1169,6 +1170,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
           )}
         >
           <div className="max-w-[80%] rounded-3xl [overflow-wrap:anywhere] bg-secondary px-5 py-2.5 text-lg leading-relaxed" data-testid="msg-user" data-status={item.status}>
+            <MessageActions item={item}/>
             <p className="whitespace-pre-wrap"><MascotText text={item.text} /></p>
             {item.attachments?.length ? <SentAttachments paths={item.attachments} onOpen={openAttachment} /> : null}
             {item.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
@@ -1197,6 +1199,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
         >
           <OrchestratorAvatar size="lg" spin={!item.final} className="mt-0.5" />
           <div className="min-w-0 flex-1 text-lg leading-relaxed">
+            <MessageActions item={item}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
           </div>
@@ -1454,6 +1457,7 @@ const PersonalFeed = memo(function PersonalFeed({
 
 /** Isolated chat input composer: local typing state never re-renders the message feed or App shell. */
 export const ChatComposer = memo(function ChatComposer({
+  onReplySent,
   attachments,
   online,
   dragging,
@@ -1485,6 +1489,7 @@ export const ChatComposer = memo(function ChatComposer({
   onSetFileMsg: (msg: string | null) => void;
   onRemoveAttachment: (id: string) => void;
   onAttachDroppedFiles: (files: readonly File[]) => Promise<void> | void;
+  onReplySent?:()=>void;
   onSend: (text: string) => boolean;
   onOpenContextFile: (target: PersonalPreviewTarget) => void;
 }) {
@@ -1503,8 +1508,18 @@ export const ChatComposer = memo(function ChatComposer({
     inputRef.current?.focus();
   }, [draftInsert, t]);
 
+  const actions=useActions(), keys=useMessageKeys();
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if(actions?.reply){
+      const paths=attachments.flatMap(x=>x.state==="ready"&&x.path?[x.path]:[]);
+      const value=text.trim()||(paths.length?t("Посмотри приложенные файлы."):"");
+      if(!value||uploading||quotaBlockedBy)return;
+      void actions.run({...messageRef(actions.reply,false),op:"reply",text:value,attachments:paths}).then(result=>{
+        if(result){actions.choose();setText(old=>old===text?"":old);if(paths.length)onReplySent?.()}
+      });
+      return;
+    }
     if (onSend(text)) {
       setText("");
     }
@@ -1516,6 +1531,7 @@ export const ChatComposer = memo(function ChatComposer({
       className="chat-composer mx-auto w-full max-w-chat px-6 pb-5"
       data-testid="composer"
     >
+      <ReplyBar/>
       <ContextBar
         selfUserId={selfUserId}
         online={online}
@@ -1581,6 +1597,7 @@ export const ChatComposer = memo(function ChatComposer({
         <textarea
           ref={inputRef}
           value={text}
+          onKeyDownCapture={keys}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             if (!online) return;
@@ -1762,6 +1779,7 @@ function Dialog({
   );
 
   return (
+<MessageScope>
     <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse">
       <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
         {online && !historical && <TelegramSources />}
@@ -1841,7 +1859,7 @@ function Dialog({
             onSetFileMsg={setFileMsg}
             onRemoveAttachment={onRemoveAttachment}
             onAttachDroppedFiles={attachDroppedFiles}
-            onSend={send}
+            onSend={send} onReplySent={onSent}
             onOpenContextFile={setPreviewTarget}
           />
         </>
@@ -1889,6 +1907,7 @@ function Dialog({
         </Suspense>
       ) : null}
     </div>
+    </MessageScope>
   );
 }
 

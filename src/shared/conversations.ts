@@ -1,3 +1,4 @@
+import {messageMeta,InteractionResult} from "./interactions.js";
 /**
  * User conversations in the client (spec `conversation`, "Past Conversations"). Gateway `conversations.*`
  * messages are defined here rather than imported from `@megabrain/contracts`, so the client works even with contract releases that lack them.
@@ -10,6 +11,7 @@ const requestId = z.string().min(1).max(200);
 const conversationId = z.string().min(1).max(100);
 
 export const ShownMessage = z.object({
+  ...messageMeta,
   role: z.enum(["user", "assistant"]),
   id: z.string().min(1).max(200),
   text: z.string().max(200_000),
@@ -32,6 +34,7 @@ export const ConversationSummary = z.object({
 export type ConversationSummary = z.infer<typeof ConversationSummary>;
 
 export const ConversationsReply = z.discriminatedUnion("type", [
+  InteractionResult,
   z.object({ type: z.literal("conversations.listing"), requestId, currentId: conversationId, conversations: z.array(ConversationSummary).max(500) }),
   z.object({ type: z.literal("conversations.transcript"), requestId, conversationId, messages: z.array(ShownMessage).max(1000) }),
   z.object({ type: z.literal("conversations.switched"), requestId, conversationId, messages: z.array(ShownMessage).max(1000) }),

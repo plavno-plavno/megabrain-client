@@ -234,6 +234,7 @@ export interface MegabrainApi {
   /** User dialogs: active and archived, newest first. */
   listConversations(): Promise<Result<ConversationList>>;
   /** Set the active dialog; omit the ID to start a new one. The feed updates via a `dialog` event. */
+  messageAction?(input:import("../../src/shared/interactions").ActionInput):Promise<Result<import("../../src/shared/interactions").ActionResult>>;
   switchConversation(conversationId?: string): Promise<Result<{ conversationId: string; messages?: ShownMessage[] }>>;
   saveSpaceFile(path: string, spaceId?: string): Promise<Result<boolean>>;
   /** Delete a space file (after UI confirmation). */

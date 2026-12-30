@@ -119,6 +119,7 @@ const api = {
   revokeContextShare: (req: { contextId: string; shareId: string; spaceId?: string }) => invoke("contexts.revokeShare", req),
   writeSpaceText: (path: string, content: string, spaceId?: string) =>
     invoke("space.writeText", { path, content, ...(spaceId ? { spaceId } : {}) }),
+  messageAction: (input:import("../shared/interactions.js").ActionInput)=>invoke("conversations.action",input),
   listConversations: () => invoke("conversations.list"),
   /** Switches to the given conversation; starts a new one if no ID is provided. */
   switchConversation: (conversationId?: string) => invoke("conversations.switch", conversationId ? { conversationId } : {}),
