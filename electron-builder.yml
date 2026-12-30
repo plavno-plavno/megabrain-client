@@ -13,6 +13,7 @@ publish: null
 linux:
   target: [AppImage, deb]
   category: Office
+  maintainer: "Meridian <support@meridian.188.166.1.172.nip.io>"
 mac:
   target: [dmg]
   identity: null

@@ -1,7 +1,7 @@
 {
   "name": "meridian0-client",
   "productName": "Meridian0",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "Десктоп-клиент Meridian0: диалог, согласования и локальные файловые инструменты",
   "type": "module",
@@ -76,6 +76,7 @@
     "zod": "^4.6.7"
   },
   "author": "Plavno",
+  "homepage": "https://meridian.plavno.app",
   "desktopName": "meridian0.desktop",
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
