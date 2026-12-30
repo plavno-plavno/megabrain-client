@@ -278,9 +278,9 @@ const roots = new RootsManager({
   },
 });
 
-const canDecideApproval = (a: { spaceId?: string }): boolean => {
+const canDecideApproval = (a: { spaceId?: string; initiatedBy?:string }): boolean => {
   if (!a.spaceId) return true;
-  return spacesService.roleOf(a.spaceId) !== "viewer";
+  return !!a.initiatedBy && a.initiatedBy===session.snapshot().account?.userId && spacesService.roleOf(a.spaceId) !== "viewer";
 };
 
 const approvals = new ApprovalQueue(
@@ -476,6 +476,7 @@ function snapshot(): UiSnapshot {
     status: core.status(),
     dialog: core.dialogState,
     dialogs: core.allDialogs(),
+    inbox: core.approvalInbox,
     roots: roots.list(),
     filesEnabled: roots.filesEnabled,
   };
@@ -701,7 +702,10 @@ handle("pagePreview.openInBrowser", (a) => {
 });
 const approvalHandlers: Record<ApprovalChannel, (args: unknown) => unknown> = {
   "approval.current": () => approvals.current(),
-  "approval.decide": (a) => approvals.decide(first<{ decision: "approve" | "reject" }>(a).decision),
+  "approval.decide": (a) => {
+    const {requestId,decision}=first<{requestId:string;decision:"approve"|"reject"}>(a);
+    return approvals.current()?.requestId===requestId && approvals.decide(decision);
+  },
   "approval.language": () => language.language,
 };
 

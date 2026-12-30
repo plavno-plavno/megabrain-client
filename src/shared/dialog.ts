@@ -94,6 +94,7 @@ export type Approval = Omit<ApprovalRequest, "type" | "cursor"> & {
   readonly threadId?: string;
   readonly threadTitle?: string;
   readonly initiatedBy?: string;
+  readonly expiresAt?: string;
 };
 export type Task = Omit<TaskUpdate, "type" | "cursor"> & { readonly author?: MessageAuthor; readonly initiatedBy?: string };
 
@@ -416,7 +417,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
     case "approval.resolved": {
       const prev = s.approvals[e.requestId];
       if (!prev) return s;
-      return { ...s, approvals: { ...s.approvals, [e.requestId]: { ...prev, outcome: e.outcome } } };
+      return { ...s, approvals: { ...s.approvals, [e.requestId]: { ...prev, args: {}, outcome: e.outcome } } };
     }
     case "task.update": {
       const { type: _t, cursor: _c, ...t } = e;

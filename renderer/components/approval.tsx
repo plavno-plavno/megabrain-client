@@ -32,7 +32,7 @@ export function ApprovalScreen() {
 
   const decide = async (d: "approve" | "reject") => {
     setBusy(true);
-    await approvalApi()?.decide(d);
+    if (view) await approvalApi()?.decide(d,view.requestId);
     load();
   };
 
@@ -80,7 +80,7 @@ export function ApprovalScreen() {
               {view.initiatedBy ? (
                 <>
                   <dt className="text-muted-foreground">{t("Инициатор")}</dt>
-                  <dd data-testid="approval-initiator">{view.initiatedBy}</dd>
+                  <dd data-testid="approval-initiator">{view.expiresAt?t("Вы"):view.initiatedBy}</dd>
                 </>
               ) : null}
               <dt className="text-muted-foreground">{t("Инструмент")}</dt>
@@ -94,6 +94,7 @@ export function ApprovalScreen() {
                 </>
               ) : null}
               <dt className="text-muted-foreground">{t("Область")}</dt>
+              {view.expiresAt && <dd>{t("Действует до")} {new Date(view.expiresAt).toLocaleString()}</dd>}
               <dd data-testid="approval-scope">{view.scope === "session" ? t("Разрешение действует до конца этого запуска агента") : t("Только этот вызов")}</dd>
             </dl>
             {view.tool === "workspace_apply" ? <WorkspacePlanPreview args={view.args} /> : view.tool === "create_task" ? <TaskPlanPreview args={view.args} /> : <div className="flex min-h-0 flex-1 flex-col">

@@ -61,6 +61,7 @@ export class ApprovalQueue {
       ...(a.threadId ? { threadId: a.threadId } : {}),
       ...(spaceName ? { spaceName } : {}),
       ...(threadName ? { threadName } : {}),
+      ...(a.expiresAt ? {expiresAt:a.expiresAt}:{}),
       ...(a.initiatedBy ? { initiatedBy: a.initiatedBy } : {}),
     };
     this.items.push({

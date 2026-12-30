@@ -311,7 +311,7 @@ export interface MegabrainApi {
 
 export interface ApprovalApi {
   current(): Promise<ApprovalView | null>;
-  decide(decision: "approve" | "reject"): Promise<boolean>;
+  decide(decision: "approve" | "reject",requestId:string): Promise<boolean>;
   language(): Promise<string>;
   onChange(listener: () => void): () => void;
 }

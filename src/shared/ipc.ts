@@ -348,7 +348,7 @@ export const MAIN_INVOKE = {
 /** The approval window receives a separate, even narrower set. */
 export const APPROVAL_INVOKE = {
   "approval.current": z.tuple([]),
-  "approval.decide": z.tuple([z.object({ decision: z.enum(["approve", "reject"]) }).strict()]),
+  "approval.decide": z.tuple([z.object({requestId:z.string().min(1).max(600), decision: z.enum(["approve", "reject"]) }).strict()]),
   /** UI language (same as the main window). */
   "approval.language": z.tuple([]),
 } as const;

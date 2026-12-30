@@ -195,7 +195,7 @@ export class GatewayConnection {
         this.setStatus({ state: "online", attempt: 0 });
         ws.send(JSON.stringify(this.o.hello()));
         const personalCursor = await this.cursorStore.getFor(PERSONAL_STREAM_KEY);
-        ws.send(JSON.stringify({ type: "stream.resume", ...(personalCursor ? { cursor: personalCursor } : {}) } satisfies ClientMessage));
+        ws.send(JSON.stringify({ type: "stream.resume", approvalInbox:true, ...(personalCursor ? { cursor: personalCursor } : {}) }));
         for (const sub of this.o.subscriptions?.() ?? []) {
           const cur = await this.cursorStore.getFor(sub.streamKey);
           ws.send(JSON.stringify({ type: "space.subscribe", spaceId: sub.spaceId, threadId: sub.threadId, ...(cur ? { cursor: cur } : {}) }));

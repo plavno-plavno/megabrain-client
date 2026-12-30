@@ -452,7 +452,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
       );
     }
     case "approval": {
-      if (!approval) return null;
+      if (!approval || isViewer || !selfUserId || approval.initiatedBy !== selfUserId) return null;
       return (
         <div
           className={cn(

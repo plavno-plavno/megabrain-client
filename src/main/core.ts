@@ -1,3 +1,4 @@
+import { ApprovalInbox, type InboxItem } from "../shared/approval-inbox.js";
 import { randomUUID } from "node:crypto";
 import { PROTOCOL_VERSION, type ClientHello, type LocalToolName, type ServerMessage } from "@megabrain/contracts";
 import { ContextIndexingEvent, type ContextIndexingEvent as ContextIndexingEventType } from "../shared/context.js";
@@ -109,6 +110,8 @@ export class ClientCore {
   private readonly dialogs = new Map<string, DialogState>([[PERSONAL_STREAM_KEY, emptyDialog()]]);
   private readonly activeThreads = new Map<string, GatewayThreadSubscription>();
   private onlineSince = 0;
+  private inbox?: InboxItem[];
+  get approvalInbox(): readonly InboxItem[] { return this.inbox ?? []; }
   private connection: ConnectionStatus = { state: "idle", attempt: 0 };
   /** Unsent messages keyed by `clientMessageId`: retries occur only on explicit user action. */
   private readonly unsent = new Map<string, UnsentMessage>();
@@ -170,7 +173,7 @@ export class ClientCore {
       onStatus: (st) => {
         if (st.state !== "online") for (const c of this.channels()) c.abortAll("connection lost");
         const becameOnline = st.state === "online" && this.connection.state !== "online";
-        if (becameOnline) this.onlineSince = Date.now();
+        if (becameOnline) { this.onlineSince = Date.now(); this.decided.clear(); }
         this.connection = st;
         this.emitStatus();
         if (becameOnline) this.o.onSyncUnread?.();
@@ -198,7 +201,7 @@ export class ClientCore {
   async subscribeThread(spaceId: string, threadId: string): Promise<{ streamKey: string; dialog: DialogState }> {
     const streamKey = spaceStreamKey(spaceId, threadId);
     const existing = this.dialogs.get(streamKey);
-    const hasItems = (existing?.items.length ?? 0) > 0;
+    const hasItems = existing?.items.some(i=>i.kind!=="approval") ?? false;
     if (!existing) this.dialogs.set(streamKey, emptyDialog());
     this.activeThreads.set(streamKey, { spaceId, threadId, streamKey });
     if (this.conn?.online) {
@@ -227,6 +230,7 @@ export class ClientCore {
 
   /** Handle permission revocation or space archival. */
   revokeSpace(spaceId: string, reason: "member_removed" | "role_changed" | "archived" | "forbidden", role?: SpaceRole): void {
+    if (this.inbox && (reason !== "role_changed" || role === "viewer")) this.syncApprovals(this.inbox.filter(r=>r.spaceId!==spaceId));
     const dropStreams = reason === "member_removed" || reason === "archived" || reason === "forbidden";
     for (const [streamKey, sub] of [...this.activeThreads.entries()]) {
       if (sub.spaceId !== spaceId) continue;
@@ -309,7 +313,37 @@ export class ClientCore {
   }
 
   /** Handles out-of-band gateway events (including `context.indexing`) before channel dispatch. */
+  private syncApprovals(rows: InboxItem[]): void {
+    const self = this.o.session.snapshot().account?.userId;
+    const before = this.inbox ?? [];
+    this.inbox = rows.filter(a=>a.initiatedBy===self).map(a=>{
+      if(!a.spaceId) return a;
+      const spaceTitle=this.o.spaceTitleOf?.(a.spaceId);
+      const threadTitle=a.threadId && this.o.threadTitleOf?.(a.spaceId,a.threadId);
+      return {...a,...(spaceTitle?{spaceTitle}:{}),...(threadTitle?{threadTitle}:{})};
+    });
+    const stream = (a: InboxItem) => a.spaceId && a.threadId ? spaceStreamKey(a.spaceId,a.threadId) : PERSONAL_STREAM_KEY;
+    for(const a of before) {
+      if(a.outcome) continue;
+      const next=this.inbox.find(b=>b.requestId===a.requestId);
+      if(next && !next.outcome) continue;
+      this.decided.delete(a.requestId);
+      this.apply({type:"approval.resolved",cursor:"0-0",requestId:a.requestId,outcome:next?.outcome??"withdrawn"},stream(a));
+    }
+    for(const a of this.inbox) {
+      if(a.outcome || before.some(b=>b.requestId===a.requestId)) continue;
+      const request={...a,type:"approval.request" as const,cursor:Date.parse(a.at)+"-0"};
+      this.apply(request,stream(a));
+    }
+    this.o.platform.emit({kind:"approval.inbox",items:this.inbox});
+  }
+
   private onRawMessage(raw: unknown): boolean {
+    if ((raw as {type?:unknown}|null)?.type==="approval.inbox") {
+      const parsed=ApprovalInbox.safeParse(raw);
+      if(parsed.success && this.o.session.snapshot().state==="signed_in") this.syncApprovals(parsed.data.items);
+      return true;
+    }
     if ((raw as { type?: unknown } | null)?.type === "context.indexing") {
       const parsed = ContextIndexingEvent.safeParse(raw);
       if (parsed.success) this.handleContextIndexing(parsed.data);
@@ -364,8 +398,8 @@ export class ClientCore {
 
   /** User decision in the approval dialog: sent exactly once per request and disallowed for the viewer role. */
   decide(requestId: string, decision: "approve" | "reject"): boolean {
-    let found: Approval | undefined;
-    for (const d of this.dialogs.values()) {
+    let found: Approval | undefined=this.inbox?.find(a=>a.requestId===requestId);
+    if (!this.inbox) for (const d of this.dialogs.values()) {
       if (d.approvals[requestId]) {
         found = d.approvals[requestId];
         break;
@@ -379,6 +413,7 @@ export class ClientCore {
   }
 
   pendingApprovals(): Approval[] {
+    if(this.inbox) return this.inbox.filter(a=>!a.outcome&&!this.decided.has(a.requestId));
     const out: Approval[] = [];
     for (const d of this.dialogs.values()) {
       for (const a of pendingApprovals(d)) {
@@ -440,6 +475,7 @@ export class ClientCore {
   }
 
   private resetDialog(): void {
+    this.inbox=undefined;
     this.dialogs.clear();
     this.dialogs.set(PERSONAL_STREAM_KEY, emptyDialog());
     this.activeThreads.clear();
@@ -563,6 +599,16 @@ export class ClientCore {
   }
 
   private onServerMessage(m: GatewayMessage, streamKey: string): void {
+    if (m.type === "approval.request") {
+      const request=m as Approval;
+      if(this.inbox || (request.spaceId && request.initiatedBy!==this.o.session.snapshot().account?.userId)) return;
+    }
+    if(m.type==="stream.snapshot"){
+      const pending = this.inbox ? this.inbox.filter(a=>!a.outcome && (a.spaceId && a.threadId ? spaceStreamKey(a.spaceId,a.threadId) : PERSONAL_STREAM_KEY)===streamKey)
+        : m.pendingApprovals.filter(a=>streamKey===PERSONAL_STREAM_KEY || (a as Approval).initiatedBy===this.o.session.snapshot().account?.userId);
+      this.apply({...m,pendingApprovals:pending},streamKey);
+      return;
+    }
     switch (m.type) {
       case "device.call":
         // Local calls are allowed only in an active session and only for the personal stream (isolating Spaces from fs.*).
@@ -579,6 +625,11 @@ export class ClientCore {
         this.o.device.handle(m, (r) => this.conn?.send(r) ?? false);
         return;
       case "error": {
+        if(m.ref==="approval.decision"){
+          this.decided.clear();
+          this.o.platform.emit({kind:"error",code:m.code,message:tr(m.code==="timeout"?"Не удалось подтвердить решение. Проверьте статус запроса.":"Запрос больше недоступен.")});
+          return;
+        }
         if (this.channels().some((c) => c.onError(m))) return;
         if (m.code === "forbidden" && m.ref === "space.subscribe") {
           for (const sub of this.activeThreads.values()) {
@@ -618,7 +669,7 @@ export class ClientCore {
           const a = next.approvals[e.requestId] as Approval;
           if (!this.o.canApprove || this.o.canApprove(a)) {
             this.soundLive("notice", "approval/" + e.requestId, e);
-            p.showApproval(a);
+            if (!a.spaceId || !this.inbox) p.showApproval(a);
             if (!p.isFocused()) p.notify(tr("Нужно согласование"), tr("{tool}: требуется ваше решение", { tool: e.tool }));
           }
         }
@@ -634,7 +685,7 @@ export class ClientCore {
         for (const a of pendingApprovals(before)) if (!next.approvals[a.requestId] || next.approvals[a.requestId]?.outcome) p.closeApproval(a.requestId);
         // After a restart or prolonged disconnect, pending requests arrive in the snapshot — the dialog opens for them.
         for (const a of pendingApprovals(next)) {
-          if (!before.approvals[a.requestId] && !this.decided.has(a.requestId) && (!this.o.canApprove || this.o.canApprove(a))) {
+          if (!(a.spaceId && this.inbox) && !before.approvals[a.requestId] && !this.decided.has(a.requestId) && (!this.o.canApprove || this.o.canApprove(a))) {
             p.showApproval(a);
           }
         }

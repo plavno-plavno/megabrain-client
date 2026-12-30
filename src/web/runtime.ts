@@ -91,7 +91,7 @@ export function createTab(config: WebConfig, auth: WebSession, end: () => void, 
         .catch(() => undefined);
     },
   });
-  const canDecide = (a: { spaceId?: string }) => !a.spaceId || ["editor", "owner"].includes(spacesService.roleOf(a.spaceId) ?? "");
+  const canDecide = (a: { spaceId?: string;initiatedBy?:string }) => !a.spaceId || (!!a.initiatedBy && a.initiatedBy===auth.account.userId && spacesService.roleOf(a.spaceId)!=="viewer");
   const approvalChanged = () => publish({ approval: approvals.current() });
   const approvals: ApprovalQueue = new ApprovalQueue({ show: approvalChanged, close: approvalChanged }, (id, d) => core.decide(id, d), { canDecide });
   const cursor = memoryMultiCursorStore();
@@ -134,7 +134,7 @@ export function createTab(config: WebConfig, auth: WebSession, end: () => void, 
     spacesService,
     emit,
   });
-  commands.set("state.get", (): UiSnapshot => ({ status: core.status(), dialog: core.dialogState, dialogs: core.allDialogs(), filesEnabled: false, roots: [] }));
+  commands.set("state.get", (): UiSnapshot => ({ status: core.status(), dialog: core.dialogState, dialogs: core.allDialogs(), inbox:core.approvalInbox, filesEnabled: false, roots: [] }));
   commands.set("connectors.command", async (args) => {
     const url = new URL("/v1/connectors", config.gateway);
     url.protocol = url.protocol === "wss:" ? "https:" : "http:";

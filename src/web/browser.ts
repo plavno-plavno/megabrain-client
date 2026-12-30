@@ -185,7 +185,7 @@ Object.assign(globalThis, {
   megabrain: { ...bridge, capabilities: { browserLogin: true, localFiles: false, localLock: false, nativePreview: false, embeddedApprovals: true } },
   megabrainApproval: {
     current: async () => current,
-    decide: (decision: string) => (current ? rpc("approval.decide", [current.requestId, decision]) : Promise.resolve(false)),
+    decide: (decision: string, requestId:string) => (current?.requestId===requestId ? rpc("approval.decide", [requestId, decision]) : Promise.resolve(false)),
     language: async () => locale,
     onChange: (listener: () => void) => {
       approvals.add(listener);

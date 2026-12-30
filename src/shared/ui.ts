@@ -34,6 +34,7 @@ export interface AppStatus {
 export type ClientUpdate = { version: string; phase: "downloading" | "ready" | "retry" };
 
 export type UiEvent =
+  | { readonly kind:"approval.inbox"; readonly items: readonly import("./approval-inbox.js").InboxItem[] }
   | { readonly kind: "sound"; readonly cue: "message" | "notice"; readonly id: string }
   | { readonly kind: "client.update"; readonly update: ClientUpdate }
   | { readonly kind: "status"; readonly status: AppStatus }
@@ -83,6 +84,7 @@ export interface RootView {
 }
 
 export interface UiSnapshot {
+  readonly inbox?: readonly import("./approval-inbox.js").InboxItem[];
   readonly status: AppStatus;
   readonly dialog: DialogState;
   readonly dialogs?: Readonly<Record<string, DialogState>>;
@@ -109,6 +111,7 @@ export type ApprovalView =
       readonly threadId?: string;
       readonly threadName?: string;
       readonly initiatedBy?: string;
+      readonly expiresAt?: string;
     }
   | { readonly kind: "upload"; readonly requestId: string; readonly rootName: string; readonly absPath: string; readonly size: number; readonly target: string };
 
