@@ -958,5 +958,10 @@
   "Ответить": "Vastaa",
   "Копировать": "Kopioi",
   "Редактировать": "Muokkaa",
-  "Новый ответ в ветке": "Vastaa uudessa haarassa"
+  "Новый ответ в ветке": "Vastaa uudessa haarassa",
+  "Фото профиля": "Profiilikuva",
+  "Загрузить фото": "Lataa kuva",
+  "Убрать своё фото": "Poista oma kuva",
+  "JPG, PNG или WebP до 8 МБ": "JPG, PNG tai WebP, enintään 8 Mt",
+  "Не удалось сохранить фото. Попробуйте ещё раз.": "Kuvan tallennus epäonnistui. Yritä uudelleen."
 }

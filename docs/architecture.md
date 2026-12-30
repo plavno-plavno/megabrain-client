@@ -93,6 +93,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `confirmPhone` | `settings.confirmPhone` | Подтвердить номер кодом |
 | `removePhone` | `settings.removePhone` | Удалить номер |
 | `requestTestNotification` | `settings.testNotification` | Пробное уведомление по настроенному каналу |
+| `setAvatar` | `settings.setAvatar` | Сохраняет миниатюру WebP для текущего пользователя через `PUT /api/v1/me/settings/avatar`. Значение `null` убирает своё фото и возвращает фото Google или инициалы. |
 | `setLanguage` | `settings.setLanguage` | Сохраняет язык пользователя через `PUT /api/v1/me/settings`. После подтверждения Cortex обновляет окна клиента. |
 | `getLanguage` | `settings.getLanguage` | Язык интерфейса `{language, rtl}`: из профиля cortex, до входа — последний известный или английский; смена приходит событием `language` |
 | `openApproval` | `approval.open` | Показать ожидающий запрос согласования в окне согласования |

@@ -276,6 +276,7 @@ export interface MegabrainApi {
   removePhone(): Promise<Result<NotificationSettings>>;
   requestTestNotification(): Promise<Result<{ queued: boolean }>>;
   getLanguage(): Promise<LanguageView>;
+  setAvatar(avatar: string | null): Promise<Result<{ avatarUrl: string | null; customAvatar: boolean }>>;
   setLanguage(language: import("../../src/shared/i18n").Language): Promise<Result<LanguageView>>;
   openApproval(requestId: string): Promise<boolean>;
   connectors?(command: Record<string, unknown>, space?: string): Promise<unknown>;

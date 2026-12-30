@@ -190,11 +190,26 @@ const oidc: OidcLogin = new OidcLogin({
 });
 
 // UI language: cortex profile, last known before sign-in, otherwise English. Changes are broadcast to windows via an event.
+let avatar: { avatarUrl?: string | null; customAvatar?: boolean } = {};
+let avatarGeneration = 0;
+
+function applyAvatar(url: string | null, custom: boolean) {
+  if (avatar.avatarUrl === url && avatar.customAvatar === custom) return;
+  avatar = { avatarUrl: url, customAvatar: custom };
+  emit({ kind: "status", status: core.status() });
+}
+
 const language = new LanguageService({
   file: join(profile, "language.json"),
   fetchProfile: () => {
     const token = session.token;
-    return token ? cortex.getSettings(token).then((r) => r.language) : undefined;
+    const generation = avatarGeneration;
+    return token ? cortex.getSettings(token).then((r) => {
+      if (token === session.token && generation === avatarGeneration && r.avatarUrl !== undefined) {
+        applyAvatar(r.avatarUrl, Boolean(r.customAvatar));
+      }
+      return r.language;
+    }) : undefined;
   },
   onChange: () => {
     emit({ kind: "language", ...language.view() });
@@ -221,6 +236,10 @@ const session = new SessionManager({
   oidc,
   device: { name: hostname(), platform: process.platform },
   onChange: (s) => {
+    if (s.state !== "signed_in") {
+      avatarGeneration++;
+      avatar = {};
+    }
     appLock.account(s.state === "signed_in" ? s.account : undefined, restoring);
     const policy = JSON.stringify(s.policy ?? null);
     if (policy !== lastPolicy) {
@@ -402,6 +421,7 @@ const spacesService: SpacesService = new SpacesService({
 });
 
 const core: ClientCore = new ClientCore({
+  avatar: () => avatar,
   files: spaceFiles,
   conversations,
   spaces: spacesService,
@@ -886,6 +906,13 @@ handle("settings.confirmPhone", (a) => {
 handle("settings.removePhone", () => withToken((t) => cortex.removePhone(t)));
 handle("settings.testNotification", () => withToken((t) => cortex.requestTestNotification(t)));
 handle("settings.getLanguage", () => language.view());
+handle("settings.setAvatar", (args) => withToken(async (token) => {
+  const saved = await cortex.setAvatar(token, first<string | null>(args));
+  if (session.token !== token) throw new Error("account changed");
+  avatarGeneration++;
+  applyAvatar(saved.avatarUrl, saved.customAvatar);
+  return saved;
+}));
 handle("settings.setLanguage", (args) => withToken(async (token) => {
   const selected = first<Language>(args);
   const saved = await cortex.setLanguage(token, selected);

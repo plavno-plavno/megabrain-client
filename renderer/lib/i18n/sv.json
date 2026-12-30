@@ -958,5 +958,10 @@
   "Ответить": "Svara",
   "Копировать": "Kopiera",
   "Редактировать": "Redigera",
-  "Новый ответ в ветке": "Svara i en ny gren"
+  "Новый ответ в ветке": "Svara i en ny gren",
+  "Фото профиля": "Profilbild",
+  "Загрузить фото": "Ladda upp bild",
+  "Убрать своё фото": "Ta bort egen bild",
+  "JPG, PNG или WebP до 8 МБ": "JPG, PNG eller WebP upp till 8 MB",
+  "Не удалось сохранить фото. Попробуйте ещё раз.": "Det gick inte att spara bilden. Försök igen."
 }

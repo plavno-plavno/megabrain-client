@@ -958,5 +958,10 @@
   "Ответить": "Antworten",
   "Копировать": "Kopieren",
   "Редактировать": "Bearbeiten",
-  "Новый ответ в ветке": "Antwort in neuem Zweig"
+  "Новый ответ в ветке": "Antwort in neuem Zweig",
+  "Фото профиля": "Profilbild",
+  "Загрузить фото": "Foto hochladen",
+  "Убрать своё фото": "Eigenes Foto entfernen",
+  "JPG, PNG или WebP до 8 МБ": "JPG, PNG oder WebP bis 8 MB",
+  "Не удалось сохранить фото. Попробуйте ещё раз.": "Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen."
 }

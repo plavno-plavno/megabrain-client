@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AtSign, Bell, BellOff, Bot, FolderKanban, Layers, MessageSquare, Plus, Trash2, Users } from "lucide-react";
 import { computeOtherReadWatermark, spaceStreamKey, type ThreadNotifyMode } from "../../src/shared/spaces";
 import {
@@ -58,6 +58,7 @@ export function SpaceWorkspace({
   attachments,
   version = 0,
   selfUserId,
+  selfAvatar,
   targetThreadId,
   targetThread,
   targetFile,
@@ -80,6 +81,7 @@ export function SpaceWorkspace({
   attachments: readonly AttachmentEvent[];
   version?: number;
   selfUserId?: string;
+  selfAvatar?: string | null;
   targetThreadId?: string;
   targetThread?: SpaceThreadNavTarget | null;
   targetFile?: FileNavigationTarget | null;
@@ -98,7 +100,12 @@ export function SpaceWorkspace({
   const [focusContextId, setFocusContextId] = useState<string>();
   const [contextsRefreshNonce, setContextsRefreshNonce] = useState(0);
   const [tab, setTab] = useState<SpaceTab>("threads");
-  const [space, setSpace] = useState<SpaceDetails | null>(null);
+  const [loadedSpace, setSpace] = useState<SpaceDetails | null>(null);
+  const space = useMemo(() => {
+    if (!loadedSpace || selfAvatar === undefined || !selfUserId) return loadedSpace;
+    return { ...loadedSpace, members: loadedSpace.members.map(m =>
+      m.userId === selfUserId || m.ref === selfUserId ? { ...m, avatarUrl: selfAvatar } : m) };
+  }, [loadedSpace, selfAvatar, selfUserId]);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [loadedStreamKey, setLoadedStreamKey] = useState<string | null>(null);

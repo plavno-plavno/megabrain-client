@@ -17,6 +17,7 @@ export type SessionView = {
   readonly tenant?: string;
   readonly email?: string;
   readonly avatarUrl?: string | null;
+  readonly customAvatar?: boolean;
   readonly reason?: { readonly kind: string; readonly message: string };
   /** Keychain unavailable: sign-in will be required after restart. */
   readonly ephemeral: boolean;

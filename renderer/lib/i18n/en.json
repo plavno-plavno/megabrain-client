@@ -965,5 +965,10 @@
   "Ответить": "Reply",
   "Копировать": "Copy",
   "Редактировать": "Edit",
-  "Новый ответ в ветке": "Answer in a new branch"
+  "Новый ответ в ветке": "Answer in a new branch",
+  "Фото профиля": "Profile photo",
+  "Загрузить фото": "Upload photo",
+  "Убрать своё фото": "Remove custom photo",
+  "JPG, PNG или WebP до 8 МБ": "JPG, PNG or WebP up to 8 MB",
+  "Не удалось сохранить фото. Попробуйте ещё раз.": "Could not save your photo. Please try again."
 }

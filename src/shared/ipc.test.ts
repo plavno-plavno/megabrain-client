@@ -24,6 +24,9 @@ describe("IPC: фиксированный набор и проверка выз�
   });
 
   it("язык интерфейса: только чтение, без аргументов, в обоих окнах — свой канал", () => {
+    expect(validateInvoke(MAIN_INVOKE, "settings.setAvatar", [null])).toEqual([null]);
+    expect(() => validateInvoke(MAIN_INVOKE, "settings.setAvatar", ["https://example.com/pic.jpg"])).toThrow(IpcValidationError);
+    expect(() => validateInvoke(APPROVAL_INVOKE, "settings.setAvatar", [null])).toThrow(IpcValidationError);
     expect(validateInvoke(MAIN_INVOKE, "settings.setLanguage", ["ar"])).toEqual(["ar"]);
     expect(() => validateInvoke(MAIN_INVOKE, "settings.setLanguage", ["xx"])).toThrow(IpcValidationError);
     expect(() => validateInvoke(APPROVAL_INVOKE, "settings.setLanguage", ["en"])).toThrow(IpcValidationError);
