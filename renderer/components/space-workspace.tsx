@@ -158,7 +158,14 @@ export function SpaceWorkspace({
   }, [spaceId]);
 
   useEffect(() => {
-    if (online) loadWorkspace();
+    if (!online) return;
+    loadWorkspace();
+    // Empty threads produce no activity event until the first message.
+    const refresh = () => {
+      if (!document.hidden) loadWorkspace();
+    };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [loadWorkspace, online, version]);
 
   useEffect(() => {

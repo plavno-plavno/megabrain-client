@@ -40,6 +40,7 @@ import { Noli } from "@/components/ui/noli";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
 import { VideoWordmark } from "@/components/ui/wordmark";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
+import { RecurringTasks } from "./recurring-tasks";
 import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine, type FeedEntry } from "@/components/tool-activity";
@@ -190,7 +191,7 @@ const TASK_STATUS: Record<string, string> = {
 };
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 
-type PersonalScreen = "dialog" | "files" | "folders" | "log" | "settings";
+type PersonalScreen = "tasks" | "dialog" | "files" | "folders" | "log" | "settings";
 type Screen = PersonalScreen | { kind: "space"; spaceId: string };
 
 type NavTarget =
@@ -202,6 +203,7 @@ type NavTarget =
 
 const NAV: readonly { key: PersonalScreen; label: string; icon: typeof MessageSquare }[] = [
   { key: "dialog", label: "Диалог", icon: MessageSquare },
+  { key: "tasks", label: "Поручения", icon: ListChecks },
   { key: "files", label: "Файлы", icon: HardDrive },
   { key: "folders", label: "Папки", icon: FolderOpen },
   { key: "log", label: "Журнал", icon: ScrollText },
@@ -988,6 +990,7 @@ export function App() {
             />
           ) : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
+          {screen === "tasks" ? <RecurringTasks /> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
           {typeof screen === "object" ? (

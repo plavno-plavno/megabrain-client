@@ -17,7 +17,7 @@ export function Page({
   title: string;
   lead?: string;
   actions?: ReactNode;
-  wide?: boolean;
+  wide?: boolean | "full";
   children: ReactNode;
   as?: "div" | "form";
   onSubmit?: (e: FormEvent) => void;
@@ -31,7 +31,9 @@ export function Page({
         onSubmit={onSubmit}
         className={
           wide
-            ? "stagger mx-auto max-w-5xl space-y-3 px-3 py-4 @md:space-y-5 @md:px-6 @md:py-5 @2xl:px-8 @2xl:py-8 [&>*]:anim-rise"
+            ? wide === "full"
+              ? "stagger mx-auto max-w-7xl space-y-5 px-4 py-5 lg:px-8 lg:py-8 [&>*]:anim-rise"
+              : "stagger mx-auto max-w-5xl space-y-3 px-3 py-4 @md:space-y-5 @md:px-6 @md:py-5 @2xl:px-8 @2xl:py-8 [&>*]:anim-rise"
             : "stagger mx-auto max-w-2xl space-y-6 px-6 py-12 [&>*]:anim-rise"
         }
       >

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useRef, type FormEvent } from "react";
 import { Plus, Users } from "lucide-react";
 import { api, type SpaceSummary } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -37,13 +37,36 @@ export function SpacesNav({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const generation = useRef(0);
   useEffect(() => {
     if (!online) return;
-    let live = true;
-    void api()?.listSpaces().then((r) => {
-      if (live && r?.ok) setSpaces(r.value);
-    });
-    return () => { live = false; };
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      const seq = ++generation.current;
+      pending = true;
+      try {
+        const r = await api()?.listSpaces();
+        if (r?.ok && seq === generation.current) setSpaces(r.value);
+      } catch {
+        // Preserve the last known list on a temporary connection failure.
+      } finally {
+        pending = false;
+      }
+    };
+    const visible = () => {
+      if (!document.hidden) void refresh();
+    };
+    void refresh();
+    const timer = window.setInterval(visible, 30_000);
+    window.addEventListener("focus", visible);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      generation.current++;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", visible);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, [online, version]);
 
   const submitCreate = async (e: FormEvent) => {
@@ -55,6 +78,7 @@ export function SpacesNav({
     const res = await api()?.createSpace({ title: trimmed, ...(description.trim() ? { description: description.trim() } : {}) });
     setCreating(false);
     if (res?.ok) {
+      generation.current++;
       const created = res.value;
       const summary: SpaceSummary = {
         id: created.id,

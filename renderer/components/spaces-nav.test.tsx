@@ -169,3 +169,19 @@ describe("SpacesNav и боковая панель пространств", () =
     );
   });
 });
+
+it("показывает приглашение при возврате в окно без перезапуска", async () => {
+  const listSpaces = vi.fn().mockResolvedValueOnce({ok:true,value:[]}).mockResolvedValue({ok:true,value:[
+    {id:"team",title:"Операционная группа",description:"",status:"active",role:"editor",unreadCount:2,activeRunsCount:0}
+  ]});
+  (globalThis as {megabrain?: Partial<MegabrainApi>}).megabrain={listSpaces};
+  try {
+    render(<SpacesNav online activeSpaceId={null} canCreate={false} onSelect={vi.fn()} />);
+    await waitFor(()=>expect(listSpaces).toHaveBeenCalledOnce());
+    fireEvent.focus(window);
+    expect(await screen.findByText("Операционная группа")).toBeTruthy();
+  } finally {
+    cleanup();
+    delete (globalThis as {megabrain?: Partial<MegabrainApi>}).megabrain;
+  }
+});

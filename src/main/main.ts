@@ -1,6 +1,6 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { AppLock } from "./app-lock.js";
@@ -36,13 +36,6 @@ import { SessionManager } from "./session/session-manager.js";
 import { UiEventCoalescer } from "./ui-event-coalescer.js";
 import { createSecureWindow, openExternalSafe } from "./window.js";
 
-// Keep existing sessions, device keys and preferences when upgrading to Meridian0.
-const legacyProfile = join(app.getPath("appData"), app.isPackaged ? "megabrain" : "megabrain-client");
-const lowercaseProfile = join(app.getPath("appData"), "meridian0");
-if (process.env.MB_USER_DATA) app.setPath("userData", process.env.MB_USER_DATA);
-else if (existsSync(legacyProfile)) app.setPath("userData", legacyProfile);
-else if (existsSync(lowercaseProfile)) app.setPath("userData", lowercaseProfile);
-app.enableSandbox();
 // Linux: system file picker dialog — GTK instead of XDG portal. The GNOME portal hangs on file selection
 // (log: xdg-desktop-portal-gnome killed, "Request cancelled by user"), preventing file attachment.
 if (process.platform === "linux") app.commandLine.appendSwitch("xdg-portal-required-version", "999");
@@ -59,19 +52,16 @@ if (!app.isPackaged && !E2E && process.platform === "linux") {
     }
   });
 }
-// Single instance: the SSO callback link (`megabrain://auth/callback`) arrives at the already running application.
-if (!E2E && !app.requestSingleInstanceLock()) app.exit(0);
-
 protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
   PAGE_PREVIEW_SCHEME_PRIVILEGE,
 ]);
 
-const root = app.getAppPath();
+const root = join(__dirname, "..", "..");
 const profile = app.getPath("userData");
 const CONFIG = {
-  cortexUrl: process.env.MB_CORTEX_URL ?? "https://cortex.megabrain.local",
-  gatewayUrl: process.env.MB_GATEWAY_URL ?? "wss://gateway.megabrain.local/v1/connect",
+  cortexUrl: process.env.MB_CORTEX_URL ?? "https://meridian.188.166.1.172.nip.io",
+  gatewayUrl: process.env.MB_GATEWAY_URL ?? "wss://meridian.188.166.1.172.nip.io/v1/connect",
   // Additional root certificate — only for test environments, not in the packaged application.
   gatewayCa: !app.isPackaged || E2E ? (process.env.MB_GATEWAY_CA_FILE ? readFileSync(process.env.MB_GATEWAY_CA_FILE, "utf8") : undefined) : undefined,
 };
@@ -820,6 +810,8 @@ const withToken = async <T>(fn: (token: string) => Promise<T>) => {
     };
   }
 };
+handle("recurring.list", (a) => withToken((t) => cortex.listRecurring(t, first<number>(a))));
+handle("recurring.control", (a) => withToken((t) => cortex.controlRecurring(t, first<import("../shared/recurring.js").TaskCommand>(a))));
 handle("settings.getNotifications", () => withToken((t) => cortex.getNotifications(t)));
 handle("settings.saveNotifications", (a) => withToken((t) => cortex.saveNotifications(t, first<{ channel: "email" | "whatsapp" }>(a))));
 // Notification wizard: mailbox sign-in opens in the system browser; the app window stays on its UI.
