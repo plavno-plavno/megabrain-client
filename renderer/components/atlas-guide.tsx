@@ -1,16 +1,15 @@
 "use client";
 
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Compass, LockKeyhole, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, LockKeyhole, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { atlasIntent, checkAccess, resolveGoal, type AtlasGoal, type Destination } from "@/lib/atlas-navigation";
-import { cn } from "@/lib/utils";
+import { atlasIntent, checkAccess, newDialogRequest, resolveGoal, type AtlasGoal, type Destination } from "@/lib/atlas-navigation";
 
-type State = { prompt?: string; busy?: boolean; note?: string; choices?: Destination[]; target?: Destination; more?: boolean };
+type State = { suggestion?: AtlasGoal; busy?: boolean; note?: string; choices?: Destination[]; target?: Destination; more?: boolean };
 type Guide = {
-  ask: (text: string, panel?: boolean) => boolean;
-  start: () => void;
+  ask: (text: string, options?: { streamKey?: string; addressed?: boolean; attached?: boolean }) => boolean;
+  show: (goal: AtlasGoal) => void;
   close: () => void;
   personal: () => void;
   state: State | null;
@@ -59,10 +58,6 @@ export function AtlasGuide({
     serial.current++;
     origin.current = undefined;
     set(null);
-  };
-  const start = () => {
-    serial.current++;
-    set({ prompt: "" });
   };
   const fail = (reason: unknown) => {
     const code = reason instanceof Error ? reason.message : "";
@@ -155,40 +150,83 @@ export function AtlasGuide({
       if (id === serial.current) fail(e);
     }
   };
-  const ask = (text: string, panel = false) => {
-    const goal = atlasIntent(text, panel);
-    if (!goal || disabled) return false;
-    if (goal.suggest && !panel) {
+  const switching = useRef(false);
+  const ask: Guide["ask"] = (text, options = {}) => {
+    if (disabled) return false;
+    if (newDialogRequest(text)) {
+      void personal({ text, streamKey: options.streamKey });
+      return true;
+    }
+    if (options.attached) return false;
+    if (
+      options.streamKey &&
+      !options.addressed &&
+      !/^(?:открой|перейди|перенеси меня|перекинь меня|подсвети|open|go to|highlight) (?:#|(?:в )?(?:тред|пространство|раздел|настройки|контексты|поручения|уведомления|thread|space|settings|jobs)(?:\s|$))/iu.test(
+        text.trim(),
+      )
+    )
+      return false;
+    const goal = atlasIntent(text);
+    if (!goal) return false;
+    if (options.streamKey && (goal.anchor === "attach" || goal.anchor === "attach-context")) {
+      goal.page = undefined;
+      if (goal.anchor === "attach") goal.anchor = "thread-attach";
+    }
+    if (goal.suggest && !/^(?:найди|find)\s/iu.test(text.trim())) {
       serial.current++;
-      set({ choices: undefined, prompt: text, note: t("Показать в Meridian") });
+      set({ suggestion: goal });
       return false;
     }
-    void find(panel ? { ...goal, suggest: goal.kind === "space" && !goal.space } : goal);
+    void find(goal);
     return true;
   };
-  const personal = async () => {
+  const personal = async (source?: { text: string; streamKey?: string }) => {
+    if (switching.current || disabled) return;
+    const draft = drafts.get("personal");
+    if (typeof draft === "string" && draft.trim() && (source?.streamKey || source?.text !== draft)) {
+      set({ note: t("В личном диалоге есть черновик. Сначала сохраните или отправьте его.") });
+      return;
+    }
     if (blocked) {
       set({ note: t("Сначала завершите работу с вложениями в личном диалоге.") });
       return;
     }
     const id = ++serial.current;
+    switching.current = true;
     const restore = capture();
     set({ busy: true });
     try {
       const result = await api()?.switchConversation();
       if (id !== serial.current) return;
       if (!result?.ok) {
-        set({ note: t("Дождитесь ответа помощника, затем переключайтесь.") });
+        set({ note: result && result.error.code === "conflict" ? t("Дождитесь ответа помощника, затем переключайтесь.") : t("Не удалось переключить диалог.") });
         return;
       }
-      origin.current = restore;
+      // Consume just the submitted command after the server acknowledges the switch.
+      // Preserve any replacement text typed while the request was pending.
+      if (source?.streamKey) {
+        const threads = drafts.get("threads") as Record<string, { text: string }> | undefined;
+        if (threads?.[source.streamKey]?.text === source.text) {
+          const remaining = { ...threads };
+          delete remaining[source.streamKey];
+          drafts.set("threads", remaining);
+        }
+      }
+      origin.current = source?.streamKey || spaceId ? restore : undefined;
       drafts.delete("personal");
       clearDialog();
       set({ target: { title: t("Новый диалог"), goal: { anchor: "private-input", label: "Новый диалог" } } });
     } catch (e) {
       if (id === serial.current) fail(e);
+    } finally {
+      switching.current = false;
     }
   };
+  useEffect(() => {
+    if (!state?.target) return;
+    const timer = setTimeout(close, 15000);
+    return () => clearTimeout(timer);
+  }, [state?.target]);
   useEffect(() => {
     const target = state?.target;
     if (!target) return;
@@ -207,6 +245,7 @@ export function AtlasGuide({
       if (el && el !== node) delete el.dataset.atlasHighlight;
       if (node === el) return true;
       el = node;
+      if (key === "private-input") node.focus({ preventScroll: true });
       el.dataset.atlasHighlight = "true";
       el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       return true;
@@ -237,30 +276,7 @@ export function AtlasGuide({
         restore?.();
       }
     : undefined;
-  return <GuideContext.Provider value={{ ask, start, close, state, choose, personal, back, drafts }}>{children}</GuideContext.Provider>;
-}
-
-export function AtlasToggle({ compact }: { compact: boolean }) {
-  const guide = useAtlas();
-  const t = useT();
-  return (
-    <button
-      type="button"
-      data-testid="atlas-nav"
-      aria-expanded={!!guide?.state}
-      onClick={() => (guide?.state ? guide.close() : guide?.start())}
-      title={t("Навигация с Атласом")}
-      aria-label={t("Навигация с Атласом")}
-      className={cn(
-        "nav-item flex items-center gap-3 rounded-lg text-sm hover:bg-accent",
-        compact ? "size-10 justify-center" : "h-9 w-full px-3",
-        guide?.state ? "bg-accent text-brand" : "text-muted-foreground",
-      )}
-    >
-      <Compass className="size-5 shrink-0 text-brand" />
-      {!compact && <span className="truncate">{t("Навигация с Атласом")}</span>}
-    </button>
-  );
+  return <GuideContext.Provider value={{ ask, show: find, close, state, choose, personal: () => void personal(), back, drafts }}>{children}</GuideContext.Provider>;
 }
 
 export function PrivateHint() {
@@ -278,113 +294,75 @@ export function PrivateHint() {
   );
 }
 
-export function AtlasBar() {
+// Only an explicit click can follow a suggestion in an Atlas answer. Free text
+// never supplies an ID or a route. This also works for earlier Atlas replies.
+export function NewDialogShortcut({ text }: { text: string }) {
+  const guide = useAtlas(),
+    t = useT();
+  if (!guide || !/(?:новый диалог|new conversation)/iu.test(text)) return null;
+  return (
+    <button
+      type="button"
+      data-testid="atlas-new-dialog"
+      disabled={guide.state?.busy}
+      onClick={guide.personal}
+      className="mt-2 inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-brand hover:bg-accent"
+    >
+      <LockKeyhole className="size-4" />
+      {t("Новый диалог")} <ArrowRight className="size-4" />
+    </button>
+  );
+}
+
+export function AtlasFeedback({ inChat = false }: { inChat?: boolean }) {
   const g = useAtlas(),
     t = useT();
-  const input = useRef<HTMLInputElement>(null);
   const s = g?.state;
   if (!g || !s) return null;
   const target = s.target;
-  const button = "inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium hover:bg-accent focus-visible:outline-brand";
+  if (inChat !== Boolean(s.choices || s.suggestion)) return null;
+  const button = "inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:outline-brand";
   const title = target?.spaceId ? target.title : target?.goal.anchor === "sounds" ? t("Настройки пользователя") + " → " + t("Звуки") : t(target?.goal.label ?? "Атлас");
   return (
-    <section data-testid="atlas-bar" aria-label={t("Навигация с Атласом")} className="max-h-[42vh] shrink-0 overflow-y-auto border-b border-border bg-card px-4 py-2 text-sm">
-      <div className="mx-auto flex max-w-5xl items-center gap-2">
-        <Compass className="size-5 shrink-0 text-brand" />
-        <strong className="text-brand">{t("Атлас")}</strong>
-        <div className="min-w-0 flex-1" role="status">
-          {s.busy ? (
-            t("Поиск…")
-          ) : target ? (
-            <p className="truncate">
-              {title}
-              {target.spaceId && target.goal.tab ? " · " + t(target.goal.label) : ""}
-            </p>
-          ) : s.prompt ? (
-            <button type="button" className={button + " text-brand"} onClick={() => g.ask(s.prompt!, true)}>
-              {s.note} <ArrowRight className="size-4" />
-            </button>
-          ) : (
-            (s.note ?? (s.choices ? t("Куда перейти?") : t("Куда вас провести?")))
-          )}
-        </div>
+    <div data-testid="atlas-feedback" className="mx-auto w-full max-w-chat max-h-[33vh] shrink-0 overflow-y-auto px-3 py-1 text-sm text-muted-foreground">
+      <div role="status" className="flex items-center gap-2">
+        <span className="min-w-0 truncate">{s.busy ? t("Поиск…") : (s.note ?? (s.choices ? t("Куда перейти?") : target ? title : ""))}</span>
+        {s.suggestion && (
+          <button type="button" className={button + " text-brand"} onClick={() => g.show({ ...s.suggestion!, suggest: false })}>
+            {t("Показать в Meridian")} · {t(s.suggestion.label)} <ArrowRight className="size-4" />
+          </button>
+        )}
+        {target?.goal.anchor === "new-dialog" && (
+          <button type="button" className={button} onClick={g.personal}>
+            {t("Новый диалог")}
+          </button>
+        )}
         {g.back && (
           <button type="button" data-testid="atlas-back" className={button} onClick={g.back}>
             <ArrowLeft className="size-4" />
             {t("Назад")}
           </button>
         )}
-        {!s.busy && s.prompt !== "" && (
-          <button type="button" className={button} onClick={g.start}>
-            {t("Поиск")}
-          </button>
-        )}
-        <button type="button" aria-label={t("Завершить")} title={t("Завершить")} className={button} onClick={g.close}>
+        <button type="button" aria-label={t("Закрыть")} className={button + " ms-auto"} onClick={g.close}>
           <X className="size-4" />
         </button>
       </div>
-      {s.prompt === "" && (
-        <form
-          className="mx-auto flex max-w-5xl flex-wrap items-center gap-2 py-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            g.ask(input.current?.value ?? "", true);
-          }}
+      {s.choices?.map((d, i) => (
+        <button
+          key={i}
+          type="button"
+          data-testid="atlas-choice"
+          className="flex w-full items-center justify-between gap-2 rounded-lg p-2 text-start hover:bg-accent"
+          onClick={() => g.choose(d)}
         >
-          <input
-            ref={input}
-            autoFocus
-            autoComplete="off"
-            maxLength={300}
-            data-testid="atlas-query"
-            aria-label={t("Куда вас провести?")}
-            placeholder={t("Открой #показ или покажи, где подключить контекст")}
-            className="min-w-48 flex-1 rounded-lg border border-border bg-background px-3 py-2"
-          />
-          <button type="submit" aria-label={t("Поиск")} className={button + " bg-accent"}>
-            <ArrowRight className="size-4" />
-          </button>
-          <div className="flex w-full flex-wrap items-center gap-1 text-muted-foreground">
-            <button className={button} type="button" onClick={g.personal}>
-              <LockKeyhole className="size-4" />
-              {t("Новый диалог")}
-            </button>
-            {["Участники", "Контексты", "Поручения", "Файлы и ресурсы", "Уведомления"].map((label) => (
-              <button className={button} key={label} type="button" onClick={() => g.ask(label, true)}>
-                {t(label)}
-              </button>
-            ))}
-          </div>
-        </form>
-      )}
-      {s.choices && (
-        <div className="mx-auto max-w-5xl">
-          {s.choices.map((d, i) => (
-            <button
-              key={i}
-              type="button"
-              data-testid="atlas-choice"
-              className="flex w-full items-center justify-between gap-2 rounded-lg p-2 text-start hover:bg-accent"
-              onClick={() => g.choose(d)}
-            >
-              <span className="min-w-0 truncate">
-                {d.spaceId ? d.title : t(d.goal.label)}
-                {d.hit?.kind === "thread_message" && <small className="block truncate text-muted-foreground">{d.hit.snippet}</small>}
-              </span>
-              <ArrowRight className="size-4 shrink-0" />
-            </button>
-          ))}
-          {s.more && <p>{t("Есть ещё результаты. Уточните запрос.")}</p>}
-        </div>
-      )}
-      {target?.goal.anchor === "new-dialog" && (
-        <div className="mx-auto flex max-w-5xl items-center gap-3 text-muted-foreground">
-          <span>{t("Участники пространства не видят личный диалог. Уже отправленное останется в треде.")}</span>
-          <button type="button" className={button + " text-brand"} onClick={g.personal}>
-            {t("Новый диалог")}
-          </button>
-        </div>
-      )}
-    </section>
+          <span className="min-w-0 truncate">
+            {d.spaceId ? d.title : t(d.goal.label)}
+            {d.hit?.kind === "thread_message" && <small className="block truncate text-muted-foreground">{d.hit.snippet}</small>}
+          </span>
+          <ArrowRight className="size-4 shrink-0" />
+        </button>
+      ))}
+      {s.more && <p>{t("Есть ещё результаты. Уточните запрос.")}</p>}
+    </div>
   );
 }

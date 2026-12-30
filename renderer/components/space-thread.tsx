@@ -1,8 +1,8 @@
 "use client";
 import {ReactionCounts,MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
-import { privateQuestion } from "@/lib/atlas-navigation";
-import { PrivateHint, useWorkspaceDraft } from "./atlas-guide";
+import { addressedToAtlas, newDialogRequest, privateQuestion } from "@/lib/atlas-navigation";
+import { AtlasFeedback, NewDialogShortcut, PrivateHint, useAtlas, useWorkspaceDraft } from "./atlas-guide";
 import { TelegramFragment } from "./telegram";
 
 import { EmojiPicker } from "./ui/mascot-emoji";
@@ -366,6 +366,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
               ) : null}
 </div>}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
+            {isOrchestrator && item.final && <NewDialogShortcut text={item.text}/>}
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
             <ReactionCounts item={item} />
           </div>
@@ -667,9 +668,23 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
     pendingCaret.current = caret;
   });
 
+  const atlas = useAtlas();
   const actions=useActions(),keys=useMessageKeys();
+  const replyToAtlas = actions?.reply?.kind==="assistant" && (!actions.reply.author?.id || actions.reply.author.id===ATLAS_ID);
+  const toAtlas = addressedToAtlas(text) || mentions.has("agent:"+ATLAS_ID) || replyToAtlas;
+  const toOthers = [...mentions].some(m=>m!=="agent:"+ATLAS_ID) || (actions?.reply && !replyToAtlas && !toAtlas);
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    // Local navigation belongs to the sender, including when replying to Atlas.
+    // Never publish the navigation request, quote or attachments on failure.
+    if (!toOthers && atlas?.ask(text,{streamKey,addressed:toAtlas,attached:threadAttachments.length>0})) {
+      if (!newDialogRequest(text)) {
+        actions?.choose();
+        picker.update(null);
+        setText("");
+      }
+      return;
+    }
     if (uploading || Boolean(quotaBlockedBy)) return;
     const v = message.trim() || (ready.length > 0 ? t("Посмотри приложенные файлы.") : "");
     if (!v) return;
@@ -702,6 +717,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
       className="chat-composer relative mx-auto w-full max-w-chat px-6 pb-5 pt-2"
       data-testid="thread-composer"
     >
+      <AtlasFeedback inChat/>
       <ReplyBar/>
       {privateQuestion(text) && <PrivateHint/>}
       <ContextBar

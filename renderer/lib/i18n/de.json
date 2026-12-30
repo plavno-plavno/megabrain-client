@@ -1040,17 +1040,15 @@
   "Добавить участника": "Mitglied hinzufügen",
   "Есть ещё результаты. Уточните запрос.": "Weitere Treffer verfügbar. Suche eingrenzen.",
   "Завершить": "Beenden",
-  "Куда вас провести?": "Wohin möchtest du?",
   "Куда перейти?": "Welches Ziel öffnen?",
-  "Навигация с Атласом": "Navigation mit Atlas",
   "Не удалось открыть раздел. Проверьте подключение.": "Öffnen fehlgeschlagen. Verbindung prüfen.",
   "Нужна роль редактора или владельца.": "Bearbeitungs- oder Eigentümerrechte erforderlich.",
-  "Открой #показ или покажи, где подключить контекст": "Öffne #launch oder zeige mir den Kontext",
   "Показать в Meridian": "In Meridian zeigen",
   "Раздел недоступен. Проверьте права или выберите другое место.": "Nicht verfügbar. Zugriff prüfen oder anderes Ziel wählen.",
   "Сначала завершите работу с вложениями в личном диалоге.": "Schließe zuerst die Bearbeitung der Anhänge im persönlichen Gespräch ab.",
   "Совпадений нет. Уточните название или проверьте доступ.": "Keine Treffer. Namen oder Zugriff prüfen.",
   "Только владелец может приглашать участников.": "Nur Eigentümer können Mitglieder einladen.",
   "Участники пространства не видят личный диалог. Уже отправленное останется в треде.": "Raummitglieder sehen persönliche Gespräche nicht. Gesendete Nachrichten bleiben im Thread.",
-  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Dies ist ein gemeinsamer Thread. Starte für private Nachrichten ein neues Gespräch. Text und Anhänge bleiben hier."
+  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Dies ist ein gemeinsamer Thread. Starte für private Nachrichten ein neues Gespräch. Text und Anhänge bleiben hier.",
+  "В личном диалоге есть черновик. Сначала сохраните или отправьте его.": "Im persönlichen Gespräch liegt ein Entwurf. Speichere oder sende ihn zuerst."
 }

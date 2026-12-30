@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MegabrainApi } from "./api";
-import { atlasIntent, checkAccess, privateQuestion } from "./atlas-navigation";
+import { atlasIntent, checkAccess, newDialogRequest, privateQuestion } from "./atlas-navigation";
 
 describe("Atlas only handles local navigation intent", () => {
   it.each([
@@ -35,4 +35,25 @@ describe("Atlas only handles local navigation intent", () => {
     const client = { getSpace } as unknown as MegabrainApi;
     await expect(checkAccess({ goal: atlasIntent("Покажи где пригласить коллегу")!, spaceId: "s", title: "Project" }, client)).rejects.toThrow("owner");
   });
+});
+
+describe("local personal conversation routing", () => {
+  it.each([
+    "ты можешь меня перекниуть в новый диалог отсюда",
+    "@Атлас, перенеси меня отсюда в новый диалог",
+    "А можешь открыть мне новый чат?",
+    "Давай перейдём в личный диалог",
+    "Открой новый диалог",
+    "Can you take me to a new conversation from here?",
+  ])("accepts direct requests including typos: %s", (text) => expect(newDialogRequest(text)).toBe(true));
+  it.each([
+    "Как открыть новый диалог?",
+    "Он попросил открыть новый диалог",
+    "Не открывай новый диалог",
+    "Открой новый диалог и напиши Алисе",
+    "Открой новый диалог с Юлей",
+    "Создай новый тред",
+    "Алиса, можешь меня перекинуть в новый диалог?",
+    "Скажи коллегам: «Открой новый диалог»",
+  ])("will not switch on an explanation, negation or third party request: %s", (text) => expect(newDialogRequest(text)).toBe(false));
 });

@@ -1040,17 +1040,15 @@
   "Добавить участника": "Añadir miembro",
   "Есть ещё результаты. Уточните запрос.": "Hay más coincidencias. Afina la búsqueda.",
   "Завершить": "Terminar",
-  "Куда вас провести?": "¿Adónde quieres ir?",
   "Куда перейти?": "¿Qué quieres abrir?",
-  "Навигация с Атласом": "Navegar con Atlas",
   "Не удалось открыть раздел. Проверьте подключение.": "No se pudo abrir. Comprueba tu conexión.",
   "Нужна роль редактора или владельца.": "Necesitas permisos de edición o de propietario.",
-  "Открой #показ или покажи, где подключить контекст": "Abre #launch o muéstrame dónde conectar el contexto",
   "Показать в Meridian": "Mostrar en Meridian",
   "Раздел недоступен. Проверьте права или выберите другое место.": "No disponible. Comprueba los permisos o elige otro destino.",
   "Сначала завершите работу с вложениями в личном диалоге.": "Termina de trabajar con los adjuntos de tu conversación personal.",
   "Совпадений нет. Уточните название или проверьте доступ.": "Sin coincidencias. Comprueba el nombre o los permisos.",
   "Только владелец может приглашать участников.": "Solo el propietario puede invitar a miembros.",
   "Участники пространства не видят личный диалог. Уже отправленное останется в треде.": "Los miembros del espacio no ven las conversaciones personales. Los mensajes ya enviados permanecen en el hilo.",
-  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Este hilo es compartido. Inicia una nueva conversación para hablar en privado. El texto y los adjuntos se quedarán aquí."
+  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Este hilo es compartido. Inicia una nueva conversación para hablar en privado. El texto y los adjuntos se quedarán aquí.",
+  "В личном диалоге есть черновик. Сначала сохраните или отправьте его.": "Hay un borrador en tu conversación personal. Guárdalo o envíalo primero."
 }

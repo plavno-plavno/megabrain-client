@@ -1040,17 +1040,15 @@
   "Добавить участника": "Lägg till medlem",
   "Есть ещё результаты. Уточните запрос.": "Fler träffar finns. Förfina sökningen.",
   "Завершить": "Avsluta",
-  "Куда вас провести?": "Vart vill du gå?",
   "Куда перейти?": "Vad vill du öppna?",
-  "Навигация с Атласом": "Navigera med Atlas",
   "Не удалось открыть раздел. Проверьте подключение.": "Kunde inte öppna. Kontrollera anslutningen.",
   "Нужна роль редактора или владельца.": "Kräver redaktörs- eller ägarbehörighet.",
-  "Открой #показ или покажи, где подключить контекст": "Öppna #launch eller visa hur jag kopplar kontext",
   "Показать в Meridian": "Visa i Meridian",
   "Раздел недоступен. Проверьте права или выберите другое место.": "Inte tillgängligt. Kontrollera åtkomst eller välj ett annat mål.",
   "Сначала завершите работу с вложениями в личном диалоге.": "Avsluta arbetet med bilagorna i din personliga chatt först.",
   "Совпадений нет. Уточните название или проверьте доступ.": "Inga träffar. Kontrollera namn eller åtkomst.",
   "Только владелец может приглашать участников.": "Bara ägaren kan bjuda in medlemmar.",
   "Участники пространства не видят личный диалог. Уже отправленное останется в треде.": "Medlemmar i utrymmet ser inte personliga chattar. Skickade inlägg ligger kvar i tråden.",
-  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Detta är en delad tråd. Starta en ny chatt för att prata privat. Text och bilagor stannar här."
+  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Detta är en delad tråd. Starta en ny chatt för att prata privat. Text och bilagor stannar här.",
+  "В личном диалоге есть черновик. Сначала сохраните или отправьте его.": "Du har ett utkast i din personliga chatt. Spara eller skicka det först."
 }

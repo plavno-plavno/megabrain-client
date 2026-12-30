@@ -56,20 +56,54 @@ const destinations: [RegExp, AtlasGoal][] = [
   [/^поиск$|^search$/i, { anchor: "search", label: "Поиск" }],
 ];
 
-// Resolve only a locally submitted request. No received chat message, URL or model
-// response can supply a selector, click an element or invoke a data-changing command.
-export function atlasIntent(raw: string, panel = false): AtlasGoal | undefined {
-  if (!raw.trim() || raw.length > 300 || /[\r\n]|https?:\/\//i.test(raw)) return;
-  const text = raw
+// Interpret the locally submitted utterance, never a quote, server event or model output.
+// Restrict typo tolerance to a single transposition in known navigation verbs.
+const verbs = /перекинуть|перекинь|перенести|перенеси|перейти|перейди|переключить|переключи|переключиться|переключись|перевести|переведи|отвести|отведи|открой|открыть|отправь|отправить|проведи|верни|покажи|показать|подсвети|подсветить/.source.split("|");
+const forms = new Map<string, string>();
+for (const verb of verbs) {
+  forms.set(verb, verb);
+  for (let i = 1; i < verb.length; i++) {
+    forms.set(verb.slice(0, i - 1) + verb[i] + verb[i - 1] + verb.slice(i + 1), verb);
+  }
+}
+
+export function addressedToAtlas(text: string) {
+  return /^\s*@?(?:атлас|atlas|harness)(?:[,:!\s]|$)/iu.test(text);
+}
+
+function commandText(raw: string) {
+  return raw
     .trim()
-    .replace(/^@?(?:атлас|atlas)[,!: ]+/iu, "")
-    .replace(/^(?:пожалуйста|please)[, ]+/iu, "")
-    .replace(/[?!.]+$/, "");
-  const command = /^(?:открой(?:те)?|перейди(?:те)?|перенеси(?:те)?|отведи|проведи|верни|подсвети|покажи(?:те)?|найди|go to|open|highlight|show|take me to|find),?\s+/iu;
+    .replace(/\s+/gu, " ")
+    .replace(/^@?(?:атлас|atlas|harness)[,!: ]+/iu, "")
+    .replace(/[?!.]+$/u, "")
+    .replace(
+      /^(?:а |ну |слушай,? )?(?:ты )?(?:(?:можешь|можете|можем|можем ли мы|мог бы|мог бы ты|можно|давай|can you|could you|would you) )?(?:ты |ли ты )?(?:пожалуйста[, ]+|please )?(?:меня |мне )?/iu,
+      "",
+    )
+    .replace(/^[а-яё]+/iu, (word) => forms.get(word.toLowerCase()) ?? word)
+    .replace(/(?:,? пожалуйста| please| отсюда| from here)+$/iu, "")
+    .replace(/(?:,? пожалуйста,?| отсюда) /iu, " ");
+}
+
+export function newDialogRequest(raw: string) {
+  if (raw.length > 220 || /[\r\n]/u.test(raw)) return false;
+  const text = commandText(raw);
+  return (
+    /^(?:перекинь|перекинуть|перенеси|перенести|перейди|перейти|переключи(?:сь)?|переключить(?:ся)?|перевести|переведи|проведи|отведи|отвести|отправь|отправить|открой|открыть|создай|создать|заведи|завести|сделай|начни|начать|начнём|начнем|перейдём|перейдем|уйдём|уйдем|перейдёмте)(?: меня| мне)?(?: в| на)? (?:новый (?:личный |приватный )?|личный |приватный |отдельный )(?:чат|диалог|разговор)(?: с (?:тобой|атласом))?$/iu.test(
+      text,
+    ) || /^(?:open|start|create|move|take|switch|go)(?: me)?(?: to| into)? (?:a )?(?:new (?:private )?|private )(?:chat|conversation|dialog)(?: with you)?$/iu.test(text)
+  );
+}
+
+export function atlasIntent(raw: string): AtlasGoal | undefined {
+  if (!raw.trim() || raw.length > 300 || /[\r\n]|https?:\/\//i.test(raw)) return;
+  const text = commandText(raw);
+  const command =
+    /^(?:открой(?:те)?|открыть|перейди(?:те)?|перейти|перенеси(?:те)?|перенести|перекинь|перекинуть|переключи(?:сь)?|переключить(?:ся)?|отведи|проведи|верни|подсвети|подсветить|покажи(?:те)?|показать|найди|go to|open|highlight|show|take me to|find),?\s+/iu;
   const question = /^(?:где|как|how (?:do|can) i|where)\s+/iu.test(text);
-  if (!panel && !question && !command.test(text)) return;
+  if (!question && !command.test(text)) return;
   if (
-    !panel &&
     !question &&
     /(?:^|\s)(?:напиши|создай|сделай|отправь|опубликуй|удали|добавь|скинь|подготовь|составь|напомни|пригласи|расскажи|write|create|send|delete|invite|summarize)\s/iu.test(text)
   )
@@ -88,19 +122,18 @@ export function atlasIntent(raw: string, panel = false): AtlasGoal | undefined {
   if (thread && !/новый тред|созда\S* тред/i.test(body)) {
     const part = split(thread[1]!);
     const query = clean(part.replace(/^(?:про |по |about |где .*?(?:обсуждали|говорили|писали) (?:про )?)/iu, ""));
-    if (!query || (!panel && /^(?:найди|покажи) /iu.test(text) && /(?:напиши|отправь|создай|удали)/iu.test(body))) return;
+    if (!query || (/^(?:найди|покажи) /iu.test(text) && /(?:напиши|отправь|создай|удали)/iu.test(body))) return;
     const attach = /прикреп|скрепк|attach/i.test(body);
     return { kind: "thread", anchor: attach ? "thread-attach" : "thread", label: attach ? "Приложить файлы" : "Треды", query, space: name, suggest };
   }
   const message = /(?:^|\s)(?:сообщение|message)\s+(?:про |о |about )?(.+)/iu.exec(body);
   if (message) return { kind: "message", anchor: "thread", label: "Треды", query: clean(message[1]!), suggest };
   if (space && /^(?:пространство|спейс|space) /iu.test(body)) return { kind: "space", anchor: "space", label: "Пространства", space: name, suggest };
-  if (!panel && /^(?:найди|find) /iu.test(text)) return;
-  if (!panel && !question && /^(?:покажи|show) /iu.test(text) && /^(?:мои |все |активные |последние |my |all )?(?:поручения|задания|jobs|уведомления)\s*$/iu.test(body)) return;
+  if (/^(?:найди|find) /iu.test(text)) return;
+  if (!question && /^(?:покажи|show) /iu.test(text) && /^(?:мои |все |активные |последние |my |all )?(?:поручения|задания|jobs|уведомления)\s*$/iu.test(body)) return;
   const hit = destinations.find(([pattern]) => pattern.test(body))?.[1];
   if (hit) return { ...hit, space: hit.tab ? name : undefined, suggest };
   if (/^(пространства|спейсы|spaces)$/iu.test(body)) return { anchor: "space", kind: "space", label: "Пространства", suggest: true };
-  if (panel) return { kind: "thread", anchor: "thread", label: "Треды", query: body, suggest: true };
 }
 
 export async function resolveGoal(goal: AtlasGoal, client: MegabrainApi, here?: string): Promise<{ choices: Destination[]; more?: boolean }> {

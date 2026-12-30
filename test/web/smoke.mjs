@@ -82,6 +82,9 @@ gateway.on("connection", (ws, req) => {
         break;
       case "spaces.unread.sync":
         return reply("spaces.unread.snapshot", { spaces: [] });
+      case "conversations.switch":
+        fields.switched = m;
+        return reply("conversations.switched", { conversationId: "conv-new", messages: [] });
       case "conversations.list":
         return reply("conversations.listing", { currentId: "conv-web", conversations: [] });
       case "files.list":
@@ -170,7 +173,14 @@ try {
   await page.locator('[data-atlas="attach-context"][data-atlas-highlight="true"]').waitFor();
   assert.equal(fields.sent, undefined);
   await page.keyboard.press("Escape");
-  await page.getByTestId("atlas-bar").waitFor({state:"hidden"});
+  await page.getByTestId("atlas-feedback").waitFor({state:"hidden"});
+  assert.equal(await page.getByTestId("atlas-nav").count(), 0);
+  await composer.fill("ты можешь меня перекниуть в новый диалог отсюда");
+  await composer.press("Enter");
+  await page.locator('[data-atlas="private-input"][data-atlas-highlight="true"]').waitFor();
+  assert.deepEqual(Object.keys(fields.switched).sort(), ["requestId", "type"]);
+  assert.equal(fields.sent, undefined);
+  assert.equal(await composer.inputValue(), "");
   await composer.fill("Проверь отгрузку");
   await composer.press("Enter");
   await page.getByText("Проверяю", { exact: true }).first().waitFor();

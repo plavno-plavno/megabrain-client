@@ -1047,17 +1047,15 @@
   "Добавить участника": "Add member",
   "Есть ещё результаты. Уточните запрос.": "More matches available. Refine your search.",
   "Завершить": "Finish",
-  "Куда вас провести?": "Where would you like to go?",
   "Куда перейти?": "Which one should I open?",
-  "Навигация с Атласом": "Navigate with Atlas",
   "Не удалось открыть раздел. Проверьте подключение.": "Couldn’t open this section. Check your connection.",
   "Нужна роль редактора или владельца.": "Editor or owner access is required.",
-  "Открой #показ или покажи, где подключить контекст": "Open #launch or show me where to connect context",
   "Показать в Meridian": "Show in Meridian",
   "Раздел недоступен. Проверьте права или выберите другое место.": "Unavailable. Check your access or choose another destination.",
   "Сначала завершите работу с вложениями в личном диалоге.": "Finish working with attachments in your personal conversation first.",
   "Совпадений нет. Уточните название или проверьте доступ.": "No matches. Refine the name or check your access.",
   "Только владелец может приглашать участников.": "Only an owner can invite members.",
   "Участники пространства не видят личный диалог. Уже отправленное останется в треде.": "Space members cannot see personal conversations. Existing posts stay in this thread.",
-  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "This is a shared thread. Start a new conversation to talk privately. Text and attachments will stay here."
+  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "This is a shared thread. Start a new conversation to talk privately. Text and attachments will stay here.",
+  "В личном диалоге есть черновик. Сначала сохраните или отправьте его.": "There’s an unsent draft in your personal conversation. Save or send it first."
 }
