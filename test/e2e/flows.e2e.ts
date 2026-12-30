@@ -81,7 +81,8 @@ test("conversation: Инструмент выполняется; conversation: �
   await expect(a).toContainText("Остаток");
   gw.publish(USER, { type: "assistant.message", responseId: "r1", text: "Остаток: **140** шт." });
   await expect(a).toHaveAttribute("data-final", "true");
-  await expect(a).toHaveText("Остаток: 140 шт.");
+  await expect(a.locator("p")).toHaveText("Остаток: 140 шт.");
+  await expect(a).toContainText("Атлас");
   const group = t.page.getByTestId("tool").filter({ hasText: "Остатки на складе" });
   await expect(group).toHaveAttribute("data-outcome", "failed");
   await group.click();

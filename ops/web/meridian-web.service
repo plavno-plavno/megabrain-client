@@ -1,0 +1,32 @@
+[Unit]
+Description=Meridian web client
+After=network-online.target meridian-cortex.service meridian-core.service
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/meridian-web/current
+ExecStart=/usr/local/bin/node --max-old-space-size=384 dist/web/start.cjs
+Environment=NODE_ENV=production
+Environment=MB_WEB_PORT=18550
+Environment=MB_WEB_ORIGIN=https://meridian.plavno.app
+Environment=MB_CORTEX_URL=https://meridian.plavno.app
+Environment=MB_GATEWAY_URL=ws://127.0.0.1:18443/v1/connect
+Environment=MB_WEB_STORAGE_ORIGINS=https://files-meridian.plavno.app
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+TasksMax=160
+MemoryMax=850M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+# Include inside the existing HTTPS server with proxy_http_version 1.1
+# and Upgrade / Connection headers inherited from the Gateway configuration.
+location = /app { return 308 /app/; }
+location ^~ /app/ {
+    proxy_pass http://127.0.0.1:18550;
+    proxy_read_timeout 120s;
+    proxy_buffering off;
+}
+location ^~ /_next/static/ { proxy_pass http://127.0.0.1:18550; }
+location ^~ /media/ { proxy_pass http://127.0.0.1:18550; }

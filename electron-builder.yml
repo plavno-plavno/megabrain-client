@@ -6,6 +6,7 @@ directories:
   output: release
 files:
   - dist/**
+  - "!dist/web/**"
   - renderer/out/**
   - package.json
   - "!**/*.map"
