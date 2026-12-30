@@ -14,6 +14,7 @@ import type {
 export type SessionView = {
   readonly state: "signed_out" | "signing_in" | "signed_in";
   readonly userId?: string;
+  readonly tenant?: string;
   readonly email?: string;
   readonly avatarUrl?: string | null;
   readonly reason?: { readonly kind: string; readonly message: string };
@@ -29,7 +30,10 @@ export interface AppStatus {
   readonly policy: { readonly allowRoots: boolean; readonly canCreateSpace?: boolean } | null;
 }
 
+export type ClientUpdate = { version: string; phase: "downloading" | "ready" | "retry" };
+
 export type UiEvent =
+  | { readonly kind: "client.update"; readonly update: ClientUpdate }
   | { readonly kind: "status"; readonly status: AppStatus }
   | { readonly kind: "dialog"; readonly event: DialogEvent; readonly streamKey?: string }
   | { readonly kind: "dialog.reset"; readonly streamKey?: string }
@@ -41,7 +45,7 @@ export type UiEvent =
   | { readonly kind: "error"; readonly code: string; readonly message: string; readonly quota?: QuotaExceededDetail }
   | { readonly kind: "language"; readonly language: Language; readonly rtl: boolean }
   | { readonly kind: "unread.snapshot"; readonly spaces: readonly SpaceUnreadSummary[] }
-  | { readonly kind: "thread.activity"; readonly event: ThreadActivityEvent }
+  | { readonly kind: "thread.activity"; readonly event: ThreadActivityEvent; readonly announce?: boolean }
   | { readonly kind: "thread.read_watermark"; readonly event: ThreadReadWatermarkEvent }
   | { readonly kind: "navigate"; readonly spaceId: string; readonly threadId?: string; readonly focusMessageId?: string }
   | { readonly kind: "pagePreview.state"; readonly previewId: string; readonly state: PagePreviewState; readonly reason?: string }

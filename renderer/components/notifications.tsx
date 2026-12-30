@@ -302,7 +302,7 @@ export function Settings() {
     step === "overview" ? t("Куда Meridian0 пишет вам, когда приложение закрыто.") : t("Задача готова, а приложение закрыто? Расскажем, куда сообщить — это займёт минуту.");
 
   return (
-    <Page testId="settings" title={t("Уведомления")} lead={lead}>
+    <Page testId="settings" title={t("Каналы уведомлений")} lead={lead}>
       <div key={step} className="stagger space-y-4 [&>*]:anim-rise" data-testid={`wizard-${step}`}>
         {step === "overview" && s ? (
           <>

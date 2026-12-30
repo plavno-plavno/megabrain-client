@@ -3,6 +3,7 @@ import { z } from "zod";
 import { UserQuotaSnapshot } from "../../shared/quotas.js";
 import {
   SpaceDirectory,
+  SpaceInvitation,
   SpaceRole,
   type SpaceAgentView,
   type SpaceConnectionView,
@@ -200,6 +201,7 @@ export class CortexApi {
     const items = "spaces" in r ? r.spaces : r.data;
     return items.map((s) => ({
       id: s.id,
+      ...(s.invitation ? { invitation: s.invitation } : {}),
       ...(s.slug ? { slug: s.slug } : {}),
       title: s.title,
       description: s.description ?? "",
@@ -285,6 +287,7 @@ const CortexSpaceSummaryItem = z.object({
   description: z.string().optional(),
   status: z.enum(["active", "archived"]).optional(),
   role: SpaceRole,
+  invitation: SpaceInvitation.optional(),
   unreadCount: z.number().int().nonnegative().optional(),
   activeRunsCount: z.number().int().nonnegative().optional(),
 });

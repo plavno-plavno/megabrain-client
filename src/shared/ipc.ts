@@ -39,6 +39,8 @@ export const MAIN_INVOKE = {
   "session.logout": z.tuple([]),
   /** Current UI state: session, connection, folders, policy flags. */
   "state.get": z.tuple([]),
+  "update.get": z.tuple([]),
+  "update.restart": z.tuple([z.string().regex(/^\d{1,8}\.\d{1,8}\.\d{1,8}$/)]),
   /** Send a message to the personal harness or a shared space thread. */
   "dialog.send": z.tuple([
     z

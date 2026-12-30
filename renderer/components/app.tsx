@@ -40,7 +40,6 @@ import { Noli } from "@/components/ui/noli";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
 import { VideoWordmark } from "@/components/ui/wordmark";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
-import { RecurringTasks } from "./recurring-tasks";
 import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine, type FeedEntry } from "@/components/tool-activity";
@@ -49,12 +48,15 @@ import { VirtualSpacer } from "@/components/virtual-spacer";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
 
+const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
+const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
 const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
 const LazySpaceWorkspace = lazy(() => import("@/components/space-workspace").then((m) => ({ default: m.SpaceWorkspace })));
 import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
   ArrowUp,
   Bell,
+  Mail,
   FileText,
   FolderOpen,
   HardDrive,
@@ -104,6 +106,7 @@ function reduce(s: State, a: Action): State {
       return { ...s, status: a.s.status, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
     case "status":
       return { ...s, status: a.status };
+    case "client.update":
     case "dialog":
       return s;
     case "dialog.reset":
@@ -205,7 +208,7 @@ const NAV: readonly { key: PersonalScreen; label: string; icon: typeof MessageSq
   { key: "files", label: "Файлы", icon: HardDrive },
   { key: "folders", label: "Папки", icon: FolderOpen },
   { key: "log", label: "Журнал", icon: ScrollText },
-  { key: "settings", label: "Уведомления", icon: Bell },
+  { key: "settings", label: "Каналы уведомлений", icon: Mail },
 ];
 
 function ThemeButton({ light, toggle, compact }: { light: boolean; toggle: () => void; compact: boolean }) {
@@ -264,7 +267,7 @@ const ActiveTasksNav = memo(function ActiveTasksNav({ onOpenDialog, threadKey }:
 export function App() {
   const [light, setLight] = useLightTheme();
   const [compact, setCompact] = useAppearanceFlag("megabrain.compactSidebar");
-  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
+  const [catalog, setCatalog] = useState<{ account: string; spaces: SpaceSummary[] }>();
   const spacesSection = useRef<HTMLDivElement>(null);
   const [s, dispatch] = useReducer(reduce, {
     status: null,
@@ -354,12 +357,16 @@ export function App() {
   const wasSignedOut = useRef<boolean | null>(null);
   const ready = s.status !== null;
   const signedIn = s.status?.session.state === "signed_in";
+  const account = JSON.stringify([s.status?.session.tenant, s.status?.session.userId ?? s.status?.session.email]);
+  const spaces = catalog?.account === account ? catalog.spaces : undefined;
+  const setSpaces = useCallback((value: SpaceSummary[]) => setCatalog({account, spaces: value}), [account]);
   const signedInRef = useRef(signedIn);
   signedInRef.current = signedIn;
   useEffect(() => {
     if (!ready) return;
     if (!signedIn) {
       queryCache.clear();
+      setCatalog(undefined);
       wasSignedOut.current = true;
       setEntered(false);
       setSearchOpen(false);
@@ -397,7 +404,7 @@ export function App() {
     const a = api();
     if (!a) return;
     const off = a.onEvent((e) => {
-      if (e.kind === "spaces.updated") {
+      if (e.kind === "spaces.updated" || (e.kind === "space.revoked" && e.reason === "role_changed")) {
         queryCache.invalidate(SPACES_CACHE_PREFIX);
         queryCache.invalidate(CONTEXTS_CACHE_PREFIX);
       }
@@ -815,6 +822,24 @@ export function App() {
               </>
             ) : null}
           </button>
+          {s.status.session.userId && (
+            <Suspense fallback={null}>
+              <LazyNoticeCenter key={account} compact={compact} account={account} userId={s.status.session.userId} spaces={spaces}
+                onOpen={(item) => {
+                  if (item.kind === "result") {
+                    setPersonalHistory(null);
+                    setPersonalFocus(null);
+                    setScreen("dialog");
+                    return;
+                  }
+                  selectSpace(item.spaceId);
+                  if (item.kind === "message") {
+                    setNavTarget({ nonce: ++navNonceRef.current, kind: "space-thread", spaceId: item.spaceId, threadId: item.threadId, focusMessageId: item.messageId });
+                  }
+                }}
+              />
+            </Suspense>
+          )}
           {NAV.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
@@ -874,6 +899,7 @@ export function App() {
           />
           <div ref={spacesSection} tabIndex={-1} aria-label={t("Пространства")}>
             <SpacesNav
+              key={account}
               online={s.status.connection === "online"}
               activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
               canCreate={s.status.policy?.canCreateSpace !== false}
@@ -965,7 +991,7 @@ export function App() {
             />
           ) : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
-          {screen === "tasks" ? <RecurringTasks /> : null}
+          {screen === "tasks" ? <Suspense fallback={null}><LazyJobs /></Suspense> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
           {typeof screen === "object" ? (

@@ -8,7 +8,7 @@ import { ApprovalScreen } from "./approval";
 function setup(signedIn = true) {
   const snapshot: UiSnapshot = {
     status: {
-      session: { state: signedIn ? "signed_in" : "signed_out", email: "user@example.org", ephemeral: false },
+      session: { userId: "user:1", state: signedIn ? "signed_in" : "signed_out", email: "user@example.org", ephemeral: false },
       connection: "online",
       policy: { allowRoots: true },
     },
@@ -81,7 +81,8 @@ describe("Оформление рабочего пространства", () =>
     fireEvent.click(screen.getByRole("button", { name: "Свернуть меню" }));
     expect(screen.getByTestId("sidebar").classList.contains("w-16")).toBe(true);
     expect(screen.getByTestId("sidebar-toggle").getAttribute("aria-expanded")).toBe("false");
-    for (const label of ["Диалог", "Файлы", "Папки", "Журнал", "Уведомления", "Пространства"]) {
+    await screen.findByTestId("notice-bell");
+    for (const label of ["Диалог", "Файлы", "Папки", "Журнал", "Уведомления", "Каналы уведомлений", "Пространства"]) {
       const button = screen.getByRole("button", { name: label });
       expect(button.getAttribute("title")).toBe(label);
       expect(button.querySelector("svg")).toBeTruthy();

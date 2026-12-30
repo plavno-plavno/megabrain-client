@@ -37,8 +37,15 @@ export const MessageAuthor = z.object({
 });
 export type MessageAuthor = z.infer<typeof MessageAuthor>;
 
+export const SpaceInvitation = z.object({
+  id: z.number().int().positive(),
+  addedAt: z.string().datetime({ offset: true }),
+  inviter: z.string().nullable(),
+});
+
 export const SpaceSummary = z.object({
   id: SpaceId,
+  invitation: SpaceInvitation.optional(),
   slug: z.string().min(1).max(200).optional(),
   title: z.string().min(1).max(200),
   description: z.string().max(2000).default(""),

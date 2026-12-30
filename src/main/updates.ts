@@ -40,8 +40,8 @@ function newer(version: string, base: string) {
   return false;
 }
 
-async function receive(url: string, limit: number, consume: (chunk: Uint8Array) => Promise<void> | void) {
-  const response = await fetch(url, { redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(limit < 100000 ? 15000 : 300000) });
+async function receive(url: string, limit: number, consume: (chunk: Uint8Array) => Promise<void> | void, signal = AbortSignal.timeout(limit < 100000 ? 15000 : 300000)) {
+  const response = await fetch(url, { redirect: "error", credentials: "omit", cache: "no-store", signal });
   const reader = response.body?.getReader();
   if (!reader || response.status !== 200) {
     await reader?.cancel();
@@ -61,23 +61,35 @@ async function receive(url: string, limit: number, consume: (chunk: Uint8Array) 
   }
 }
 
-// Called only by the installed bootstrap, after acquiring the profile lock.
-export function startUpdates(profile: string, base: string, electron: string, key: string) {
+// A public signal can only trigger a fresh, independently verified manifest request.
+export async function waitForRelease(since: string, signal: AbortSignal) {
+  const chunks: Buffer[] = [];
+  const url = new URL("/api/v1/client-updates/watch", channel);
+  url.searchParams.set("since", since);
+  await receive(
+    url.href,
+    1024,
+    (chunk) => {
+      chunks.push(Buffer.from(chunk));
+    },
+    AbortSignal.any([signal, AbortSignal.timeout(55000)]),
+  );
+  const { revision } = JSON.parse(Buffer.concat(chunks).toString());
+  if (typeof revision !== "string" || !/^[a-f0-9-]{36}$/.test(revision)) throw Error("Invalid release signal");
+  return revision;
+}
+
+function updateStore(profile: string, electron: string, key: string) {
   const dir = join(profile, "updates-v1", electron);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, "state.json");
   const archive = (r: Manifest) => join(dir, r.version + ".asar");
-  let state: State = {};
+
   const save = (next: State) => {
     writeFileSync(path + ".tmp", JSON.stringify(next), { mode: 0o600 });
     renameSync(path + ".tmp", path);
-    state = next;
   };
-  try {
-    if (statSync(path).size <= 65536) state = JSON.parse(readFileSync(path, "utf8")) ?? {};
-  } catch {
-    /* First start or incomplete state. */
-  }
+  const read = (): State => (statSync(path).size <= 65536 ? (JSON.parse(readFileSync(path, "utf8")) ?? {}) : {});
   const usable = (r: Manifest | undefined, minimum: string): r is Manifest => {
     try {
       return (
@@ -93,6 +105,18 @@ export function startUpdates(profile: string, base: string, electron: string, ke
       return false;
     }
   };
+  return { read, save, usable, dir, archive };
+}
+
+// Called only by the installed bootstrap, after acquiring the profile lock.
+export function startUpdates(profile: string, base: string, electron: string, key: string) {
+  const { read, save, usable, dir, archive } = updateStore(profile, electron, key);
+  let state: State = {};
+  try {
+    state = read();
+  } catch {
+    /* First start or incomplete state. */
+  }
   const active = usable(state.active, base) ? state.active : undefined;
   const failed = state.trying?.version ?? state.failed;
   const trying = usable(state.pending, active?.version ?? base) && state.pending.version !== failed ? state.pending : undefined;
@@ -113,7 +137,18 @@ export function startUpdates(profile: string, base: string, electron: string, ke
     }
   };
 
-  async function check() {
+  return { root: current && archive(current), version, ready, ...releaseDownloader(profile, version, electron, key) };
+}
+
+// Runs inside the updatable application too, including on installations with a 0.1.3 bootstrap.
+// Never perform the boot trial or clear the rollback marker in this path.
+export function releaseDownloader(profile: string, version: string, electron: string, key: string) {
+  const { read, save, usable, dir, archive } = updateStore(profile, electron, key);
+  const staged = (expected: string) => {
+    const { pending } = read();
+    return pending?.version === expected && usable(pending, version);
+  };
+  async function check(available?: (version: string) => void) {
     const chunks: Buffer[] = [];
     const url = channel + "/" + electron + "/";
     await receive(url + "latest.json", 8192, (chunk) => {
@@ -121,8 +156,13 @@ export function startUpdates(profile: string, base: string, electron: string, ke
     });
     const release: Manifest = JSON.parse(Buffer.concat(chunks).toString());
     if (!trusted(release, key, electron)) throw Error("Untrusted update");
-    if (!newer(release.version, state.pending?.version ?? version) || (state.failed && !newer(release.version, state.failed))) return;
-    const tmp = join(dir, "download.tmp");
+    const state = read();
+    if (state.trying || !newer(release.version, version) || (state.failed && !newer(release.version, state.failed))) return;
+    if (state.pending && newer(state.pending.version, release.version)) return;
+    if (staged(release.version)) return release.version;
+    available?.(release.version);
+    // The legacy bootstrap can independently stage the same release using download.tmp.
+    const tmp = join(dir, "release.tmp");
     const hash = createHash("sha256");
     try {
       const file = await open(tmp, "w", 0o600);
@@ -136,11 +176,14 @@ export function startUpdates(profile: string, base: string, electron: string, ke
       } finally {
         await file.close();
       }
+      const latest = read();
+      if (latest.pending && newer(latest.pending.version, release.version)) return;
       await rename(tmp, archive(release));
-      save({ ...state, pending: release });
+      save({ ...latest, pending: release });
+      return release.version;
     } finally {
       await rm(tmp, { force: true });
     }
   }
-  return { root: current && archive(current), version, ready, check };
+  return { check, staged };
 }

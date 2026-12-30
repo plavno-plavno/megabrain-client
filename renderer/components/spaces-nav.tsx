@@ -27,8 +27,9 @@ export function SpacesNav({
   onSelect: (spaceId: string) => void;
 }) {
   const t = useT();
-  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
-  useEffect(() => { onSpacesChange?.(spaces); }, [onSpacesChange, spaces]);
+  const [loaded, setSpaces] = useState<SpaceSummary[]>();
+  const spaces = loaded ?? [];
+  useEffect(() => { if (loaded) onSpacesChange?.(loaded); }, [onSpacesChange, loaded]);
   const [modalOpen, setModalOpen] = useState(false);
   usePagePreviewOcclude(modalOpen);
   const [title, setTitle] = useState("");
@@ -89,7 +90,7 @@ export function SpacesNav({
         unreadCount: 0,
         activeRunsCount: 0,
       };
-      setSpaces((prev) => (prev.some((s) => s.id === summary.id) ? prev : [...prev, summary]));
+      setSpaces((prev) => (prev?.some((s) => s.id === summary.id) ? prev : [...(prev ?? []), summary]));
       setTitle("");
       setDescription("");
       setModalOpen(false);

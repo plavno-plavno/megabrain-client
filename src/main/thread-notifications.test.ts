@@ -146,6 +146,29 @@ describe("thread-notifications-and-receipts: ClientCore уведомления, 
     expect(core.dialogStateFor(streamKey).otherReadWatermark).toBe(10);
   });
 
+  it("в активном окне показывает только разрешённые оповещения вне читаемого треда", () => {
+    const event = {
+      type: "thread.activity" as const,
+      spaceId: "spc_1",
+      threadId: "th_2",
+      seq: 5,
+      messageId: "m-5",
+      ts: new Date().toISOString(),
+      author: { kind: "user" as const, id: "user:7", name: "Анна" },
+      preview: "Срочно глянь расчёт",
+      mentionedUserIds: [userId],
+    };
+    core.setActiveView({ focused: true, screen: "space:spc_1", spaceId: "spc_1", threadId: "th_2" });
+    core.handleThreadActivity(event);
+    core.setActiveView({ focused: true, screen: "dialog" });
+    core.handleThreadActivity({ ...event, author: { ...event.author, id: userId } });
+    core.handleThreadActivity({ ...event, notifyMode: "muted" });
+    core.handleThreadActivity({ ...event, notifyMode: "mentions", mentionedUserIds: [] });
+    core.handleThreadActivity({ ...event, notifyMode: "mentions" });
+    expect(events.filter((e) => e.kind === "thread.activity" && e.announce)).toHaveLength(1);
+    expect(notifications).toHaveLength(0);
+  });
+
   it("thread-notifications-and-receipts: Показ OS-уведомления вне фокуса и переход кликом в целевой тред", async () => {
     core.setActiveView({ focused: false, screen: "dialog" });
     focused = false;
