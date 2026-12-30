@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { SpiralMark } from "@/components/ui/spring-logo";
 import { cn } from "@/lib/utils";
 
 const AVATAR_TONES = [
@@ -19,13 +18,6 @@ const SIZE_CLASS = {
   sm: "h-6 w-6 text-[10px]",
   md: "h-7 w-7 text-[11px]",
   lg: "h-8 w-8 text-xs",
-} as const;
-
-const MARK_SIZE_CLASS = {
-  xs: "h-3 w-3",
-  sm: "h-4 w-4",
-  md: "h-4 w-4",
-  lg: "h-5 w-5",
 } as const;
 
 const SAFE_AVATAR_URL = /^(https?:\/\/|\/(?!\/)|data:image\/(?:png|jpe?g|gif|webp);base64,)/i;
@@ -109,7 +101,7 @@ export function UserAvatar({ name, email, avatarUrl, seed, size = "lg", classNam
   );
 }
 
-/** Circular Orchestrator avatar based on the Meridian0 spiral logo. */
+/** Atlas uses the original Meridian robot artwork. A working pose marks an active response. */
 export function OrchestratorAvatar({
   size = "lg",
   spin = false,
@@ -124,12 +116,16 @@ export function OrchestratorAvatar({
       data-testid="orchestrator-avatar"
       aria-hidden="true"
       className={cn(
-        "inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-[linear-gradient(135deg,#2a1d6e_0%,#4a2fb8_55%,#241a66_100%)] text-white ring-1 ring-white/15 select-none",
+        "inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-violet-100 ring-1 ring-violet-400/20 select-none",
         SIZE_CLASS[size],
         className,
       )}
     >
-      <SpiralMark tone="current" spin={spin} className={MARK_SIZE_CLASS[size]} />
+      <img
+        src={spin ? "/media/emoji-work.webp" : "/media/emoji-like.webp"}
+        alt=""
+        className={cn("size-full object-contain", spin && "motion-safe:animate-pulse")}
+      />
     </span>
   );
 }

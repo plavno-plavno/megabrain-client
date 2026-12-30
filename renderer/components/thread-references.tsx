@@ -1,3 +1,5 @@
+import { ATLAS_ID } from "./agent-recipients";
+import { OrchestratorAvatar } from "./user-avatar";
 import { MascotText } from "./ui/mascot-emoji";
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Bot, Hash, Layers, UserRound } from "lucide-react";
@@ -13,12 +15,14 @@ export type Reference = {
   token: string;
 };
 
-export function referenceIndex(agents: readonly SpaceAgentView[], members: readonly SpaceMemberView[], threads: readonly ThreadSummary[], spaces: readonly SpaceSummary[]) {
+export function referenceIndex(agents: readonly SpaceAgentView[], members: readonly SpaceMemberView[], threads: readonly ThreadSummary[], spaces: readonly SpaceSummary[], atlasName: string) {
   const index = new Map<string, Reference>();
   function add(ref: Reference) {
     index.set(ref.token, ref);
   }
+  add({ kind: "agent", id: ATLAS_ID, label: atlasName, token: "@harness", detail: "@Atlas" });
   for (const a of agents) {
+    if (a.agentId === ATLAS_ID) continue;
     if (a.status === "active") add({ kind: "agent", id: a.agentId, label: a.title, token: "@" + a.agentId });
   }
   for (const m of members) {
@@ -58,7 +62,7 @@ export function encodeReferences(text: string, refs: DraftReference[]) {
 }
 
 const icons = { agent: Bot, user: UserRound, thread: Hash, space: Layers };
-const display = (ref: Reference) => (ref.kind === "agent" ? ref.token : ref.token[0] + ref.label);
+const display = (ref: Reference) => (ref.kind === "agent" && ref.id !== ATLAS_ID ? ref.token : ref.token[0] + ref.label);
 
 export function useReferencePicker(
   index: ReadonlyMap<string, Reference>,
@@ -90,7 +94,7 @@ export function useReferencePicker(
   };
   const choose = (item: Reference) => {
     if (caret === null || query === undefined) return;
-    insert(caret - match![2]!.length - 1, caret, display(item), item.kind === "agent" ? undefined : item.token);
+    insert(caret - match![2]!.length - 1, caret, display(item), item.kind === "agent" && item.id !== ATLAS_ID ? undefined : item.token);
     update(null);
   };
   useEffect(() => {
@@ -124,7 +128,7 @@ export function useReferencePicker(
             onClick={() => choose(item)}
             className={cn("flex w-full items-center gap-2 rounded-xl px-3 py-2 text-start text-sm hover:bg-accent", current === i && "bg-brand/10")}
           >
-            <Icon className="size-4 shrink-0 text-brand" />
+            {item.kind === "agent" && item.id === ATLAS_ID ? <OrchestratorAvatar size="sm" /> : <Icon className="size-4 shrink-0 text-brand" />}
             <span className="truncate font-medium">{item.label}</span>
             <span className="ms-auto truncate text-xs text-muted-foreground">
               {item.kind === "space" ? t("Пространство") : item.kind === "thread" ? t("Тред") : item.detail || item.token}
@@ -139,10 +143,11 @@ export function useReferencePicker(
 
 export function ReferenceText({ text, index, onOpen }: { text: string; index: ReadonlyMap<string, Reference>; onOpen?: (ref: Reference) => void }) {
   // Labels and actions come only from the reader's own accessible lists.
-  const parts = text.split(/(?<![\p{L}\p{N}_])(@user:[\w.:-]+|#(?:space|thread):[\w:-]+)/gu);
+  const parts = text.split(/(?<![\p{L}\p{N}_])(@harness(?![\p{L}\p{N}_-])|@user:[\w.:-]+|#(?:space|thread):[\w:-]+)/gu);
   return parts.map((part, i) => {
     const token = part.replace(/[.:]+$/, "");
     const ref = i % 2 ? index.get(token) : undefined;
+    if (ref?.kind === "agent" && ref.id === ATLAS_ID) return <span key={i} className="font-medium text-brand">{display(ref)}</span>;
     if (!ref || !onOpen) return <MascotText key={i} text={part} />;
     return (
       <Fragment key={i}>

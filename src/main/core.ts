@@ -254,6 +254,7 @@ export class ClientCore {
     const isSpace = Boolean(space?.spaceId && space?.threadId);
     const streamKey = isSpace ? spaceStreamKey(space!.spaceId!, space!.threadId!) : PERSONAL_STREAM_KEY;
     const mentions = isSpace && space?.mentions?.length ? space.mentions : undefined;
+    const addressedAgentIds = [...new Set(mentions?.filter((m) => m.startsWith("agent:")).map((m) => m.slice(6)))];
     const author = isSpace ? this.o.currentAuthor?.(space!.spaceId!) : undefined;
     this.applyLocal(
       {
@@ -262,6 +263,7 @@ export class ClientCore {
         text,
         status: "sending",
         ...(att ? { attachments: att } : {}),
+        ...(addressedAgentIds.length ? { addressedAgentIds } : {}),
         ...(author ? { author } : {}),
       },
       streamKey,

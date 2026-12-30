@@ -4,6 +4,7 @@ import { Bot, Plug, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { SpaceAgentView, SpaceConnectionView } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { OrchestratorAvatar } from "./user-avatar";
 import { Page } from "@/components/page";
 
 /** Registry of agents and MCP connections bound to the shared space. */
@@ -28,12 +29,12 @@ export function SpaceRosterPage({
             {agents.map((a) => (
               <li key={a.agentId} data-testid="roster-agent" className="flex items-center gap-3 border-b border-border px-5 py-3.5 last:border-b-0">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand/15 text-brand">
-                  <Bot className="h-4 w-4" />
+                  {a.agentId === "harness" ? <OrchestratorAvatar /> : <Bot className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{a.title}</p>
+                  <p className="truncate text-sm font-medium">{a.agentId === "harness" ? t("Атлас") : a.title}</p>
                   <p className="truncate font-mono text-xs text-muted-foreground">
-                    @{a.agentId}
+                    @{a.agentId === "harness" ? "Atlas" : a.agentId}
                     {a.currentVersion ? ` · v${a.currentVersion}` : ""}
                   </p>
                 </div>

@@ -8,6 +8,7 @@ import { useI18n } from "@/lib/i18n";
 import { CitationList, Markdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { AgentRecipients } from "./agent-recipients";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 
 export const MESSAGE_HIGHLIGHT_MS = 2500;
@@ -185,6 +186,7 @@ export function HistoricalContextView({
                     <div className="min-w-0 max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-[17px] [overflow-wrap:anywhere]">
                       <div className="mb-1 flex items-center gap-2 text-xs">
                         <span className="font-medium text-foreground">{authorName}</span>
+                        <AgentRecipients ids={m.addressedAgentIds} />
                         {timeLabel ? <span className="ms-auto text-[11px] text-muted-foreground">{timeLabel}</span> : null}
                       </div>
                       <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
@@ -230,9 +232,9 @@ export function HistoricalContextView({
                   </span>
                 )}
                 <div className="min-w-0 flex-1 text-lg leading-relaxed">
-                  {isSpace && m.author?.name ? (
+                  {isSpace && (isOrchestrator || m.author?.name) ? (
                     <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">{m.author.name}</span>
+                      <span className="font-medium text-foreground">{isOrchestrator ? t("Атлас") : m.author?.name}</span>
                       {timeLabel ? <span className="ms-auto text-[11px]">{timeLabel}</span> : null}
                     </div>
                   ) : null}

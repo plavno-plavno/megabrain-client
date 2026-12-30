@@ -32,6 +32,22 @@ describe("SpaceThreadView", () => {
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
   });
 
+  it("shows an explicit Atlas request to another reader without attributing nearby plain messages", () => {
+    const dialog: DialogState = { ...emptyDialog(), items: [
+      { kind: "user", id: "plain", status: "sent", text: "Спасибо" },
+      { kind: "user", id: "request", status: "sent", text: "Проверь", addressedAgentIds: ["harness", "sales-report"],
+        author: { kind: "user", id: "user:7", name: "Дмитрий" } },
+      { kind: "assistant", id: "answer", final: true, text: "Готово", author: { kind: "agent", id: "harness", name: "Orchestrator", agentVersion: 6 } },
+    ] };
+    render(<SpaceThreadView spaceId="s" threadId="t" threadTitle="Space" spaceRole="viewer" selfUserId="user:8"
+      agents={agents} dialog={dialog} attachments={[]} online onRemoveAttachment={vi.fn()} onSent={vi.fn()} />);
+    const badge = screen.getByTestId("agent-recipients");
+    expect(badge.textContent).toContain("Атлас");
+    expect(badge.textContent).toContain("Аналитик продаж");
+    expect(screen.getByTestId("agent-author").textContent).toBe("Атлас");
+    expect(screen.getByTestId("agent-version").textContent).toContain("v6");
+  });
+
   it("collaborative-spaces-ui: Отправка и отображение реплики коллеги без вызова агента", async () => {
     const sendMessage = vi.fn(
       async (_text: string, _att?: string[], _space?: { spaceId?: string; threadId?: string; mentions?: string[] }) => ({ clientMessageId: "m-1", sent: true }),
@@ -244,7 +260,7 @@ describe("SpaceThreadView", () => {
 
     fireEvent.change(screen.getByTestId("thread-input"), { target: { value: "@" } });
     const options = screen.getAllByTestId("mention-option").map((el) => el.getAttribute("data-agent-id"));
-    expect(options).toEqual(["sales-report", "order-desk"]);
+    expect(options).toEqual(["harness", "sales-report", "order-desk"]);
     expect(options).not.toContain("stopped-bot");
     expect(options).not.toContain("personal-assistant");
   });
@@ -366,7 +382,7 @@ describe("SpaceThreadView", () => {
     expect(box.getAttribute("data-agent-mode")).toBe("true");
     expect(box.getAttribute("data-target-agent")).toBe("harness");
     expect(box.className).toContain("agent-composer-glow");
-    expect(screen.getByTestId("agent-target-badge").textContent).toContain("Оркестратор");
+    expect(screen.getByTestId("agent-target-badge").textContent).toContain("Атлас");
 
     fireEvent.change(input, { target: { value: "Собери итоги треда" } });
     fireEvent.click(screen.getByTestId("thread-send"));
@@ -569,7 +585,7 @@ describe("SpaceThreadView", () => {
 
     const taskText = screen.getByTestId("thread-task").textContent ?? "";
     expect(taskText).toContain("[Иван Сотрудник]: привет");
-    expect(taskText).toContain("[Оркестратор]: Привет! Чем помочь?");
+    expect(taskText).toContain("[Атлас]: Привет! Чем помочь?");
     expect(taskText).not.toContain("Контекст переписки в треде:");
     expect(taskText).not.toContain("user:2");
   });

@@ -240,10 +240,10 @@ describe("ClientCore & SpacesService: мультипоточность и изо
     const { clientMessageId, sent } = core.sendMessage("проверьте @coder", ["inbox/spec.pdf"], {
       spaceId: "spc_1",
       threadId: "th_1",
-      mentions: ["coder"],
+      mentions: ["agent:coder", "agent:harness", "user:3"],
     });
     expect(sent).toBe(false);
-    expect(core.dialogStateFor(streamKey).items[0]).toMatchObject({ kind: "user", id: clientMessageId, status: "failed" });
+    expect(core.dialogStateFor(streamKey).items[0]).toMatchObject({ kind: "user", id: clientMessageId, addressedAgentIds: ["coder", "harness"], status: "failed" });
 
     await until(() => core.status().connection === "online");
     await new Promise((r) => setTimeout(r, 40));
@@ -258,7 +258,7 @@ describe("ClientCore & SpacesService: мультипоточность и изо
       attachments: ["inbox/spec.pdf"],
       spaceId: "spc_1",
       threadId: "th_1",
-      mentions: ["coder"],
+      mentions: ["agent:coder", "agent:harness", "user:3"],
     });
   });
 

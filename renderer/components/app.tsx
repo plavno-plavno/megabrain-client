@@ -1199,6 +1199,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
         >
           <OrchestratorAvatar size="lg" spin={!item.final} className="mt-0.5" />
           <div className="min-w-0 flex-1 text-lg leading-relaxed">
+            <div className="mb-1 text-xs font-medium text-muted-foreground">{t("Атлас")}</div>
             <MessageActions item={item}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />

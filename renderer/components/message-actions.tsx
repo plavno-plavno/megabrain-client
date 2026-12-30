@@ -78,7 +78,7 @@ export function ReplyBar() {
         <div className="mb-2 flex items-center gap-3 rounded-xl bg-secondary px-3 py-2 text-sm">
           <CornerUpLeft size={16} />
           <div className="min-w-0 flex-1 border-s-2 border-brand ps-3">
-            <strong>{row.author?.name ?? (row.kind === "assistant" ? "Meridian" : t("Вы"))}</strong>
+            <strong>{row.kind === "assistant" && (!row.author?.id || row.author.id === "harness") ? t("Атлас") : row.author?.name ?? t("Вы")}</strong>
             <div className="truncate text-muted-foreground">{row.text}</div>
           </div>
           <button type="button" aria-label={t("Отменить ответ")} onClick={() => c.choose()}>
