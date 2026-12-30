@@ -20,6 +20,11 @@ for (const file of ["index.html", "retail.css", "retail.js", "icon.png", "cover.
 for (const file of ["manrope-cyrillic-wght-normal.woff2", "manrope-latin-wght-normal.woff2", "manrope-license.txt"])
   copyFileSync(file, join(out, demo, file));
 
+const teamDemo = join("demo", "team");
+mkdirSync(join(out, teamDemo), { recursive: true });
+for (const file of ["index.html", "cover.jpg", "meridian-team.mp4", "shipment.zip", "reconciliation.xlsx", "rules.txt"])
+  copyFileSync(join(teamDemo, file), join(out, teamDemo, file));
+
 const escape = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const history = releases

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Meridian для команды — от таможни до отгрузки</title>
+    <meta name="description" content="Как команда сверяет накладные, приёмку и платежи в Meridian. Живая запись с эмуляторами 1С, Битрикс24 и почты по MCP." />
+    <meta name="theme-color" content="#fffaf3" />
+    <meta property="og:title" content="Можно ли отгрузить 45 мониторов в Алматы?" />
+    <meta property="og:description" content="За 2 минуты 45 секунд команда находит недостачу, получает исправленную накладную и проверяет оплату." />
+    <meta property="og:type" content="video.other" />
+    <meta property="og:url" content="https://meridian.plavno.app/demo/team/" />
+    <meta property="og:image" content="https://meridian.plavno.app/demo/team/cover.jpg" />
+    <link rel="icon" href="../retail/icon.png" />
+    <link rel="stylesheet" href="../retail/retail.css" />
+    <script defer src="../retail/retail.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#player">К видео</a>
+    <header>
+      <a class="brand" href="/"><img src="../retail/icon.png" width="32" height="32" alt="" />Meridian</a>
+      <nav aria-label="На странице"><a href="#player" aria-current="location">Видео</a><a href="#files">Материалы</a></nav>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>От таможни до отгрузки</h1>
+        <p>По накладной пришло 50 мониторов, а на складе насчитали 48. Как команде исправить документы и проверить, можно ли отправить 45 штук в Алматы?</p>
+      </div>
+      <section class="show" id="player" aria-label="Демонстрация Meridian">
+        <div>
+          <div class="screen">
+            <video
+              controls
+              playsinline
+              preload="metadata"
+              width="1920"
+              height="1080"
+              poster="cover.jpg"
+              src="meridian-team.mp4"
+              aria-label="Работа команды в Meridian с накладными и платежами"
+              aria-describedby="description"
+            >
+              <a href="meridian-team.mp4">Скачать видео</a>
+            </video>
+            <button class="play" type="button" aria-label="Смотреть видео, 2 минуты 45 секунд" hidden>
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 6q0-3 3-1.5l17 10q2 1.5 0 3l-17 10Q9 29 9 26Z" /></svg>
+            </button>
+          </div>
+          <p class="failure" role="status" hidden>Видео не загрузилось. Попробуйте открыть <a href="meridian-team.mp4">файл MP4</a>.</p>
+          <div class="meta"><span>2:45 · Без озвучки</span><a href="meridian-team.mp4" download>Скачать видео ↓</a></div>
+        </div>
+        <aside aria-label="Переход по видео">
+          <h2>В этом видео</h2>
+          <ol>
+            <li><a href="meridian-team.mp4#t=0" data-at="0"><span>00:00</span>Поставка и недостача</a></li>
+            <li><a href="meridian-team.mp4#t=15" data-at="15"><span>00:15</span>Контекст и MCP</a></li>
+            <li><a href="meridian-team.mp4#t=30" data-at="30"><span>00:30</span>Сверка накладной</a></li>
+            <li><a href="meridian-team.mp4#t=60" data-at="60"><span>01:00</span>Письмо брокеру и акт</a></li>
+            <li><a href="meridian-team.mp4#t=80" data-at="80"><span>01:20</span>Приход в 1С</a></li>
+            <li><a href="meridian-team.mp4#t=87.5" data-at="87.5"><span>01:28</span>Оплаты и Битрикс24</a></li>
+            <li><a href="meridian-team.mp4#t=110" data-at="110"><span>01:50</span>Личные сообщения</a></li>
+            <li><a href="meridian-team.mp4#t=130" data-at="130"><span>02:10</span>Решение команды</a></li>
+            <li><a href="meridian-team.mp4#t=145" data-at="145"><span>02:25</span>Проверки по расписанию</a></li>
+          </ol>
+          <p id="description">Запись Meridian на учебных данных. Почта, 1С и Битрикс24 работают в эмуляторах. Паузы сокращены.</p>
+        </aside>
+      </section>
+      <section id="files">
+        <h2>Документы по поставке S-781</h2>
+        <p>Сравните две версии накладной, посмотрите акт и проверьте в таблице, как изменился долг клиента после второго платежа.</p>
+        <div class="docs">
+          <a href="shipment.zip" download><small>ZIP</small>Накладные и акт</a>
+          <a href="reconciliation.xlsx" download><small>XLSX</small>Сверка оплат и склада</a>
+          <a href="rules.txt" download><small>TXT</small>Регламент приёмки</a>
+        </div>
+      </section>
+      <section class="questions">
+        <h2>Как работала команда</h2>
+        <details>
+          <summary>Что именно показано в Meridian?</summary>
+          <p>Менеджер Марина и бухгалтер Илья работают в двух тестовых учётных записях. Они общаются в личных сообщениях и общем обсуждении поставки. Координатор читает регламент из контекста и через MCP запрашивает письма, приёмку, выписку и сделки. Все компании и суммы вымышлены.</p>
+        </details>
+        <details>
+          <summary>Кто исправил накладную и провёл приход?</summary>
+          <p>Координатор нашёл разницу в две штуки и подготовил текст письма. Марина отправила акт в учебной почте. Брокер прислал исправленную накладную на 48 штук по 180 евро. После повторной сверки сотрудник склада провёл приход на 8 640 евро в эмуляторе 1С.</p>
+        </details>
+        <details>
+          <summary>Почему команда ждала подтверждения бухгалтера?</summary>
+          <p>По правилу Р-15 нужна полная оплата по выписке. В Битрикс24 уже стоял статус «К отгрузке», хотя на счёт поступило только 1 210 000 ₽ из 1 260 000 ₽. Илья подтвердил зачисление ещё 50 000 ₽. Из 60 мониторов Марина выделила 45 клиенту, оставив 15 для магазинов.</p>
+        </details>
+        <details>
+          <summary>Что проверяется по расписанию?</summary>
+          <p>Атлас каждые пять минут проверял остаток P-1002 в отдельной учебной складской базе через MCP. При пороге 65 штук на складах было 60. За три проверки пришло одно уведомление.</p>
+        </details>
+        <details>
+          <summary>Проходили ли операции в реальных системах?</summary>
+          <p>Все письма и изменения остались внутри локальных эмуляторов. Агенту в этом сценарии разрешено только чтение. Таможенное оформление, реальные платежи и отгрузка не проводились.</p>
+        </details>
+        <p><a href="/demo/retail/">Ещё одно видео про опт и розницу · 1:30 →</a></p>
+      </section>
+    </main>
+    <footer><a href="/">← На главную Meridian</a><a href="/#builds">Скачать Meridian</a></footer>
+  </body>
+</html>

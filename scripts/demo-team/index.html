@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>Север • Учебный стенд</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font:
+        500 20px/1.44 "Ubuntu Sans",
+        sans-serif;
+      background: #eff3f8;
+      color: #1a2a42;
+      margin: 0;
+      --accent: #5045c0;
+      --tint: #ebe9ff;
+    }
+    body.onec {
+      --accent: #952e22;
+      --tint: #ffe06a;
+      background: #f8f7f1;
+    }
+    body.b24 {
+      --accent: #055e88;
+      --tint: #beecff;
+      background: #edf6fa;
+    }
+    a,
+    button {
+      font: inherit;
+      color: inherit;
+      border: none;
+      text-decoration: none;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: 0.25s ease;
+    }
+    header,
+    nav,
+    .row,
+    .foot,
+    .top {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    header {
+      height: 90px;
+      padding: 0 5%;
+      background: white;
+      justify-content: space-between;
+    }
+    nav {
+      gap: 8px;
+    }
+    nav a {
+      padding: 11px 18px;
+    }
+    a:hover,
+    nav a.on {
+      color: var(--accent);
+      background: var(--tint);
+    }
+    header strong {
+      font-size: 30px;
+      letter-spacing: 3px;
+    }
+    header small {
+      color: #656e83;
+      font-size: 17px;
+    }
+    main {
+      margin: 32px auto;
+      width: min(1170px, 94vw);
+    }
+    h1 {
+      font-size: 40px;
+      margin: 0 0 18px;
+      letter-spacing: -1px;
+    }
+    h2 {
+      font-size: 30px;
+      margin: 0 0 10px;
+      line-height: 1.25;
+    }
+    p {
+      margin: 6px 0;
+    }
+    .sheet {
+      border-radius: 21px;
+      overflow: hidden;
+      background: white;
+      box-shadow: 0 6px 20px #102b4d0a;
+    }
+    .top {
+      background: var(--tint);
+      color: var(--accent);
+      justify-content: space-between;
+      padding: 20px 32px;
+      font-size: 22px;
+    }
+    .pad {
+      padding: 24px 32px 30px;
+    }
+    .item {
+      padding: 18px 0;
+      border-bottom: 1px solid #dfe5f1;
+      display: grid;
+      gap: 18px;
+      grid-template-columns: 325px 1fr;
+      font-size: 23px;
+      align-items: center;
+    }
+    .item strong {
+      color: var(--accent);
+      font-size: 21px;
+    }
+    .foot {
+      justify-content: space-between;
+      margin-top: 24px;
+    }
+    .foot p,
+    .sub {
+      font-size: 18px;
+      color: #5f6e85;
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      padding: 14px 24px;
+    }
+    button:hover {
+      filter: brightness(1.18);
+      transform: translateY(-2px);
+    }
+    button:active {
+      transform: scale(0.98);
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      font-size: 23px;
+    }
+    td,
+    th {
+      text-align: left;
+      padding: 18px 14px;
+      border-bottom: 1px solid #e3e5ed;
+    }
+    th {
+      font-size: 18px;
+      color: #5f6e85;
+      font-weight: 500;
+    }
+    td:last-child,
+    th:last-child {
+      text-align: right;
+    }
+    td:nth-child(1) {
+      color: var(--accent);
+      font-weight: 650;
+    }
+    tr.sel {
+      background: #f3f6fc;
+    }
+    .amt {
+      font-size: 38px;
+      font-weight: 680;
+    }
+    .cols {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin: 16px 0 22px;
+    }
+    .cols div {
+      background: #f6f7f9;
+      border-radius: 16px;
+      padding: 16px 22px;
+    }
+    .cols span {
+      display: block;
+      color: #607089;
+    }
+    .ok {
+      color: #047358;
+    }
+    .warn {
+      color: #b5461e;
+    }
+    .paper {
+      padding: 24px;
+      background: #f3f6ff;
+      border-radius: 14px;
+      font-size: 23px;
+      margin: 14px 0;
+    }
+    .pill {
+      border: 1px solid #dee1fa;
+      display: inline-block;
+      border-radius: 10px;
+      padding: 8px 14px;
+      color: var(--accent);
+      font-weight: 620;
+    }
+    strong {
+      font-weight: 650;
+    }
+    .link {
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .log td {
+      padding: 9px 16px;
+    }
+    .go {
+      animation: up 0.35s ease-out;
+    }
+    @keyframes up {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+    }
+    @media (max-width: 900px) {
+      .row,
+      header,
+      nav,
+      .foot {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      header {
+        height: auto;
+        padding: 10px;
+      }
+      .cols,
+      .item {
+        grid-template-columns: 1fr;
+      }
+      table {
+        font-size: 16px;
+      }
+      .pad {
+        padding: 14px;
+        overflow: auto;
+      }
+      main {
+        margin-top: 16px;
+      }
+      nav a {
+        padding: 8px;
+      }
+      .top {
+        padding: 15px;
+      }
+      h1 {
+        font-size: 31px;
+      }
+    }
+  </style>
+  <header>
+    <strong>СЕВЕР</strong>
+    <nav><a href="/mail">Почта</a><a href="/onec">1С · Склад</a><a href="/b24">Битрикс24</a><a href="/trace">Журнал MCP</a></nav>
+    <small>Учебные эмуляторы</small>
+  </header>
+  <main></main>
+  <script>
+    const main = document.querySelector("main"),
+      tab = location.pathname.slice(1) || "mail",
+      n = (v) => v.toLocaleString("ru-RU"),
+      button = (id, title) => '<button id="' + id + '">' + title + "</button>";
+    document.body.className = tab;
+    document.querySelector('[href="/' + tab + '"]').className = "on";
+    const topbar = (left, right) => '<section class="sheet"><div class="top"><b>' + left + "</b>" + right + '</div><div class="pad">';
+    const foot = (text, action) => '<div class="foot"><p>' + text + "</p>" + action + "</div></div></section>";
+    const stat = (a, b, c = "") => "<div><span>" + a + '</span><b class="amt ' + c + '">' + b + "</b></div>";
+    const safe = (str) => String(str).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    async function load(compose = false) {
+      const { state: s, draft, mail, accounting: d, crm, log } = await (await fetch("/data")).json();
+      let html = "";
+      if (tab === "mail") {
+        let msg = mail.inbox[0];
+        html = "<h1>Почта отдела импорта</h1>";
+        if (compose || (s.requested && !s.corrected)) {
+          html +=
+            topbar(compose ? "Новое письмо" : "Отправленные", "Кому  ·  Брокер «Восток»") +
+            '<h2>S-781 · Акт расхождений</h2><div class="paper">' +
+            safe(draft) +
+            '</div><div class="pill">Акт А-17.txt &nbsp; · &nbsp; 2 шт.</div>';
+          html += compose
+            ? foot("Письмо останется внутри эмулятора", button("send", "Отправить с актом"))
+            : foot("Доставлено в учебный ящик брокера", button("correction", "Получить ответ брокера"));
+        } else {
+          html +=
+            topbar("Входящие   /   " + msg.from, "2 вложения") +
+            "<h2>" +
+            msg.subject +
+            "</h2>" +
+            msg.attachments
+              .map((f) => '<div class="item"><strong>' + f.file + "</strong><div>" + f.text.replaceAll("9 000", "9 000").replaceAll("8 640", "8 640") + "</div></div>")
+              .join("");
+          html += s.corrected
+            ? foot("В цепочке 3 письма · акт А-17 отправлен", '<a class="link" href="/onec">Перейти к приёмке →</a>')
+            : foot("Приёмка S-781   /   Импорт", button("compose", "Ответить брокеру"));
+        }
+      } else if (tab === "onec" && location.hash !== "#bank") {
+        html = "<h1>1С · Приёмка товаров</h1>" + topbar("Заказ поставщику   /   S-781", "Складская сеть · P-1002") + "<h2>Монитор Lumen 27</h2>";
+        html += '<div class="cols">' + stat("Заказано", "50 шт.") + stat("Принято", "48 шт.", "warn") + stat("Остаток в учёте", d.stock + " шт.", s.posted ? "ok" : "") + "</div>";
+        html += '<div class="item"><strong>Основание</strong>' + (s.corrected ? "N-781-2  ·  48 × 180 EUR  =  8 640 EUR" : "N-781  ·  50 × 180 EUR  =  9 000 EUR") + "</div>";
+        html += '<div class="item"><strong>Приход</strong><b class="' + (s.posted ? "ok" : "warn") + '">' + d.receipt + "</b></div>";
+        html += foot(
+          s.posted ? "Проведено · было 12, поступило 48" : "До приёмки на остатке 12 штук",
+          s.posted
+            ? '<a class="link" href="/onec#bank">Банковская выписка →</a>'
+            : s.corrected
+              ? button("post", "Провести приход 48 шт.")
+              : '<a class="link" href="/mail">Ожидает сверки документов</a>',
+        );
+      } else if (tab === "onec") {
+        html =
+          "<h1>1С · Выписка по счёту</h1>" +
+          topbar("Входящие платежи", "Рубли") +
+          "<table><tr><th>Документ</th><th>Счёт</th><th>Плательщик</th><th>Поступило</th></tr>" +
+          d.bankRUB
+            .map(
+              (r, i) =>
+                '<tr class="' +
+                (i === 3 ? "sel" : "") +
+                '"><td>ПП № ' +
+                (704 + i) +
+                "</td><td>" +
+                r.invoice +
+                "</td><td>" +
+                crm.find((x) => x.invoice === r.invoice).client.split(" ·")[0] +
+                "</td><td>" +
+                n(r.amount) +
+                " ₽</td></tr>",
+            )
+            .join("") +
+          "</table>" +
+          foot("Выписка  ·  " + d.bankRUB.length + " платежа", !s.paid && s.posted ? button("payment", "Загрузить новые поступления") : '<a href="/onec" class="link">Склад →</a>');
+      } else if (tab === "b24") {
+        html =
+          "<h1>Битрикс24 · Сделки отдела продаж</h1>" +
+          topbar("Оптовые продажи", "3 сделки") +
+          "<table><tr><th>Счёт</th><th>Покупатель</th><th>Стадия</th><th>Сумма сделки</th></tr>" +
+          crm
+            .map((v, i) => '<tr class="' + (!i ? "sel" : "") + '"><td>' + v.invoice + "</td><td>" + v.client + "</td><td>" + v.stage + "</td><td>" + n(v.totalRUB) + " ₽</td></tr>")
+            .join("") +
+          '</table><div class="paper"><strong>B-481 &nbsp; / &nbsp; Арман</strong> &nbsp; · &nbsp; Монитор Lumen 27 &nbsp; · &nbsp; 45 шт. × 28 000 ₽</div>' +
+          foot("Источник статуса сделки · отдел продаж", '<a href="/onec#bank" class="link">Проверить выписку →</a>');
+      } else {
+        const tools = { read_onec: "1С · Приёмка и платежи", read_mail: "Почта · Переписка и вложения", read_deals: "Битрикс24 · Сделки" };
+        html =
+          "<h1>Журнал вызовов MCP</h1>" +
+          topbar("Meridian · Координатор", "Чтение") +
+          '<table class="log">' +
+          log
+            .filter((x) => x.action in tools)
+            .slice(-7)
+            .reverse()
+            .map(
+              (x) =>
+                "<tr><td>" +
+                new Date(x.time).toLocaleTimeString("ru-RU", { timeZone: "Europe/Minsk" }) +
+                "</td><td>" +
+                tools[x.action] +
+                "</td><td>" +
+                x.action +
+                '</td><td class="ok">Получено</td></tr>',
+            )
+            .join("") +
+          "</table></div></section>";
+      }
+      main.innerHTML = '<div class="go">' + html + "</div>";
+      for (const b of main.querySelectorAll("button"))
+        b.onclick = async () => {
+          if (b.id === "compose") return load(true);
+          const resp = await fetch("/" + b.id, { method: "POST", headers: { "x-sever": "local" } });
+          if (resp.ok) load();
+          else b.textContent = "Обновите данные";
+        };
+    }
+    window.onhashchange = () => load();
+    load();
+  </script>
+</html>
