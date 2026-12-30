@@ -34,6 +34,7 @@
     ]
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@eslint/js": "^10.0.1",
     "@megabrain/contracts": "https://github.com/plavno-plavno/megabrain-core/releases/download/contracts-v0.1.0/megabrain-contracts-0.1.0.tgz",
     "@playwright/test": "~1.65.2",
