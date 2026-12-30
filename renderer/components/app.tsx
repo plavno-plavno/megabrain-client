@@ -38,7 +38,7 @@ import { useI18n, useT } from "@/lib/i18n";
 import { MaskedHeading } from "@/components/ui/rolling-text";
 import { Noli } from "@/components/ui/noli";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
-import { VideoWordmark } from "@/components/ui/wordmark";
+import { ClientVersion, VideoWordmark } from "@/components/ui/wordmark";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
@@ -751,7 +751,8 @@ export function App() {
     return (
       <>
         <Login status={s.status} leaving={leaving} />
-        <div className="absolute end-4 top-4">
+        <div className="absolute end-4 top-4 flex items-center gap-2">
+          <ClientVersion />
           <ThemeButton light={light} toggle={() => setLight(!light)} compact />
         </div>
       </>
@@ -781,6 +782,7 @@ export function App() {
       >
         <div className={cn("flex shrink-0 items-center gap-2 px-3 pb-3 pt-4", compact && "flex-col")}>
           {compact ? <SpringLogo compact className="h-7 w-7" /> : <VideoWordmark compact />}
+          <ClientVersion compact={compact} />
           <button
             type="button"
             data-testid="sidebar-toggle"

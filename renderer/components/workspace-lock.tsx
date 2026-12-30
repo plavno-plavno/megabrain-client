@@ -6,7 +6,7 @@ import type { LockView } from "../../src/shared/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useLightTheme } from "@/lib/appearance";
-import { VideoWordmark } from "./ui/wordmark";
+import { ClientVersion, VideoWordmark } from "./ui/wordmark";
 
 const LockContext = createContext<{ configured: boolean; setup: () => void } | null>(null);
 
@@ -189,8 +189,9 @@ function LockScreen({ state, cancel }: { state: LockView; cancel: () => void }) 
 
   return (
     <main className="noli-lock flex h-screen flex-col overflow-y-auto bg-background px-8 py-6 text-foreground" data-testid={setup ? "lock-setup" : "lock-screen"}>
-      <div className="flex">
+      <div className="flex items-center gap-2">
         <VideoWordmark compact />
+        <ClientVersion />
       </div>
       <div className="mx-auto my-auto flex w-full max-w-[58rem] flex-col items-center justify-around gap-8 py-8 md:flex-row lg:gap-14">
         <PetNoli />

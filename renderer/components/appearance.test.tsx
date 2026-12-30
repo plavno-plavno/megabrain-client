@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyDialog } from "../../src/shared/dialog";
 import type { MegabrainApi, UiSnapshot } from "@/lib/api";
+import clientPackage from "../../package.json";
 import { App } from "./app";
 import { ApprovalScreen } from "./approval";
 
@@ -67,6 +68,23 @@ afterEach(() => {
 });
 
 describe("Оформление рабочего пространства", () => {
+  it("показывает версию запущенной сборки до входа и в обоих режимах боковой панели", async () => {
+    const version = "v" + clientPackage.version;
+    setup(false);
+    expect((await screen.findByTestId("client-version")).textContent).toBe(version);
+    cleanup();
+    setup();
+    const sidebar = await screen.findByTestId("sidebar");
+    for (const compact of ["false", "true"]) {
+      expect(sidebar.getAttribute("data-compact")).toBe(compact);
+      const badge = screen.getByTestId("client-version");
+      expect(sidebar.contains(badge)).toBe(true);
+      expect(badge.textContent).toBe(version);
+      expect(badge.dir).toBe("ltr");
+      fireEvent.click(screen.getByTestId("sidebar-toggle"));
+    }
+  });
+
   it("сохраняет видимость чата, черновик и открытый файл при смене темы и сворачивании меню", async () => {
     setup();
     const input = (await screen.findByTestId("input")) as HTMLTextAreaElement;

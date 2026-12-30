@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import clientPackage from "../../../package.json";
 import { cn } from "@/lib/utils";
 import { useManagedBrandVideo } from "./spring-logo";
 
@@ -91,5 +92,22 @@ export function VideoWordmark({ compact = false }: { compact?: boolean }) {
         </span>
       </span>
     </Tag>
+  );
+}
+
+// Use the version built into this renderer. A signed update can run on an older Electron installer.
+export function ClientVersion({ compact = false }: { compact?: boolean }) {
+  return (
+    <span
+      data-testid="client-version"
+      dir="ltr"
+      title={`Meridian v${clientPackage.version}`}
+      className={cn(
+        "shrink-0 select-text whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground",
+        compact && "bg-transparent px-0 text-[11px]",
+      )}
+    >
+      v{clientPackage.version}
+    </span>
   );
 }
