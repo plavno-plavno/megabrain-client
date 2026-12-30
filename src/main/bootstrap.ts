@@ -30,15 +30,6 @@ if (!testing && !app.requestSingleInstanceLock()) {
             console.warn("Could not commit Meridian update");
             return;
           }
-          const check = async () => {
-            try {
-              await updates.check();
-            } catch {
-              console.warn("Meridian update unavailable");
-            }
-            setTimeout(check, 4 * 60 * 60 * 1000).unref();
-          };
-          void check();
         });
       });
     } catch {

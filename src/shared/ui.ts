@@ -30,7 +30,10 @@ export interface AppStatus {
   readonly policy: { readonly allowRoots: boolean; readonly canCreateSpace?: boolean } | null;
 }
 
+export type ClientUpdate = { version: string; phase: "downloading" | "ready" | "retry" };
+
 export type UiEvent =
+  | { readonly kind: "client.update"; readonly update: ClientUpdate }
   | { readonly kind: "status"; readonly status: AppStatus }
   | { readonly kind: "dialog"; readonly event: DialogEvent; readonly streamKey?: string }
   | { readonly kind: "dialog.reset"; readonly streamKey?: string }

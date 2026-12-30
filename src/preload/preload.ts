@@ -76,6 +76,8 @@ const api = {
   login: () => invoke("session.login"),
   logout: () => invoke("session.logout"),
   getState: () => invoke("state.get"),
+  getClientUpdate: () => invoke("update.get"),
+  restartForUpdate: (version: string) => invoke("update.restart", version),
   sendMessage: (text: string, attachments?: string[], space?: { spaceId?: string; threadId?: string; mentions?: string[] }) =>
     invoke("dialog.send", { text, ...(attachments?.length ? { attachments } : {}), ...(space?.spaceId ? { spaceId: space.spaceId } : {}), ...(space?.threadId ? { threadId: space.threadId } : {}), ...(space?.mentions?.length ? { mentions: space.mentions } : {}) }),
   listSpace: (prefix?: "inbox/" | "docs/" | "artifacts/", spaceId?: string) =>

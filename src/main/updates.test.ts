@@ -92,3 +92,24 @@ describe("signed application updates", () => {
     expect(launch().version).toBe("0.1.10");
   });
 });
+
+it("announces only a signed new manifest and allows restart only with verified local bytes", async () => {
+  const app = launch();
+  const onRelease = vi.fn();
+  serve({ ...manifest(), signature: "" });
+  await expect(app.check(onRelease)).rejects.toThrow("Untrusted");
+  expect(onRelease).not.toHaveBeenCalled();
+  serve(manifest(), "truncated");
+  await expect(app.check(onRelease)).rejects.toThrow("Invalid");
+  expect(onRelease).toHaveBeenCalledWith("0.1.10");
+  expect(app.staged("0.1.10")).toBe(false);
+  serve();
+  await expect(app.check(onRelease)).resolves.toBe("0.1.10");
+  expect(app.staged("0.1.10")).toBe(true);
+  expect(app.staged("0.1.11")).toBe(false);
+  const req = serve();
+  await expect(app.check(onRelease)).resolves.toBe("0.1.10");
+  expect(req).toHaveBeenCalledTimes(1);
+  writeFileSync(join(profile, "updates-v1", runtime, "0.1.10.asar"), body.toUpperCase());
+  expect(app.staged("0.1.10")).toBe(false);
+});

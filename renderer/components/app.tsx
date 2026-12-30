@@ -40,7 +40,6 @@ import { Noli } from "@/components/ui/noli";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
 import { VideoWordmark } from "@/components/ui/wordmark";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
-import { RecurringTasks } from "./recurring-tasks";
 import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine, type FeedEntry } from "@/components/tool-activity";
@@ -49,6 +48,7 @@ import { VirtualSpacer } from "@/components/virtual-spacer";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
 
+const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
 const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
 const LazySpaceWorkspace = lazy(() => import("@/components/space-workspace").then((m) => ({ default: m.SpaceWorkspace })));
@@ -106,6 +106,7 @@ function reduce(s: State, a: Action): State {
       return { ...s, status: a.s.status, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
     case "status":
       return { ...s, status: a.status };
+    case "client.update":
     case "dialog":
       return s;
     case "dialog.reset":
@@ -990,7 +991,7 @@ export function App() {
             />
           ) : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
-          {screen === "tasks" ? <RecurringTasks /> : null}
+          {screen === "tasks" ? <Suspense fallback={null}><LazyJobs /></Suspense> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <Settings /> : null}
           {typeof screen === "object" ? (

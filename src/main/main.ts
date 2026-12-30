@@ -3,6 +3,8 @@ import { request as httpsRequest } from "node:https";
 import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { watchReleases } from "./release-monitor.js";
+import { releaseDownloader } from "./updates.js";
 import { AppLock } from "./app-lock.js";
 import { app, powerMonitor, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell, type WebContents } from "electron";
 import { APPROVAL_INVOKE, MAIN_INVOKE, UI_EVENT_CHANNEL, validateInvoke, type ApprovalChannel, type MainChannel } from "../shared/ipc.js";
@@ -40,6 +42,9 @@ import { createSecureWindow, openExternalSafe } from "./window.js";
 // (log: xdg-desktop-portal-gnome killed, "Request cancelled by user"), preventing file attachment.
 if (process.platform === "linux") app.commandLine.appendSwitch("xdg-portal-required-version", "999");
 
+declare const UPDATE_PUBLIC_KEY: string;
+let releases: ReturnType<typeof watchReleases> | undefined;
+let restarting = false;
 const E2E = process.env.MB_E2E === "1";
 if (!app.isPackaged && !E2E && process.platform === "linux") {
   // A driver warning alone does not tell us whether Chromium fell back to software.
@@ -76,6 +81,38 @@ let approvalWindow: BrowserWindow | undefined;
 
 let restoring = true;
 const notifications = new Set<Notification>();
+function notifyDesktop(title: string, body: string, onClick?: () => void) {
+  if (appLock.locked || !Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  notifications.add(n);
+  n.on("close", () => notifications.delete(n));
+  n.on("failed", () => notifications.delete(n));
+  n.on("click", () => {
+    if (appLock.locked) return;
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.show();
+    mainWindow?.focus();
+    onClick?.();
+  });
+  n.show();
+}
+
+function startReleaseMonitor() {
+  if (releases || !app.isPackaged || E2E || !UPDATE_PUBLIC_KEY) return;
+  try {
+    // app.getVersion() reports the base installer, which can be older than the running ASAR.
+    const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const downloader = releaseDownloader(profile, version, process.versions.electron, UPDATE_PUBLIC_KEY);
+    releases = watchReleases(downloader, (update) => {
+      emit({ kind: "client.update", update });
+      if (update.phase === "ready" && !mainWindow?.isFocused()) {
+        notifyDesktop(tr("Обновление Meridian0"), tr("Версия {version} готова к установке", { version: update.version }));
+      }
+    });
+  } catch {
+    console.warn("Meridian update storage unavailable");
+  }
+}
 const appLock = new AppLock(profile, (state) => {
   pagePreview.setLocked(state.locked);
   if (state.locked) {
@@ -384,21 +421,7 @@ const core: ClientCore = new ClientCore({
   session,
   cursorFor: (a) => fileCursorStore(join(profile, `cursor-${Buffer.from(`${a.tenant}:${a.userId}`).toString("base64url")}`)),
   platform: {
-    notify: (title, body, onClick) => {
-      if (appLock.locked || !Notification.isSupported()) return;
-      const n = new Notification({ title, body });
-      notifications.add(n);
-      n.on("close", () => notifications.delete(n));
-      n.on("failed", () => notifications.delete(n));
-      n.on("click", () => {
-        if (appLock.locked) return;
-        if (mainWindow?.isMinimized()) mainWindow.restore();
-        mainWindow?.show();
-        mainWindow?.focus();
-        onClick?.();
-      });
-      n.show();
-    },
+    notify: notifyDesktop,
     setBadgeCount: (count) => {
       try {
         app.setBadgeCount(count);
@@ -465,6 +488,29 @@ handle("session.logout", async () => {
   return { ok: true };
 });
 handle("state.get", () => snapshot());
+handle("update.get", () => releases?.current());
+handle("update.restart", async (args) => {
+  const version = first<string>(args);
+  const window = mainWindow;
+  if (!window || restarting || !releases?.canRestart(version)) return false;
+  restarting = true;
+  try {
+    const { response } = await dialog.showMessageBox(window, {
+      type: "question",
+      message: tr("Установить Meridian0 {version}?", { version }),
+      detail: tr("Сохраните изменения перед перезапуском приложения."),
+      buttons: [tr("Перезапустить"), tr("Позже")],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (response !== 0 || appLock.locked || window.isDestroyed() || !releases.canRestart(version)) return false;
+    app.relaunch();
+    app.quit();
+    return true;
+  } finally {
+    if (!cursorsFlushedForQuit) restarting = false;
+  }
+});
 handle("dialog.send", (a) => {
   const m = first<{ text: string; attachments?: string[]; spaceId?: string; threadId?: string; mentions?: string[] }>(a);
   return core.sendMessage(
@@ -1023,6 +1069,7 @@ function openMain(): void {
     url: `${APP_SCHEME}://${APP_HOST}/`,
     forwardConsole: !app.isPackaged && !E2E,
   });
+  mainWindow.webContents.once("did-finish-load", () => setImmediate(startReleaseMonitor));
   mainWindow.on("focus", () => {
     core.setWindowFocused(true);
     if (session.token) refreshLanguage();
@@ -1052,6 +1099,7 @@ void app.whenReady().then(async () => {
     contents.on("before-mouse-event", activity);
   });
   setInterval(() => appLock.check(), 1000).unref();
+  powerMonitor.on("resume", () => void releases?.check());
   powerMonitor.on("suspend", () => appLock.lock());
   powerMonitor.on("lock-screen", () => appLock.lock());
   executor.start();
@@ -1073,6 +1121,7 @@ app.on("before-quit", (e) => {
   if (cursorsFlushedForQuit) return;
   e.preventDefault();
   cursorsFlushedForQuit = true;
+  releases?.stop();
   void core
     .flushCursors(2_000)
     .catch(() => undefined)

@@ -41,7 +41,7 @@ afterEach(() => {
 it("показывает приглашения по очереди, приостанавливает таймер и открывает нужный Space", () => {
   render(view([invite(2), invite(1, Date.now() - 500)]));
   expect(screen.getAllByTestId("notice-toast")).toHaveLength(1);
-  expect(pop().querySelector("img")?.getAttribute("src")).toBe("/media/noli-wave.webp");
+  expect(pop().querySelector(".notice-portrait")?.getAttribute("data-pose")).toBe("invitation");
   expect(pop().textContent).toContain("Дмитрий приглашает вас в «Команда 1»");
   act(() => vi.advanceTimersByTime(2000));
   fireEvent.mouseEnter(pop());
@@ -106,7 +106,7 @@ it("сворачивает всплеск сообщений, учитывает
     emit({ kind: "thread.activity", event, announce: true });
     emit({ kind: "thread.activity", event: { ...event, messageId: "two", preview: "Проверишь?" }, announce: true });
   });
-  expect(pop().querySelector("img")?.getAttribute("src")).toBe("/media/noli-search.webp");
+  expect(pop().querySelector(".notice-portrait")?.getAttribute("data-pose")).toBe("message");
   expect(pop().textContent).toContain("Вас упомянули");
   expect(pop().textContent).toContain("Проверишь?");
   fireEvent.click(within(pop()).getByText("Посмотреть"));
@@ -125,5 +125,49 @@ it("ограничивает число всплывающих карточек,
 it("Нолик отмечает готовый результат", () => {
   render(view([]));
   act(() => emit({ kind: "dialog", event: { type: "notification", cursor: "1-0", notificationId: "n-1", title: "Отчёт готов", body: "Сводка за неделю" } }));
-  expect(pop().querySelector("img")?.getAttribute("src")).toBe("/media/emoji-party.webp");
+  expect(pop().querySelector(".notice-portrait")?.getAttribute("data-pose")).toBe("result");
+});
+
+it("показывает выпуск сразу даже при полной очереди и предлагает обновить только после проверки", () => {
+  const restart = vi.fn().mockResolvedValue(true);
+  client.megabrain!.restartForUpdate = restart;
+  const spaces = Array.from({ length: 12 }, (_, i) => invite(i + 1));
+  const { rerender } = render(view(spaces));
+  const release = (phase: "ready" | "retry" | "downloading", version = "0.1.10") => act(() => emit({ kind: "client.update", update: { version, phase } }));
+  release("downloading");
+  expect(pop().textContent).toContain("Загружаем версию 0.1.10");
+  expect(pop().querySelector(".notice-portrait")?.getAttribute("data-pose")).toBe("update");
+  expect(screen.queryByText("Обновить клиент")).toBeNull();
+  release("retry");
+  expect(pop().textContent).toContain("Повторим автоматически");
+  fireEvent.click(within(pop()).getByLabelText("Закрыть"));
+  release("downloading");
+  expect(pop().textContent).toContain("Дмитрий");
+  release("ready");
+  expect(pop().textContent).toContain("Версия 0.1.10 готова к установке");
+  rerender(view([...spaces]));
+  act(() => emit({ kind: "space.revoked", spaceId: "spc_5", reason: "member_removed" }));
+  fireEvent.click(within(pop()).getByText("Обновить клиент"));
+  expect(restart).toHaveBeenCalledWith("0.1.10");
+  expect(open).not.toHaveBeenCalled();
+  release("ready");
+  expect(pop().textContent).toContain("Дмитрий");
+  release("ready", "0.1.11");
+  act(() => vi.advanceTimersByTime(7100));
+  bell();
+  expect(screen.getByTestId("notice-inbox").textContent).not.toContain("0.1.10");
+  fireEvent.click(within(screen.getByTestId("notice-inbox")).getByText("Обновить клиент"));
+  expect(restart).toHaveBeenLastCalledWith("0.1.11");
+});
+
+it("восстанавливает релиз после входа и игнорирует устаревший снимок после живого события", async () => {
+  client.megabrain!.getClientUpdate = vi.fn().mockResolvedValue({ version: "1.0.0", phase: "ready" });
+  const { unmount } = render(view([]));
+  await act(async () => {});
+  expect(pop().textContent).toContain("Версия 1.0.0");
+  unmount();
+  render(view([]));
+  act(() => emit({ kind: "client.update", update: { version: "1.0.1", phase: "ready" } }));
+  await act(async () => {});
+  expect(pop().textContent).toContain("Версия 1.0.1");
 });

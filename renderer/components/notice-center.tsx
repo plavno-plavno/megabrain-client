@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Bell, CheckCheck, X } from "lucide-react";
+import { ArrowUpRight, Bell, CheckCheck, RefreshCw, X } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { api, type SpaceSummary } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -9,10 +9,24 @@ import { cn } from "@/lib/utils";
 import { usePagePreviewOccluded } from "./page-preview-occlusion";
 
 const lifetime = 7000;
-const portraits = { invitation: "noli-wave", message: "noli-search", result: "emoji-party" };
 
 function Copy({ item }: { item: Item }) {
   const { t } = useI18n();
+  if (item.kind === "update") {
+    const { version, phase } = item;
+    return (
+      <span className="block min-w-0 flex-1 text-start">
+        <span className="block text-xs font-medium text-muted-foreground">{t("Обновление Meridian0")}</span>
+        <span className="mt-1 block text-sm font-semibold leading-5">
+          {phase === "ready"
+            ? t("Версия {version} готова к установке", { version })
+            : phase === "downloading"
+              ? t("Загружаем версию {version}…", { version })
+              : t("Не удалось загрузить {version}. Повторим автоматически.", { version })}
+        </span>
+      </span>
+    );
+  }
   const heading = item.kind === "invitation" ? t("Приглашение в пространство") : item.kind === "result" ? item.title : item.mentioned ? t("Вас упомянули") : t("Новое сообщение");
   const body =
     item.kind === "invitation"
@@ -83,22 +97,30 @@ function Pop({ item, more, onRead, onExpire, onView, onList }: { item: Item; mor
       }}
     >
       <div className="notice-portrait" data-pose={item.kind} aria-hidden="true">
-        <span className="block size-20 overflow-hidden">
-          <img src={`/media/${portraits[item.kind]}.webp`} alt="" draggable={false} />
-        </span>
+        <span className="notice-noli" />
       </div>
       <div className="min-w-0 flex-1">
         <div role="status" aria-atomic="true" className="pe-5">
           <Copy item={item} />
         </div>
-        <div className="mt-3 flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={onView}
-            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-85"
-          >
-            {t("Посмотреть")} <ArrowUpRight size={14} aria-hidden />
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5 empty:hidden mt-3">
+          {(item.kind !== "update" || item.phase === "ready") && (
+            <button
+              type="button"
+              onClick={onView}
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-85"
+            >
+              {item.kind === "update" ? (
+                <>
+                  {t("Обновить клиент")} <RefreshCw size={14} aria-hidden />
+                </>
+              ) : (
+                <>
+                  {t("Посмотреть")} <ArrowUpRight size={14} aria-hidden />
+                </>
+              )}
+            </button>
+          )}
           {more > 0 && (
             <button
               type="button"
@@ -135,7 +157,7 @@ export function NoticeCenter({
   account: string;
   userId: string;
   spaces?: SpaceSummary[];
-  onOpen: (item: Item) => void;
+  onOpen: (item: Exclude<Item, { kind: "update" }>) => void;
 }) {
   const { t, locale } = useI18n();
   const [items, dispatch] = useReducer(noticeQueue, []);
@@ -165,34 +187,49 @@ export function NoticeCenter({
     }
   }, [synced, spaces, items, storageKey]);
 
-  useEffect(
-    () =>
-      api()?.onEvent((e) => {
-        if (e.kind === "space.revoked" && e.reason !== "role_changed") dispatch({ type: "revoke", spaceId: e.spaceId });
-        if (e.kind === "thread.activity" && e.announce) {
-          const m = e.event;
-          dispatch({
-            type: "add",
-            at: Date.now(),
-            notice: {
-              kind: "message",
-              id: JSON.stringify([m.spaceId, m.threadId, m.messageId]),
-              spaceId: m.spaceId,
-              threadId: m.threadId,
-              messageId: m.messageId,
-              author: m.author.name,
-              preview: m.preview,
-              mentioned: m.mentionedUserIds.includes(userId),
-            },
-          });
-        }
-        if (e.kind === "dialog" && !e.streamKey && e.event.type === "notification") {
-          const n = e.event;
-          dispatch({ type: "add", at: Date.now(), notice: { kind: "result", id: "result/" + n.notificationId, title: n.title, body: n.body } });
-        }
-      }),
-    [userId],
-  );
+  useEffect(() => {
+    const client = api();
+    if (!client) return;
+    let acceptSnapshot = true;
+    const off = client.onEvent((e) => {
+      if (e.kind === "client.update") {
+        acceptSnapshot = false;
+        dispatch({ type: "update", update: e.update, at: Date.now() });
+      }
+      if (e.kind === "space.revoked" && e.reason !== "role_changed") dispatch({ type: "revoke", spaceId: e.spaceId });
+      if (e.kind === "thread.activity" && e.announce) {
+        const m = e.event;
+        dispatch({
+          type: "add",
+          at: Date.now(),
+          notice: {
+            kind: "message",
+            id: JSON.stringify([m.spaceId, m.threadId, m.messageId]),
+            spaceId: m.spaceId,
+            threadId: m.threadId,
+            messageId: m.messageId,
+            author: m.author.name,
+            preview: m.preview,
+            mentioned: m.mentionedUserIds.includes(userId),
+          },
+        });
+      }
+      if (e.kind === "dialog" && !e.streamKey && e.event.type === "notification") {
+        const n = e.event;
+        dispatch({ type: "add", at: Date.now(), notice: { kind: "result", id: "result/" + n.notificationId, title: n.title, body: n.body } });
+      }
+    });
+    void client
+      .getClientUpdate?.()
+      .then((update) => {
+        if (acceptSnapshot && update?.version) dispatch({ type: "update", update, at: Date.now() });
+      })
+      .catch(() => {});
+    return () => {
+      acceptSnapshot = false;
+      off();
+    };
+  }, [userId]);
 
   useEffect(() => {
     if (!open) return;
@@ -214,11 +251,16 @@ export function NoticeCenter({
   }, [open]);
 
   const unread = items.filter((i) => i.state !== "read").length;
-  const current = items.find((i) => i.state === "queued");
+  const current = items.find((i) => i.kind === "update" && i.state === "queued") ?? items.find((i) => i.state === "queued");
   const visit = (item: Item) => {
     dispatch({ type: "read", id: item.id });
     setOpen(false);
-    onOpen(item);
+    if (item.kind === "update") {
+      if (item.phase === "ready")
+        void api()
+          ?.restartForUpdate(item.version)
+          .catch(() => {});
+    } else onOpen(item);
   };
   return (
     <>
@@ -274,9 +316,13 @@ export function NoticeCenter({
               <button key={item.id} type="button" onClick={() => visit(item)} className="flex w-full items-start gap-3 border-t border-border/60 px-5 py-3.5 hover:bg-muted">
                 <span className={cn("mt-1 size-2 shrink-0 rounded-full", item.state !== "read" && "bg-primary")} />
                 <Copy item={item} />
-                <time className="text-xs tabular-nums text-muted-foreground" title={new Date(item.at).toLocaleString(locale)}>
-                  {new Date(item.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
-                </time>
+                {item.kind === "update" && item.phase === "ready" ? (
+                  <span className="text-xs font-semibold text-primary">{t("Обновить клиент")}</span>
+                ) : (
+                  <time className="text-xs tabular-nums text-muted-foreground" title={new Date(item.at).toLocaleString(locale)}>
+                    {new Date(item.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
+                  </time>
+                )}
               </button>
             ))}
           </div>
@@ -284,7 +330,7 @@ export function NoticeCenter({
       )}
       {!occluded && !open && current && (
         <Pop
-          key={current.id}
+          key={current.kind === "update" ? current.id + current.phase : current.id}
           item={current}
           more={unread - 1}
           onList={() => setOpen(true)}

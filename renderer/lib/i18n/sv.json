@@ -924,5 +924,13 @@
   "Посмотреть": "Visa",
   "Приглашение в пространство": "Inbjudan till arbetsyta",
   "Прочитать все": "Markera alla som lästa",
-  "Каналы уведомлений": "Aviseringskanaler"
+  "Каналы уведомлений": "Aviseringskanaler",
+  "Обновление Meridian0": "Meridian0-uppdatering",
+  "Версия {version} готова к установке": "Version {version} är klar att installeras",
+  "Загружаем версию {version}…": "Hämtar version {version}…",
+  "Не удалось загрузить {version}. Повторим автоматически.": "Kunde inte hämta {version}. Vi försöker igen automatiskt.",
+  "Установить Meridian0 {version}?": "Installera Meridian0 {version}?",
+  "Сохраните изменения перед перезапуском приложения.": "Spara dina ändringar innan du startar om appen.",
+  "Позже": "Senare",
+  "Обновить клиент": "Uppdatera klienten"
 }

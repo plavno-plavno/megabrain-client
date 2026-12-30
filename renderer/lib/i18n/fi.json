@@ -924,5 +924,13 @@
   "Посмотреть": "Näytä",
   "Приглашение в пространство": "Kutsu tilaan",
   "Прочитать все": "Merkitse kaikki luetuiksi",
-  "Каналы уведомлений": "Ilmoituskanavat"
+  "Каналы уведомлений": "Ilmoituskanavat",
+  "Обновление Meridian0": "Meridian0-päivitys",
+  "Версия {version} готова к установке": "Versio {version} on valmis asennettavaksi",
+  "Загружаем версию {version}…": "Ladataan versiota {version}…",
+  "Не удалось загрузить {version}. Повторим автоматически.": "Version {version} lataus epäonnistui. Yritämme automaattisesti uudelleen.",
+  "Установить Meridian0 {version}?": "Asennetaanko Meridian0 {version}?",
+  "Сохраните изменения перед перезапуском приложения.": "Tallenna muutokset ennen sovelluksen uudelleenkäynnistystä.",
+  "Позже": "Myöhemmin",
+  "Обновить клиент": "Päivitä sovellus"
 }

@@ -1410,7 +1410,7 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
   .noli-heart { animation: noli-heart 1.07s ease-out infinite; }
 }
 
-/* In-app notifications. Noli wave and search strips contain four square frames. */
+/* In-app notifications. Each row of the Noli sheet tells a separate four-frame story. */
 .notice-portrait {
   display: grid;
   place-items: center;
@@ -1422,13 +1422,15 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
 }
 .notice-portrait[data-pose="message"] { background: linear-gradient(155deg, #ffe3d5, #fff3dd); }
 .notice-portrait[data-pose="result"] { background: linear-gradient(155deg, #e6dfff, #f7efff); }
-.notice-portrait img {
-  height: 100%;
-  width: 400%;
-  max-width: none;
-  transform: translateX(-50%);
+.notice-portrait[data-pose="update"] { background: linear-gradient(155deg, #dae7ff, #f3f1ff); }
+.notice-noli {
+  width: 80px;
+  height: 80px;
+  background: url("/media/noli-notices.webp") no-repeat 66.6667% 0 / 400% 400%;
 }
-.notice-portrait[data-pose="result"] img { width: 100%; transform: none; }
+.notice-portrait[data-pose="message"] .notice-noli { background-position: 100% 33.3333%; }
+.notice-portrait[data-pose="result"] .notice-noli { background-position-y: 66.6667%; }
+.notice-portrait[data-pose="update"] .notice-noli { background-position-y: 100%; }
 @media (prefers-reduced-motion: no-preference) {
   .notice-pop { animation: notice-in 370ms cubic-bezier(.16,1,.3,1) both; }
   .notice-progress {
@@ -1439,23 +1441,37 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
     transform-origin: left;
     animation: notice-time linear forwards;
   }
-  .notice-portrait[data-pose="invitation"] img { animation: noli-wave 1.35s step-end .18s 2 both; }
-  .notice-portrait[data-pose="message"] img { animation: notice-search 1.8s step-end .16s 2 both; }
-  .notice-portrait[data-pose="result"] span { animation: notice-jump 1.15s ease-in-out .16s 2; }
+  .notice-noli { animation: notice-invite 2.6s step-end .15s both; }
+  .notice-portrait[data-pose="message"] .notice-noli { animation-name: notice-catch; animation-duration: 1.9s; }
+  .notice-portrait[data-pose="result"] .notice-noli { animation-name: notice-party; animation-duration: 1.35s; animation-iteration-count: 2; }
+  .notice-portrait[data-pose="update"] .notice-noli { animation-name: notice-launch; animation-duration: 1.75s; }
 }
 @keyframes notice-in {
   from { opacity: 0; transform: translateX(52px); }
   to { opacity: 1; transform: none; }
 }
 @keyframes notice-time { to { transform: scaleX(0); } }
-@keyframes notice-search {
-  0% { transform: translateX(0); }
-  24% { transform: translateX(-25%); }
-  46%, 85%, 100% { transform: translateX(-50%); }
-  65% { transform: translateX(-75%); }
+@keyframes notice-invite {
+  0% { background-position-x: 0; }
+  14% { background-position-x: 33.3333%; }
+  26%, 46%, 66%, 86%, 100% { background-position-x: 66.6667%; }
+  36%, 56%, 76% { background-position-x: 100%; }
 }
-@keyframes notice-jump {
-  0%, 48%, 80%, 100% { transform: translateY(0); }
-  24% { transform: translateY(-7px); }
-  64% { transform: translateY(-3px); }
+@keyframes notice-catch {
+  0% { background-position-x: 0; }
+  26% { background-position-x: 33.3333%; }
+  39% { background-position-x: 66.6667%; }
+  60%, 100% { background-position-x: 100%; }
+}
+@keyframes notice-party {
+  0% { background-position-x: 0; }
+  28% { background-position-x: 33.3333%; }
+  44% { background-position-x: 66.6667%; }
+  63%, 100% { background-position-x: 100%; }
+}
+@keyframes notice-launch {
+  0% { background-position-x: 0; }
+  30% { background-position-x: 33.3333%; }
+  48% { background-position-x: 66.6667%; }
+  60%, 100% { background-position-x: 100%; }
 }

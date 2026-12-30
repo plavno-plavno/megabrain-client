@@ -931,5 +931,13 @@
   "Посмотреть": "View",
   "Приглашение в пространство": "Space invitation",
   "Прочитать все": "Mark all as read",
-  "Каналы уведомлений": "Notification channels"
+  "Каналы уведомлений": "Notification channels",
+  "Обновление Meridian0": "Meridian0 update",
+  "Версия {version} готова к установке": "Version {version} is ready to install",
+  "Загружаем версию {version}…": "Downloading version {version}…",
+  "Не удалось загрузить {version}. Повторим автоматически.": "Couldn’t download {version}. We’ll retry automatically.",
+  "Установить Meridian0 {version}?": "Install Meridian0 {version}?",
+  "Сохраните изменения перед перезапуском приложения.": "Save your changes before restarting the app.",
+  "Позже": "Later",
+  "Обновить клиент": "Update client"
 }
