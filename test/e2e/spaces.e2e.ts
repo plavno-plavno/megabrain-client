@@ -216,15 +216,15 @@ test("e2e-spaces-2: переписка без агента, @sales-report и к�
     author: { kind: "user", id: "user:7", name: "Дмитрий", role: "editor" },
   });
   await expect(t.page.getByTestId("agent-recipients")).toContainText("Атлас");
-  await expect(t.page.getByTestId("agent-recipients").locator("img")).toHaveAttribute("src", "/media/emoji-like.webp");
+  await expect(t.page.getByTestId("agent-recipients").locator("img")).toHaveAttribute("src", "/media/atlas-avatar.webp");
   const row = t.page.locator('[data-message-id="to-atlas"]');
   const actions = row.locator(".message-actions");
   await t.page.mouse.move(0, 0);
   await expect(actions).toHaveCSS("opacity", "0");
-  const before = await row.evaluate(el => el.offsetHeight);
+  const before = await row.evaluate(el => (el as HTMLElement).offsetHeight);
   await row.locator("p").first().hover();
   await expect(actions).toHaveCSS("opacity", "1");
-  expect(await row.evaluate(el => el.offsetHeight)).toBe(before);
+  expect(await row.evaluate(el => (el as HTMLElement).offsetHeight)).toBe(before);
   const time = await row.locator("time").boundingBox();
   const bar = await actions.boundingBox();
   if (!time || !bar) throw new Error("Missing message controls");

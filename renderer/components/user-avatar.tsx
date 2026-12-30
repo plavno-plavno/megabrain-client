@@ -101,7 +101,7 @@ export function UserAvatar({ name, email, avatarUrl, seed, size = "lg", classNam
   );
 }
 
-/** Atlas uses the original Meridian robot artwork. A working pose marks an active response. */
+/** Keep the same portrait across mentions, responses and the activity indicator. */
 export function OrchestratorAvatar({
   size = "lg",
   spin = false,
@@ -122,7 +122,7 @@ export function OrchestratorAvatar({
       )}
     >
       <img
-        src={spin ? "/media/emoji-work.webp" : "/media/emoji-like.webp"}
+        src="/media/atlas-avatar.webp"
         alt=""
         className={cn("size-full object-contain", spin && "motion-safe:animate-pulse")}
       />

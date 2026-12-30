@@ -44,11 +44,13 @@ describe("UserAvatar", () => {
     expect(el.textContent).toBe("ОС");
   });
 
-  it("Атлас работает за ноутбуком, пока готовится ответ", () => {
+  it("Атлас сохраняет портрет, пока готовится ответ", () => {
     const { rerender } = render(<OrchestratorAvatar size="lg" spin />);
     const el = screen.getByTestId("orchestrator-avatar");
-    expect(el.querySelector("img")?.getAttribute("src")).toBe("/media/emoji-work.webp");
+    expect(el.querySelector("img")?.getAttribute("src")).toBe("/media/atlas-avatar.webp");
+    expect(el.querySelector("img")?.classList.contains("motion-safe:animate-pulse")).toBe(true);
     rerender(<OrchestratorAvatar />);
-    expect(el.querySelector("img")?.getAttribute("src")).toBe("/media/emoji-like.webp");
+    expect(el.querySelector("img")?.classList.contains("motion-safe:animate-pulse")).toBe(false);
+    expect(el.querySelector("img")?.getAttribute("src")).toBe("/media/atlas-avatar.webp");
   });
 });
