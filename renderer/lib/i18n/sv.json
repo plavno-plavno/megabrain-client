@@ -762,5 +762,13 @@
   "хранилище паролей": "lösenordslager",
   "через {countdown}": "om {countdown}",
   "шаг {n}": "steg {n}",
-  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ navigera, Enter öppna, Esc stäng"
+  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ navigera, Enter öppna, Esc stäng",
+  "{name} приглашает вас в «{space}»": "{name} bjöd in dig till ”{space}”",
+  "Вас пригласили в «{space}»": "Du har blivit inbjuden till ”{space}”",
+  "Вас упомянули": "Du har nämnts",
+  "Пока нет уведомлений": "Inga aviseringar ännu",
+  "Посмотреть": "Visa",
+  "Приглашение в пространство": "Inbjudan till arbetsyta",
+  "Прочитать все": "Markera alla som lästa",
+  "Каналы уведомлений": "Aviseringskanaler"
 }

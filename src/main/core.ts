@@ -138,7 +138,7 @@ export class ClientCore {
     return {
       session: {
         state: s.state,
-        ...(s.account ? { userId: s.account.userId, email: s.account.email } : {}),
+        ...(s.account ? { userId: s.account.userId, tenant: s.account.tenant, email: s.account.email } : {}),
         ...(s.reason ? { reason: s.reason } : {}),
         ephemeral: s.ephemeral,
       },
@@ -481,9 +481,7 @@ export class ClientCore {
     const selfId = this.o.session.snapshot().account?.userId;
     const key = spaceStreamKey(ev.spaceId, ev.threadId);
     const mode = ev.notifyMode ?? this.threadNotifyModes.get(key) ?? "all";
-    this.o.platform.emit({ kind: "thread.activity", event: ev });
-
-    if (selfId && ev.author.id === selfId) return;
+    const own = !!selfId && ev.author.id === selfId;
 
     const readingNow =
       this.windowFocused &&
@@ -492,6 +490,10 @@ export class ClientCore {
       this.activeView.threadId === ev.threadId;
 
     const isMentioned = Boolean(selfId && ev.mentionedUserIds.includes(selfId));
+    const shouldNotify = !own && !readingNow && (mode === "all" || (mode === "mentions" && isMentioned));
+    const inApp = shouldNotify && this.o.platform.isFocused();
+    this.o.platform.emit({ kind: "thread.activity", event: ev, ...(inApp ? { announce: true } : {}) });
+    if (own) return;
     if (!readingNow) {
       const prev = this.unreadBySpace.get(ev.spaceId) ?? { spaceId: ev.spaceId, unreadCount: 0, unreadMentions: 0 };
       const addUnread = mode === "muted" ? 0 : mode === "mentions" ? (isMentioned ? 1 : 0) : 1;
@@ -508,8 +510,7 @@ export class ClientCore {
       }
     }
 
-    const shouldNotify = !readingNow && (mode === "all" || (mode === "mentions" && isMentioned));
-    if (shouldNotify) {
+    if (shouldNotify && !inApp) {
       const now = Date.now();
       const last = this.notifyBurst.get(key) ?? 0;
       if (now - last >= 4000) {

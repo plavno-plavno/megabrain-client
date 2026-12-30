@@ -762,5 +762,13 @@
   "хранилище паролей": "password store",
   "через {countdown}": "in {countdown}",
   "шаг {n}": "step {n}",
-  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ navigate, Enter open, Esc close"
+  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ navigate, Enter open, Esc close",
+  "{name} приглашает вас в «{space}»": "{name} invited you to “{space}”",
+  "Вас пригласили в «{space}»": "You were invited to “{space}”",
+  "Вас упомянули": "You were mentioned",
+  "Пока нет уведомлений": "No notifications yet",
+  "Посмотреть": "View",
+  "Приглашение в пространство": "Space invitation",
+  "Прочитать все": "Mark all as read",
+  "Каналы уведомлений": "Notification channels"
 }

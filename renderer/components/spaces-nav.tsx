@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Plus, Users } from "lucide-react";
 import { api, type SpaceSummary } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -27,8 +27,9 @@ export function SpacesNav({
   onSelect: (spaceId: string) => void;
 }) {
   const t = useT();
-  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
-  useEffect(() => { onSpacesChange?.(spaces); }, [onSpacesChange, spaces]);
+  const [loaded, setSpaces] = useState<SpaceSummary[]>();
+  const spaces = loaded ?? [];
+  useEffect(() => { if (loaded) onSpacesChange?.(loaded); }, [onSpacesChange, loaded]);
   const [modalOpen, setModalOpen] = useState(false);
   usePagePreviewOcclude(modalOpen);
   const [title, setTitle] = useState("");
@@ -36,17 +37,14 @@ export function SpacesNav({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    void api()
-      ?.listSpaces()
-      .then((r) => {
-        if (r?.ok) setSpaces(r.value);
-      });
-  }, []);
-
   useEffect(() => {
-    if (online) load();
-  }, [load, online, version]);
+    if (!online) return;
+    let live = true;
+    void api()?.listSpaces().then((r) => {
+      if (live && r?.ok) setSpaces(r.value);
+    });
+    return () => { live = false; };
+  }, [online, version]);
 
   const submitCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -68,7 +66,7 @@ export function SpacesNav({
         unreadCount: 0,
         activeRunsCount: 0,
       };
-      setSpaces((prev) => (prev.some((s) => s.id === summary.id) ? prev : [...prev, summary]));
+      setSpaces((prev) => (prev?.some((s) => s.id === summary.id) ? prev : [...(prev ?? []), summary]));
       setTitle("");
       setDescription("");
       setModalOpen(false);

@@ -1,0 +1,121 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MegabrainApi, UiEvent, SpaceSummary } from "@/lib/api";
+import { NoticeCenter } from "./notice-center";
+
+let emit: (event: UiEvent) => void;
+const client = globalThis as { megabrain?: Partial<MegabrainApi> };
+const open = vi.fn();
+const invite = (n: number, now = Date.now()): SpaceSummary => ({
+  id: "spc_" + n,
+  title: "Команда " + n,
+  description: "",
+  status: "active",
+  role: "viewer",
+  unreadCount: 0,
+  activeRunsCount: 0,
+  invitation: { id: n, addedAt: new Date(now).toISOString(), inviter: "Дмитрий" },
+});
+const view = (spaces: SpaceSummary[], account = "acme:1") => <NoticeCenter key={account} compact={false} userId="user:1" account={account} spaces={spaces} onOpen={open} />;
+const pop = () => screen.getByTestId("notice-toast");
+const bell = () => fireEvent.click(screen.getByTestId("notice-bell"));
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  localStorage.clear();
+  client.megabrain = {
+    onEvent: (fn) => {
+      emit = fn;
+      return () => {};
+    },
+  };
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  delete client.megabrain;
+  open.mockClear();
+});
+
+it("показывает приглашения по очереди, приостанавливает таймер и открывает нужный Space", () => {
+  render(view([invite(2), invite(1, Date.now() - 500)]));
+  expect(screen.getAllByTestId("notice-toast")).toHaveLength(1);
+  expect(pop().textContent).toContain("Дмитрий приглашает вас в «Команда 1»");
+  act(() => vi.advanceTimersByTime(2000));
+  fireEvent.mouseEnter(pop());
+  act(() => vi.advanceTimersByTime(12000));
+  expect(pop().textContent).toContain("Команда 1");
+  fireEvent.mouseLeave(pop());
+  act(() => vi.advanceTimersByTime(5100));
+  expect(pop().textContent).toContain("Команда 2");
+  fireEvent.click(within(pop()).getByText("Посмотреть"));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ spaceId: "spc_2" }));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+  bell();
+  expect(screen.getByTestId("notice-inbox").textContent).toContain("Команда 1");
+  fireEvent.click(screen.getByLabelText("Прочитать все"));
+  expect(screen.getByTestId("notice-bell").textContent).toBe("Уведомления");
+});
+
+it("не повторяет просмотренные приглашения при смене роли, отзыве, перезапуске или смене аккаунта", () => {
+  const s = invite(4);
+  const { rerender } = render(view([s]));
+  fireEvent.click(within(pop()).getByLabelText("Закрыть"));
+  rerender(view([{ ...s, role: "editor" }]));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+  rerender(view([], "acme:2"));
+  bell();
+  expect(screen.getByTestId("notice-inbox").textContent).not.toContain("Команда 4");
+  rerender(view([s]));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+  rerender(view([{ ...s, invitation: { ...s.invitation!, id: 44 } }]));
+  expect(pop().textContent).toContain("Команда 4");
+  act(() => emit({ kind: "space.revoked", spaceId: s.id, reason: "member_removed" }));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+  expect(JSON.stringify(localStorage)).not.toMatch(/Дмитрий|Команда/);
+});
+
+it("при первом входе пропускает старые карточки, при повторном получает приглашение из офлайна", () => {
+  const past = Date.now() - 86_400_000;
+  const s = invite(5, past);
+  const { unmount } = render(view([s]));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+  unmount();
+  render(view([s, invite(6, past + 500)]));
+  expect(pop().textContent).toContain("Команда 6");
+});
+
+it("сворачивает всплеск сообщений, учитывает упоминания и открывает точное сообщение", () => {
+  render(view([]));
+  const event = {
+    type: "thread.activity" as const,
+    spaceId: "spc_7",
+    threadId: "thr_5",
+    messageId: "one",
+    author: { kind: "user" as const, id: "user:2", name: "Анна" },
+    preview: "Привет",
+    seq: 1,
+    ts: new Date().toISOString(),
+    mentionedUserIds: ["user:1"],
+  };
+  act(() => emit({ kind: "thread.activity", event }));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+  act(() => {
+    emit({ kind: "thread.activity", event, announce: true });
+    emit({ kind: "thread.activity", event: { ...event, messageId: "two", preview: "Проверишь?" }, announce: true });
+  });
+  expect(pop().textContent).toContain("Вас упомянули");
+  expect(pop().textContent).toContain("Проверишь?");
+  fireEvent.click(within(pop()).getByText("Посмотреть"));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ messageId: "two", threadId: "thr_5" }));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+});
+
+it("ограничивает число всплывающих карточек, сохраняя остальные в списке", () => {
+  render(view(Array.from({ length: 12 }, (_, i) => invite(i + 1))));
+  for (let i = 0; i < 8; i++) fireEvent.click(within(pop()).getByLabelText("Закрыть"));
+  expect(screen.queryByTestId("notice-toast")).toBeNull();
+  bell();
+  expect(screen.getByTestId("notice-inbox").textContent).toContain("Команда 12");
+});

@@ -762,5 +762,13 @@
   "хранилище паролей": "almacén de contraseñas",
   "через {countdown}": "en {countdown}",
   "шаг {n}": "paso {n}",
-  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ navegar, Enter abrir, Esc cerrar"
+  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ navegar, Enter abrir, Esc cerrar",
+  "{name} приглашает вас в «{space}»": "{name} te ha invitado a «{space}»",
+  "Вас пригласили в «{space}»": "Te han invitado a «{space}»",
+  "Вас упомянули": "Te han mencionado",
+  "Пока нет уведомлений": "Aún no hay notificaciones",
+  "Посмотреть": "Ver",
+  "Приглашение в пространство": "Invitación a un espacio",
+  "Прочитать все": "Marcar todo como leído",
+  "Каналы уведомлений": "Canales de notificación"
 }

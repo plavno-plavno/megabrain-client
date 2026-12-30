@@ -762,5 +762,13 @@
   "хранилище паролей": "salasanasäilö",
   "через {countdown}": "{countdown} kuluttua",
   "шаг {n}": "vaihe {n}",
-  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ selaa, Enter avaa, Esc sulje"
+  "↑↓ — навигация, Enter — открыть, Esc — закрыть": "↑↓ selaa, Enter avaa, Esc sulje",
+  "{name} приглашает вас в «{space}»": "{name} kutsui sinut tilaan ”{space}”",
+  "Вас пригласили в «{space}»": "Sinut kutsuttiin tilaan ”{space}”",
+  "Вас упомянули": "Sinut mainittiin",
+  "Пока нет уведомлений": "Ei vielä ilmoituksia",
+  "Посмотреть": "Näytä",
+  "Приглашение в пространство": "Kutsu tilaan",
+  "Прочитать все": "Merkitse kaikki luetuiksi",
+  "Каналы уведомлений": "Ilmoituskanavat"
 }

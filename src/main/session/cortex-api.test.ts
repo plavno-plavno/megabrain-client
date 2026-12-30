@@ -112,3 +112,14 @@ describe("CortexApi: мастер уведомлений", () => {
     expect(await cortex.getQuotas("tok-1")).toBeNull();
   });
 });
+
+it("передаёт клиенту приглашение текущего участника и принимает прежние ответы без приглашений", async () => {
+  const invitation = { id: 39, addedAt: "2026-12-30T10:00:00Z", inviter: "Дмитрий" };
+  const { cortex } = api(() => ({ status: 200, body: { data: [
+    { id: "spc_1", title: "Продажи", role: "viewer", invitation },
+    { id: "spc_2", title: "Проект", role: "owner" },
+  ] } }));
+  const spaces = await cortex.listSpaces("token");
+  expect(spaces[0]?.invitation).toEqual(invitation);
+  expect(spaces[1]?.invitation).toBeUndefined();
+});
