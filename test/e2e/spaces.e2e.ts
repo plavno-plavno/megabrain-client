@@ -212,11 +212,53 @@ test("e2e-spaces-2: переписка без агента, @sales-report и к�
 
   await expect(t.page.getByTestId("agent-recipients")).toHaveCount(0);
   gw.publishThread(createdSpaceId, createdThreadId, {
-    type: "thread.message", messageId: "to-atlas", text: "Проверь документ", addressedAgentIds: ["harness"],
+    type: "thread.message", messageId: "to-atlas", ts: new Date().toISOString(), text: "Проверь документ", addressedAgentIds: ["harness"],
     author: { kind: "user", id: "user:7", name: "Дмитрий", role: "editor" },
   });
   await expect(t.page.getByTestId("agent-recipients")).toContainText("Атлас");
   await expect(t.page.getByTestId("agent-recipients").locator("img")).toHaveAttribute("src", "/media/emoji-like.webp");
+  const row = t.page.locator('[data-message-id="to-atlas"]');
+  const actions = row.locator(".message-actions");
+  await t.page.mouse.move(0, 0);
+  await expect(actions).toHaveCSS("opacity", "0");
+  const before = await row.evaluate(el => el.offsetHeight);
+  await row.locator("p").first().hover();
+  await expect(actions).toHaveCSS("opacity", "1");
+  expect(await row.evaluate(el => el.offsetHeight)).toBe(before);
+  const time = await row.locator("time").boundingBox();
+  const bar = await actions.boundingBox();
+  if (!time || !bar) throw new Error("Missing message controls");
+  expect(Math.abs(bar.y + bar.height / 2 - time.y - time.height / 2)).toBeLessThan(2);
+  await row.getByTitle("Реакции").click();
+  await row.getByRole("button", { name: "❤️" }).click();
+  const reaction = await gw.waitForRaw("conversations.action", m => (m.action as {op?:string})?.op === "react");
+  expect(reaction.action).toMatchObject({messageId: "to-atlas", emoji: "❤️"});
+  gw.sendToUser("user:42", {type: "conversations.result", requestId: reaction.requestId});
+  gw.publishThread(createdSpaceId, createdThreadId, {
+    type: "message.reactions", messageId: "to-atlas",
+    reactions: { version: 1, items: [{ actor: "agent:harness", name: "Атлас", emoji: "👍" }] },
+  });
+  await expect(row.getByTestId("reactions")).toContainText("Атлас");
+  const feed = t.page.getByTestId("space-thread-feed");
+  const gap = () => feed.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const incoming = (id: string) => gw.publishThread(createdSpaceId, createdThreadId, {
+    type: "thread.message", messageId: id, text: "Обсуждение ".repeat(160),
+    author: { kind: "user", id: "user:7", name: "Дмитрий", role: "editor" },
+  });
+  incoming("long");
+  await expect(feed).toContainText("Обсуждение");
+  await expect.poll(gap).toBeLessThan(2);
+  await feed.evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(gap).toBeGreaterThan(100);
+  await t.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  incoming("below");
+  await expect(feed.locator('[data-message-id="below"]')).toBeAttached();
+  await expect(t.page.getByTestId("jump-to-bottom")).toBeVisible();
+  await expect.poll(gap).toBeGreaterThan(100);
+  await input.fill("Ответ из истории");
+  await t.page.getByTestId("thread-send").click();
+  await expect(feed.getByText("Ответ из истории")).toBeInViewport({ ratio: 1 });
+  await expect.poll(gap).toBeLessThan(2);
   await input.fill("@Атл");
   await t.page.getByTestId("mention-option").click();
   await expect(input).toHaveValue("@Атлас ");
@@ -248,6 +290,11 @@ test("e2e-spaces-2: переписка без агента, @sales-report и к�
 
   await expect(t.page.getByTestId("agent-author")).toContainText("Sales Report");
   await expect(t.page.getByTestId("agent-version")).toContainText("v2");
+  gw.publishThread(createdSpaceId, createdThreadId, {
+    type: "message.reactions", messageId: "resp-sp-1",
+    reactions: { version: 1, items: [{ actor: "user:7", name: "Дмитрий", emoji: "🔥" }] },
+  });
+  await expect(feed.locator('[data-message-id="resp-sp-1"]').getByTestId("reactions")).toContainText("Дмитрий");
   await expect(t.page.getByTestId("artifact")).toContainText("Сводка Romashka");
 });
 

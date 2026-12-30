@@ -29,6 +29,8 @@ export function useSmoothScroll<T extends HTMLElement>() {
     if (!el || typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const l = new Lenis({
       wrapper: el,
+      // Chat rows can grow before Lenis' debounced dimension cache updates.
+      naiveDimensions: true,
       content: (el.firstElementChild as HTMLElement | null) ?? el,
       duration: 1.1,
       easing: (t) => 1 - Math.pow(1 - t, 4),

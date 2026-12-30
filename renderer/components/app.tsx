@@ -43,6 +43,7 @@ import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { Page } from "@/components/page";
 import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine, type FeedEntry } from "@/components/tool-activity";
+import { useFollowFeed } from "./use-follow-feed";
 import { useVirtualFeed, VirtualFeedItem } from "@/components/virtual-feed";
 import { VirtualSpacer } from "@/components/virtual-spacer";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
@@ -1204,6 +1205,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
             <MessageActions item={item} header={<strong className="text-foreground">{t("Атлас")}</strong>}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
+            <ReactionCounts item={item} />
           </div>
         </div>
       );
@@ -1335,7 +1337,6 @@ const PersonalFeed = memo(function PersonalFeed({
   const t = useT();
   const storeDialog = useDialogStream(PERSONAL_STREAM_KEY);
   const dialog = dialogOverride ?? storeDialog;
-  const end = useRef<HTMLDivElement>(null);
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
   const entries = useMemo<readonly FeedEntry[]>(() => groupDialogItems(dialog.items), [dialog.items]);
   const entryKeys = useMemo(
@@ -1355,24 +1356,19 @@ const PersonalFeed = memo(function PersonalFeed({
     focusIndex,
     focusNonce: focusTarget?.nonce,
   });
-  const { highlightedMessageId, hasActiveFocus } = useMessageFocus(
+  const { highlightedMessageId } = useMessageFocus(
     scroller,
     focusTarget,
     `${dialog.items.length}:${virtual.startIndex}:${virtual.endIndex}`,
     lenis,
   );
-  useEffect(() => {
-    if (hasActiveFocus) return;
-    // In recent Chromium, scrollIntoView returns a Promise; the effect must not return it to React.
-    if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.9 });
-    else void end.current?.scrollIntoView?.({ block: "end" });
-  }, [dialog.items.length, hasActiveFocus, lenis]);
+  useFollowFeed(scroller, lenis, virtual, dialog.items, focusTarget?.nonce);
 
   const visibleEntries = virtual.virtualized ? entries.slice(virtual.startIndex, virtual.endIndex) : entries;
   const empty = dialog.items.length === 0;
 
   return (
-    <div ref={scroller} className="flex-1 overflow-y-auto" data-testid="feed">
+    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" data-testid="feed">
       <div className="flex min-h-full flex-col">
         {empty ? (
           <div className="chat-welcome mx-auto my-auto flex w-full max-w-[50rem] flex-col items-center px-6 py-8 text-center">
@@ -1449,7 +1445,6 @@ const PersonalFeed = memo(function PersonalFeed({
               );
             })}
             {virtual.virtualized ? <VirtualSpacer heightPx={virtual.bottomSpacerPx} position="bottom" /> : null}
-            <div ref={end} />
           </div>
         )}
       </div>

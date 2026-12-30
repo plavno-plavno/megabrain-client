@@ -49,6 +49,7 @@ import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 import { Noli } from "@/components/ui/noli";
 import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
+import { useFollowFeed } from "./use-follow-feed";
 import { useVirtualFeed, VirtualFeedItem } from "@/components/virtual-feed";
 import { VirtualSpacer } from "@/components/virtual-spacer";
 import { AgentRecipients, ATLAS_ID } from "./agent-recipients";
@@ -364,6 +365,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
 </div>}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
+            <ReactionCounts item={item} />
           </div>
         </div>
       );
@@ -1231,6 +1233,10 @@ export function SpaceThreadView({
     lenis,
   );
 
+  useFollowFeed(scroller, lenis, virtual, dialog.items, focusTarget?.nonce, {
+    key: streamKey, self: selfUserId, unread: initialUnreadIndex, historical: !!historical,
+  });
+
   const openReadersPopover = useCallback(
     (seq: number) => {
       let shouldFetch = false;
@@ -1357,22 +1363,14 @@ export function SpaceThreadView({
       if (hasActiveFocus || historical) return;
       if (dividerRef.current) {
         void dividerRef.current.scrollIntoView?.({ block: "center" });
-        return;
       }
-      if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.3 });
-      else void end.current?.scrollIntoView?.({ block: "end" });
       return;
     }
-    if (added > 0 && !hasActiveFocus && !historical) {
-      if (isNearBottomRef.current) {
-        if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.5 });
-        else void end.current?.scrollIntoView?.({ block: "end" });
-      } else {
-        const messages = dialog.items.slice(-added).filter((item) => item.kind === "user" || item.kind === "assistant");
-        if (messages.length) setBelowUnread((n) => n + messages.length);
-      }
+    if (added > 0 && !hasActiveFocus && !historical && !isNearBottomRef.current) {
+      const messages = dialog.items.slice(-added).filter((item) => item.kind === "user" || item.kind === "assistant");
+      if (messages.length) setBelowUnread((n) => n + messages.length);
     }
-  }, [dialog.items, dialog.items.length, hasActiveFocus, historical, lenis, initialReadFloor]);
+  }, [dialog.items, hasActiveFocus, historical, initialReadFloor]);
 
   useEffect(() => {
     const isWindowActive = () =>
@@ -1582,8 +1580,6 @@ export function SpaceThreadView({
                 isNearBottomRef.current = true;
                 setIsNearBottom(true);
                 virtual.jumpToBottom();
-                if (lenis.current && end.current) lenis.current.scrollTo(end.current, { offset: 0, duration: 0.4 });
-                else void end.current?.scrollIntoView?.({ block: "end" });
               }}
               className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground shadow-lg hover:bg-accent"
             >

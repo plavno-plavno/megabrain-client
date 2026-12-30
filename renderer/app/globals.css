@@ -1483,9 +1483,13 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
   align-items: center;
   transition: opacity 120ms ease;
 }
-@media (hover: hover) {
-  [data-message-id]:not(:hover):not(:focus-within) .message-actions:not(:has([aria-expanded=true])) {
+@media not (pointer: coarse) {
+  [data-message-id]:not(:hover):not(:has(:focus-visible)) .message-actions:not(:has([aria-expanded=true])) {
     opacity: 0;
     pointer-events: none;
   }
+}
+[data-message-id]:has(.message-actions [aria-expanded=true]) {
+  position: relative;
+  z-index: 20;
 }

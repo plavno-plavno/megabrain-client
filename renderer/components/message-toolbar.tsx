@@ -37,7 +37,10 @@ export default function MessageActions({ item, header, tail }: ToolbarProps) {
   const cls = "inline-flex items-center gap-1 rounded-md p-1 hover:bg-background hover:text-foreground disabled:opacity-40";
   return (
     <>
-      <div data-testid="message-heading" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+      <div
+        data-testid="message-heading"
+        className={`flex min-w-0 items-center gap-1 text-xs text-muted-foreground ${!header && !v && !quote && !item.editedAt && !edit ? "float-end ms-2 mt-0.5" : ""}`}
+      >
         {header}
         {v && (
           <>
@@ -121,7 +124,7 @@ export default function MessageActions({ item, header, tail }: ToolbarProps) {
           onClick={(e) => jump(e.currentTarget, quote.messageId)}
           className="mb-2 block w-full min-w-0 rounded-md border-s-2 border-brand bg-background/40 px-3 py-1 text-start text-sm"
         >
-          <strong>{quote.agentId==="harness"?t("Атлас"):quote.author}</strong>
+          <strong>{quote.agentId === "harness" ? t("Атлас") : quote.author}</strong>
           <span className="line-clamp-2 whitespace-pre-wrap text-muted-foreground">{quote.text}</span>
         </button>
       )}

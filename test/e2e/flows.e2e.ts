@@ -257,6 +257,28 @@ test("conversation: Раскладка диалога — колонка шир�
   expect(answer.x - col.x).toBeLessThan(40);
 });
 
+test("conversation: автопрокрутка после отправки и во время потокового ответа", async () => {
+  await t.page.getByTestId("nav-dialog").click();
+  const feed = t.page.getByTestId("feed");
+  const gap = () => feed.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  for (let i = 0; i < 55; i++) {
+    gw.publish(USER, { type: "assistant.message", responseId: "scroll-" + i, text: "Строка " + i });
+  }
+  await expect(t.page.getByTestId("dialog-column")).toHaveAttribute("data-virtualized", "true");
+  await expect.poll(gap).toBeLessThan(2);
+  await feed.evaluate(el => { el.scrollTop = 0; });
+  await expect(feed.getByText("Строка 0", { exact: true })).toBeVisible();
+  await t.page.getByTestId("input").fill("Моё новое сообщение");
+  await t.page.getByTestId("send").click();
+  await expect(feed.getByText("Моё новое сообщение")).toBeInViewport({ ratio: 1 });
+  await expect.poll(gap).toBeLessThan(2);
+  gw.publish(USER, { type: "assistant.delta", responseId: "growing", text: "Первая часть" });
+  await expect(feed.getByText("Первая часть")).toBeInViewport();
+  gw.publish(USER, { type: "assistant.delta", responseId: "growing", text: " продолжение".repeat(240) + " конец" });
+  await expect(feed).toContainText("конец");
+  await expect.poll(gap).toBeLessThan(2);
+});
+
 test("3.6: сессия отозвана на шлюзе — экран входа с причиной, повторных подключений нет", async () => {
   await t.page.getByTestId("nav-dialog").click();
   const token = [...cortex.sessions.keys()].at(-1) as string;

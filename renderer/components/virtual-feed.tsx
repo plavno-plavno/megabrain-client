@@ -222,7 +222,7 @@ export function useVirtualFeed({
   }
 
   // Ensure focused item is always inside the mounted slice when active.
-  if (focusIndex !== null && focusIndex >= 0 && focusIndex < itemKeys.length) {
+  if (focusIndex !== null && focusIndex >= 0 && focusIndex < itemKeys.length && lastFocusNonceRef.current !== (focusNonce ?? focusIndex)) {
     if (focusIndex < startIndex || focusIndex >= endIndex) {
       const half = Math.floor(MAX_MOUNTED_WINDOW / 4);
       startIndex = Math.max(0, focusIndex - half);
