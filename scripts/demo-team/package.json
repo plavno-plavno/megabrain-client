@@ -4,7 +4,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "broker-reply": "node event.mjs correction",
+    "bank-credit": "node event.mjs payment"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
