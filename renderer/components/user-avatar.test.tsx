@@ -44,10 +44,11 @@ describe("UserAvatar", () => {
     expect(el.textContent).toBe("ОС");
   });
 
-  it("рендерит логотип-спираль в круглой плашке Оркестратора с анимацией spin", () => {
-    render(<OrchestratorAvatar size="lg" spin />);
+  it("Атлас работает за ноутбуком, пока готовится ответ", () => {
+    const { rerender } = render(<OrchestratorAvatar size="lg" spin />);
     const el = screen.getByTestId("orchestrator-avatar");
-    expect(el.querySelector(".spiral-mark")).toBeTruthy();
-    expect(el.querySelector(".spiral-spin")).toBeTruthy();
+    expect(el.querySelector("img")?.getAttribute("src")).toBe("/media/emoji-work.webp");
+    rerender(<OrchestratorAvatar />);
+    expect(el.querySelector("img")?.getAttribute("src")).toBe("/media/emoji-like.webp");
   });
 });

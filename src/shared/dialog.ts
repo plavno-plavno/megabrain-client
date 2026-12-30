@@ -115,6 +115,7 @@ export type DialogEvent =
   | StreamSnapshot
   | {
       readonly type: "local.user";
+      readonly addressedAgentIds?: string[];
       readonly id: string;
       readonly text: string;
       readonly status: UserMessageStatus;
@@ -177,6 +178,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           id: e.id,
           text: e.text,
           status: e.status,
+          ...(e.addressedAgentIds ? { addressedAgentIds: e.addressedAgentIds } : {}),
           ...(e.attachments?.length ? { attachments: e.attachments } : {}),
           ...(e.author ? { author: e.author } : {}),
           ...(e.ts ? { ts: e.ts } : {}),

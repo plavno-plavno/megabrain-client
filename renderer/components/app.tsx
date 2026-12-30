@@ -28,7 +28,6 @@ import { PageProgressCard } from "@/components/page-progress-card";
 import { QuotaExceededCard, QuotaLockBanner } from "@/components/quota-exceeded-banner";
 import { QuotaIndicator } from "@/components/quota-indicator";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
-import { UserSettings } from "@/components/user-settings";
 import { LockControl } from "./workspace-lock";
 import { SpacesNav } from "@/components/spaces-nav";
 import { WorkspaceSearchPalette } from "@/components/workspace-search";
@@ -52,6 +51,7 @@ import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabul
 const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
 const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
+const UserSettings = lazy(() => import("@/components/user-settings").then((m) => ({ default: m.UserSettings })));
 const LazySpaceWorkspace = lazy(() => import("@/components/space-workspace").then((m) => ({ default: m.SpaceWorkspace })));
 import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
@@ -918,7 +918,7 @@ export function App() {
         </div>
         <div className={cn("mt-auto flex shrink-0 flex-col gap-1 px-2 py-2", compact && "items-center")}>
           <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
-          <UserSettings compact={compact} light={light} setLight={setLight} />
+          <Suspense fallback={null}><UserSettings compact={compact} light={light} setLight={setLight} /></Suspense>
         </div>
         <div className={cn("flex shrink-0 items-center gap-3 border-t border-border px-3 py-3", compact && "flex-col")}>
           <div className="relative" title={email}>

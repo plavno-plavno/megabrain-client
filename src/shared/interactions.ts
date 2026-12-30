@@ -3,7 +3,7 @@ const id = z.string().min(1).max(200);
 const revision = z.number().int().positive();
 const content = z.string().trim().min(1).max(200000);
 const ref = { messageId: id, revision };
-export const quoteSchema = z.object({ ...ref, author: id, text: z.string().max(4000), attachments: z.array(z.string().max(1024)).max(10).optional() });
+export const quoteSchema = z.object({ ...ref, author: id, agentId: id.optional(), text: z.string().max(4000), attachments: z.array(z.string().max(1024)).max(10).optional() });
 export const reactionEmoji = [
   "👍",
   "❤️",
@@ -53,6 +53,7 @@ export const ReactionEvent = z.object({
 });
 export type ReactionEvent = z.infer<typeof ReactionEvent>;
 export const messageMeta = {
+  addressedAgentIds: z.array(id).max(20).optional(),
   reactions: reactions.optional(),
   originConversationId: id.optional(),
   revision: revision.optional(),
@@ -63,6 +64,7 @@ export const messageMeta = {
 export type Quote = z.infer<typeof quoteSchema>;
 export type Revision = { revision: number; text: string; editedAt?: string };
 export type MessageMeta = {
+  addressedAgentIds?: string[];
   reactions?: Reactions;
   originConversationId?: string;
   revision?: number;

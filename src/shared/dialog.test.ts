@@ -73,6 +73,7 @@ describe("модель диалога", () => {
       threadId: "thr_1",
       author: { kind: "user", id: "user:dmitri", name: "Dmitri", role: "editor" },
       text: "Загрузил бриф Ромашки",
+      addressedAgentIds: ["harness"],
       attachments: ["inbox/romashka.pdf"],
     };
     let s = run([msgEvent]);
@@ -80,6 +81,7 @@ describe("модель диалога", () => {
       kind: "user",
       id: "m-col-1",
       text: "Загрузил бриф Ромашки",
+      addressedAgentIds: ["harness"],
       status: "sent",
       attachments: ["inbox/romashka.pdf"],
       author: { kind: "user", id: "user:dmitri", name: "Dmitri", role: "editor" },
@@ -94,6 +96,7 @@ describe("модель диалога", () => {
             role: "user",
             id: "m-snap-1",
             text: "Из снимка",
+            addressedAgentIds: ["harness"],
             author: { kind: "user", id: "user:elena", name: "Elena" },
           } as unknown as import("@megabrain/contracts").StreamSnapshot["messages"][number],
         ],
@@ -101,7 +104,7 @@ describe("модель диалога", () => {
         tasks: [],
       },
     ]);
-    expect(s.items[0]).toMatchObject({ kind: "user", id: "m-snap-1", author: { kind: "user", id: "user:elena", name: "Elena" } });
+    expect(s.items[0]).toMatchObject({ kind: "user", id: "m-snap-1", addressedAgentIds: ["harness"], author: { kind: "user", id: "user:elena", name: "Elena" } });
   });
 
   it("collaborative-spaces-ui: Получение ответа агента с версией из события потока", () => {

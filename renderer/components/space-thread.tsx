@@ -51,10 +51,10 @@ import { Noli } from "@/components/ui/noli";
 import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
 import { useVirtualFeed, VirtualFeedItem } from "@/components/virtual-feed";
 import { VirtualSpacer } from "@/components/virtual-spacer";
+import { AgentRecipients, ATLAS_ID } from "./agent-recipients";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
-const ORCHESTRATOR_AGENT_ID = "harness";
 const CTRL_HOLD_MS = 350;
 
 type TargetAgent = {
@@ -253,6 +253,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
                   {rLabel}
                 </span>
               ) : null}
+              <AgentRecipients ids={item.addressedAgentIds} references={references} />
 </div>} tail={<>
               {isOwn && item.status === "sending" ? (
                 <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sending" title={t("Отправка…")}>
@@ -329,7 +330,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
       );
     }
     case "assistant": {
-      const isOrchestrator = !item.author?.id || item.author.id === ORCHESTRATOR_AGENT_ID;
+      const isOrchestrator = !item.author?.id || item.author.id === ATLAS_ID;
       return (
         <div
           data-source-id={item.runId} data-message-id={item.id}
@@ -404,14 +405,15 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
         const title = displayThreadTaskTitle(task.title, members, t);
         return (
           <div id={"thread-run-" + task.taskId} tabIndex={-1} className="ms-11 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground focus:outline-2 focus:outline-brand" data-testid="thread-task" data-status={task.status}>
-            <SpiralMark spin={task.status === "running"} className="size-4 shrink-0 text-brand" />
+            {task.author?.id === ATLAS_ID ? <OrchestratorAvatar size="sm" spin={task.status === "running"} /> :
+              <SpiralMark spin={task.status === "running"} className="size-4 shrink-0 text-brand" />}
             {task.author?.kind === "agent" && <div className="min-w-0 flex-1">
-              <p className="truncate font-medium text-foreground">{task.author.id === ORCHESTRATOR_AGENT_ID ? t("Атлас") : task.author.name || task.author.id}</p>
+              <p className="truncate font-medium text-foreground">{task.author.id === ATLAS_ID ? t("Атлас") : task.author.name || task.author.id}</p>
               <p className="truncate text-xs" title={title}>{title}</p>
             </div>}
             <span role="status">{taskStatusLabel(task.status, t)}</span>
             {!isViewer && selfUserId && task.initiatedBy === selfUserId && task.author?.kind === "agent" &&
-              task.author.id !== ORCHESTRATOR_AGENT_ID && <ClarifyTask task={task} streamKey={streamKey} />}
+              task.author.id !== ATLAS_ID && <ClarifyTask task={task} streamKey={streamKey} />}
             {!isViewer && (
               <button
                 type="button"
@@ -622,10 +624,11 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
   const activeIds = new Set(activeAgents.map((a) => a.agentId));
   const message = encodeReferences(text, refs);
   const explicit = new Set<string>();
-  for (const match of message.matchAll(/(?:^|\s)@([a-zA-Z0-9_.:-]+)/g)) {
+  for (const match of message.matchAll(/(?:^|\s)@([\p{L}0-9_.:-]+)/gu)) {
     const id = match[1]?.replace(/[.:]+$/, "");
     if (!id) continue;
-    if (activeIds.has(id) || id === ORCHESTRATOR_AGENT_ID) explicit.add(`agent:${id}`);
+    if (activeIds.has(id) || id === ATLAS_ID) explicit.add(`agent:${id}`);
+    else if (id.toLowerCase() === "atlas" || id.toLowerCase() === t("Атлас").toLowerCase() || /^атлас$/iu.test(id)) explicit.add(`agent:${ATLAS_ID}`);
     else if (id.startsWith("user:")) explicit.add(id);
   }
   const selected = new Set(targets.map((agent) => agent.id));
@@ -638,8 +641,8 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
     : mentions.size > 20 ? t("В одном сообщении допускается до 20 упоминаний.")
     : targets.some(a => !a.isOrchestrator && !activeIds.has(a.id)) ? t("Агент больше недоступен. Обновите выбор.") : null;
   const pickerOptions: CtrlPickerOption[] = [
-    { id: ORCHESTRATOR_AGENT_ID, title: t("Атлас"), subtitle: t("Общий агент треда"), isOrchestrator: true },
-    ...activeAgents.map((a) => ({ id: a.agentId, title: a.title, subtitle: `@${a.agentId}` })),
+    { id: ATLAS_ID, title: t("Атлас"), subtitle: t("Общий агент треда"), isOrchestrator: true },
+    ...activeAgents.filter((a) => a.agentId !== ATLAS_ID).map((a) => ({ id: a.agentId, title: a.title, subtitle: `@${a.agentId}` })),
     ...(targetAgent !== null ? [{ id: null, title: t("Обычное сообщение"), subtitle: t("Коллегам в треде") }] : []),
   ];
 
@@ -770,7 +773,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
           <button type="button" data-testid="team-auto" aria-pressed={autoTeam}
             className="flex w-full items-center gap-3 rounded-xl bg-brand/5 px-3 py-2 text-start hover:bg-brand/10"
             onClick={() => {
-              setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Атлас"), isOrchestrator: true, autoTeam: true });
+              setTargetAgent({ id: ATLAS_ID, title: t("Атлас"), isOrchestrator: true, autoTeam: true });
               inputRef.current?.focus();
             }}>
             <OrchestratorAvatar size="xs" />
@@ -780,7 +783,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
           </button>
           <p className="px-2 pt-3 pb-1 text-xs text-muted-foreground">{t("Или выберите агентов. Каждый получит запрос и вложения.")}</p>
           <div className="grid max-h-36 gap-1 overflow-y-auto sm:grid-cols-2">
-            {activeAgents.filter((a) => a.agentId !== ORCHESTRATOR_AGENT_ID).map(({ agentId, title }) => (
+            {activeAgents.filter((a) => a.agentId !== ATLAS_ID).map(({ agentId, title }) => (
               <label key={agentId} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-accent has-checked:bg-brand/10">
                 <input type="checkbox" className="size-4 shrink-0 accent-brand" data-agent-id={agentId} checked={selected.has(agentId)}
                   onChange={(e) => selectTeam(e.target.checked
@@ -944,7 +947,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
                 } else if (targetAgent !== null) {
                   setTargetAgent(null);
                 } else {
-                  setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Атлас"), isOrchestrator: true });
+                  setTargetAgent({ id: ATLAS_ID, title: t("Атлас"), isOrchestrator: true });
                 }
               }
               ctrlDownRef.current = false;
@@ -1418,7 +1421,7 @@ export function SpaceThreadView({
     };
   }, [effectiveLastRead, flushMarkRead, isNearBottom, online, scroller, targetReadSeq]);
 
-  const references = useMemo(() => referenceIndex(agents, members ?? [], threads ?? [], spaces ?? []), [agents, members, threads, spaces]);
+  const references = useMemo(() => referenceIndex(agents, members ?? [], threads ?? [], spaces ?? [], t("Атлас")), [agents, members, threads, spaces, t]);
 
   const handleReviseWithAgent = useCallback(
     (docPath: string) => {

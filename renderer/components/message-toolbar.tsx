@@ -121,7 +121,7 @@ export default function MessageActions({ item, header, tail }: ToolbarProps) {
           onClick={(e) => jump(e.currentTarget, quote.messageId)}
           className="mb-2 block w-full min-w-0 rounded-md border-s-2 border-brand bg-background/40 px-3 py-1 text-start text-sm"
         >
-          <strong>{quote.author}</strong>
+          <strong>{quote.agentId==="harness"?t("Атлас"):quote.author}</strong>
           <span className="line-clamp-2 whitespace-pre-wrap text-muted-foreground">{quote.text}</span>
         </button>
       )}

@@ -210,6 +210,17 @@ test("e2e-spaces-2: переписка без агента, @sales-report и к�
   await expect(t.page.getByTestId("space-thread-feed")).toContainText("Дмитрий");
   await expect(t.page.getByTestId("space-thread-feed")).toContainText("Да, готов к ревью!");
 
+  await expect(t.page.getByTestId("agent-recipients")).toHaveCount(0);
+  gw.publishThread(createdSpaceId, createdThreadId, {
+    type: "thread.message", messageId: "to-atlas", text: "Проверь документ", addressedAgentIds: ["harness"],
+    author: { kind: "user", id: "user:7", name: "Дмитрий", role: "editor" },
+  });
+  await expect(t.page.getByTestId("agent-recipients")).toContainText("Атлас");
+  await expect(t.page.getByTestId("agent-recipients").locator("img")).toHaveAttribute("src", "/media/emoji-like.webp");
+  await input.fill("@Атл");
+  await t.page.getByTestId("mention-option").click();
+  await expect(input).toHaveValue("@Атлас ");
+
   await input.fill("Привет @sal");
   await expect(t.page.getByTestId("mention-popover")).toBeVisible();
   await t.page.getByTestId("mention-option").first().click();
