@@ -932,5 +932,18 @@
   "Установить Meridian0 {version}?": "Meridian0 {version} installieren?",
   "Сохраните изменения перед перезапуском приложения.": "Speichern Sie Ihre Änderungen vor dem Neustart der App.",
   "Позже": "Später",
-  "Обновить клиент": "Client aktualisieren"
+  "Обновить клиент": "Client aktualisieren",
+  "Архивация затронет всех участников": "Die Archivierung betrifft alle Mitglieder",
+  "Архивировать пространство": "Bereich archivieren",
+  "Архивировать тред": "Thread archivieren",
+  "Изменения в пространстве": "Änderungen im Bereich",
+  "Изменить пространство": "Bereich bearbeiten",
+  "Изменить состав участников": "Mitglieder verwalten",
+  "Нет доступа": "Kein Zugriff",
+  "Отправить сообщение": "Nachricht senden",
+  "Очистить": "Leeren",
+  "Переименовать тред": "Thread umbenennen",
+  "Права действуют во всём пространстве": "Die Rechte gelten im gesamten Bereich",
+  "Пространства и участники": "Bereiche und Mitglieder",
+  "Создать пространство": "Bereich erstellen"
 }

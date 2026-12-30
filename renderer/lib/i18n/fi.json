@@ -932,5 +932,18 @@
   "Установить Meridian0 {version}?": "Asennetaanko Meridian0 {version}?",
   "Сохраните изменения перед перезапуском приложения.": "Tallenna muutokset ennen sovelluksen uudelleenkäynnistystä.",
   "Позже": "Myöhemmin",
-  "Обновить клиент": "Päivitä sovellus"
+  "Обновить клиент": "Päivitä sovellus",
+  "Архивация затронет всех участников": "Arkistointi koskee kaikkia jäseniä",
+  "Архивировать пространство": "Arkistoi tila",
+  "Архивировать тред": "Arkistoi viestiketju",
+  "Изменения в пространстве": "Tilan muutokset",
+  "Изменить пространство": "Muokkaa tilaa",
+  "Изменить состав участников": "Hallitse jäseniä",
+  "Нет доступа": "Ei käyttöoikeutta",
+  "Отправить сообщение": "Lähetä viesti",
+  "Очистить": "Tyhjennä",
+  "Переименовать тред": "Nimeä viestiketju uudelleen",
+  "Права действуют во всём пространстве": "Oikeudet koskevat koko tilaa",
+  "Пространства и участники": "Tilat ja jäsenet",
+  "Создать пространство": "Luo tila"
 }

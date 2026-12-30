@@ -932,5 +932,18 @@
   "Установить Meridian0 {version}?": "Installera Meridian0 {version}?",
   "Сохраните изменения перед перезапуском приложения.": "Spara dina ändringar innan du startar om appen.",
   "Позже": "Senare",
-  "Обновить клиент": "Uppdatera klienten"
+  "Обновить клиент": "Uppdatera klienten",
+  "Архивация затронет всех участников": "Arkivering påverkar alla medlemmar",
+  "Архивировать пространство": "Arkivera utrymme",
+  "Архивировать тред": "Arkivera tråd",
+  "Изменения в пространстве": "Ändringar i utrymmet",
+  "Изменить пространство": "Redigera utrymme",
+  "Изменить состав участников": "Hantera medlemmar",
+  "Нет доступа": "Ingen åtkomst",
+  "Отправить сообщение": "Skicka meddelande",
+  "Очистить": "Rensa",
+  "Переименовать тред": "Byt namn på tråd",
+  "Права действуют во всём пространстве": "Behörigheterna gäller hela utrymmet",
+  "Пространства и участники": "Utrymmen och medlemmar",
+  "Создать пространство": "Skapa utrymme"
 }

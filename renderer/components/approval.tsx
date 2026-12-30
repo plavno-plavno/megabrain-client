@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkspacePlanPreview } from "./workspace-plan";
 import { TaskPlanPreview } from "./task-plan";
 import { useCallback, useEffect, useState } from "react";
 import { approvalApi, type ApprovalView } from "@/lib/api";
@@ -95,7 +96,7 @@ export function ApprovalScreen() {
               <dt className="text-muted-foreground">{t("Область")}</dt>
               <dd data-testid="approval-scope">{view.scope === "session" ? t("Разрешение действует до конца этого запуска агента") : t("Только этот вызов")}</dd>
             </dl>
-            {view.tool === "create_task" ? <TaskPlanPreview args={view.args} /> : <div className="flex min-h-0 flex-1 flex-col">
+            {view.tool === "workspace_apply" ? <WorkspacePlanPreview args={view.args} /> : view.tool === "create_task" ? <TaskPlanPreview args={view.args} /> : <div className="flex min-h-0 flex-1 flex-col">
               <p className="mb-1 shrink-0 text-sm text-muted-foreground">{t("Параметры вызова")}</p>
               <pre dir="ltr" data-testid="approval-args" className="min-h-24 flex-1 overflow-auto rounded-xl border border-border bg-sidebar p-4 font-mono text-xs whitespace-pre-wrap break-words">
                 {view.args}

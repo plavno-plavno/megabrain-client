@@ -939,5 +939,18 @@
   "Установить Meridian0 {version}?": "Install Meridian0 {version}?",
   "Сохраните изменения перед перезапуском приложения.": "Save your changes before restarting the app.",
   "Позже": "Later",
-  "Обновить клиент": "Update client"
+  "Обновить клиент": "Update client",
+  "Архивация затронет всех участников": "Archiving affects all members",
+  "Архивировать пространство": "Archive space",
+  "Архивировать тред": "Archive thread",
+  "Изменения в пространстве": "Space changes",
+  "Изменить пространство": "Edit space",
+  "Изменить состав участников": "Change membership",
+  "Нет доступа": "No access",
+  "Отправить сообщение": "Send message",
+  "Очистить": "Clear",
+  "Переименовать тред": "Rename thread",
+  "Права действуют во всём пространстве": "Access applies to the entire space",
+  "Пространства и участники": "Spaces and members",
+  "Создать пространство": "Create space"
 }

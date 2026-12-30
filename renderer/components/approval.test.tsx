@@ -103,3 +103,16 @@ it("shows both inputs and the exact reviewer instruction before approval", () =>
   const preview = screen.getByTestId("task-plan").querySelector("dl");
   for (const value of ["D-111", "D-112", "auditor · v2", "Check the amount", "До 4 вызовов"]) expect(preview?.textContent).toContain(value);
 });
+
+it("shows the exact space, roles, recipients and threads in a single approval",async()=>{
+ const args=JSON.stringify({stamp:"snapshot",actor:{name:"Дмитрий",userId:"user:1"},space:null,
+ members:[{name:"Алиса",userId:"user:2",before:null,after:"editor"}],
+ command:{op:"create_space",title:"Бюджет",members:[{userId:"user:2",role:"editor"}],threads:["Финансы"]}});
+ const view:ApprovalView={kind:"server",requestId:"workspace",tool:"workspace_apply",scope:"call",runId:"r",args};
+ (globalThis as {megabrainApproval?:unknown}).megabrainApproval={current:async()=>view,onChange:()=>()=>undefined,decide:vi.fn()};
+ render(<ApprovalScreen/>);
+ const plan=await screen.findByTestId("workspace-plan");
+ for(const text of ["Дмитрий","Владелец","Бюджет","Алиса","user:2","Редактор","Финансы","во всём пространстве"]) expect(plan.textContent).toContain(text);
+ expect(screen.getByTestId("approval-args").textContent).toBe(args);
+ expect(screen.getAllByTestId("approval-approve")).toHaveLength(1);
+});
