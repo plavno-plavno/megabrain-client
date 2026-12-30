@@ -1,4 +1,4 @@
-# Phase 1 builds are for internal pilot only, without signing or auto-update (design, Non-Goals).
+# The release bootstrap verifies the signed application feed independently of installer publishing.
 appId: ai.plavno.megabrain
 productName: Meridian0
 directories:
@@ -18,3 +18,7 @@ mac:
   identity: null
 win:
   target: [nsis]
+protocols:
+  - name: Meridian
+    schemes: [megabrain]
+artifactName: "Meridian-${version}-${arch}.${ext}"

@@ -76,6 +76,8 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `setActiveView` | `ui.setActiveView` | Сообщить main-процессу текущий экран, открытый Space/тред и фокус окна |
 | `pinArtifact` | `artifacts.pin` | Закрепить или открепить итоговый артефакт в пространстве |
 | `cancelTask` | `task.cancel` | Остановить задачу (`task.cancel`) |
+| `listRecurring` | `recurring.list` | Личные поручения, область контекста, история и расход |
+| `controlRecurring` | `recurring.control` | Пауза, продолжение, отмена, перезапуск и подтверждение текущей версии |
 | `pickFolder` | `roots.pick` | Открыть папку: системный диалог открывает main, путь строкой не принимается |
 | `closeFolder` | `roots.close` | Закрыть открытую папку |
 | `setFilesEnabled` | `files.setEnabled` | Выключатель доступа к файлам |

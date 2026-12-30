@@ -1,3 +1,4 @@
+import { TaskCommand } from "./recurring.js";
 import { LANGUAGES } from "./i18n.js";
 import { z } from "zod";
 import {
@@ -52,6 +53,8 @@ export const MAIN_INVOKE = {
   ]),
   /** Retry an unsent message (only on user action). */
   "dialog.retry": z.tuple([z.object({ clientMessageId: z.string().min(1).max(200), streamKey: streamKeySchema.optional() }).strict()]),
+  "recurring.list": z.tuple([z.number().int().min(0).max(100000)]),
+  "recurring.control": z.tuple([TaskCommand]),
   /** Stop the task. */
   "task.cancel": z.tuple([z.object({ taskId: z.string().min(1).max(512) }).strict()]),
   /** Open a folder: the user selects the path in a system dialog opened by main. */

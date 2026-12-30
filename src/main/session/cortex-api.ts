@@ -1,3 +1,4 @@
+import { RecurringTask, type TaskCommand } from "../../shared/recurring.js";
 import { z } from "zod";
 import { UserQuotaSnapshot } from "../../shared/quotas.js";
 import {
@@ -116,6 +117,18 @@ export class CortexApi {
 
   getNotifications(token: string) {
     return this.call("/api/v1/me/notifications", { method: "GET", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
+  }
+
+  listRecurring(token: string, page: number) {
+    return this.call("/api/v1/me/tasks?page=" + page, { method: "GET", headers: { authorization: "Bearer " + token } }, z.array(RecurringTask));
+  }
+
+  controlRecurring(token: string, command: TaskCommand) {
+    return this.call(
+      "/api/v1/me/tasks/control",
+      { method: "POST", headers: { authorization: "Bearer " + token }, body: JSON.stringify(command) },
+      z.object({ ok: z.literal(true) }),
+    );
   }
 
   /** Notification channel; a new phone number is saved only after code verification. */
