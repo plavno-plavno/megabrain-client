@@ -3,6 +3,7 @@ import { request as httpsRequest } from "node:https";
 import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { prepareLinuxRestart, restartArgs } from "./restart.js";
 import { watchReleases } from "./release-monitor.js";
 import { releaseDownloader } from "./updates.js";
 import { AppLock } from "./app-lock.js";
@@ -530,7 +531,23 @@ handle("update.restart", async (args) => {
       cancelId: 1,
     });
     if (response !== 0 || appLock.locked || window.isDestroyed() || !releases.canRestart(version)) return false;
-    app.relaunch();
+    try {
+      if (process.platform === "linux") {
+        const ok = await prepareLinuxRestart(process.env.APPIMAGE || process.execPath, restartArgs(process.argv.slice(1)),
+          () => !appLock.locked && !window.isDestroyed() && !!releases?.canRestart(version));
+        if (!ok) return false;
+      } else {
+        app.relaunch();
+      }
+    } catch {
+      if (!window.isDestroyed() && !appLock.locked) {
+        await dialog.showMessageBox(window, {
+          type: "warning",
+          message: tr("Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления."),
+        });
+      }
+      return false;
+    }
     app.quit();
     return true;
   } finally {

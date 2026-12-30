@@ -964,5 +964,6 @@
   "Загрузить фото": "Prześlij zdjęcie",
   "Убрать своё фото": "Usuń własne zdjęcie",
   "JPG, PNG или WebP до 8 МБ": "JPG, PNG lub WebP do 8 MB",
-  "Не удалось сохранить фото. Попробуйте ещё раз.": "Nie udało się zapisać zdjęcia. Spróbuj ponownie."
+  "Не удалось сохранить фото. Попробуйте ещё раз.": "Nie udało się zapisać zdjęcia. Spróbuj ponownie.",
+  "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Nie udało się automatycznie uruchomić ponownie aplikacji Meridian. Zamknij ją i otwórz ponownie, aby zainstalować aktualizację."
 }
