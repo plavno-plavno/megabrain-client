@@ -17,6 +17,7 @@ if (target) {
 } else if (/Macintosh/.test(navigator.userAgent)) {
   select("#download span").textContent = "Выбрать версию для Mac";
   select("#hint").textContent = "Apple Silicon или Intel";
+  select("#mac-guide").hidden = false;
 }
 const releases = [...document.querySelectorAll(".release")];
 const toggle = select("#toggle");
