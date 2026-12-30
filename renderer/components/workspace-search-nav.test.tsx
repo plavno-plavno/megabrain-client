@@ -538,18 +538,72 @@ describe("Atlas navigation", () => {
     fireEvent.change(field,{target:{value:text}});
     fireEvent.submit(screen.getByTestId("composer"));
   };
-  it("opens a thread in the current window, highlights it and restores a personal draft",async()=>{
+  it("opens a thread from the personal composer and highlights it",async()=>{
     Element.prototype.scrollIntoView=vi.fn();
     const {openThread}=setupApp({});
-    fireEvent.change(await screen.findByTestId("input"),{target:{value:"личный черновик"}});
-    fireEvent.click(screen.getByTestId("atlas-nav"));
-    const input=screen.getByTestId("atlas-query");
-    fireEvent.change(input,{target:{value:"Атлас, открой #Релиз Q4"}});
-    fireEvent.submit(input.closest("form")!);
+    expect(screen.queryByTestId("atlas-nav")).toBeNull();
+    await prompt("Атлас, открой #Релиз Q4");
     await waitFor(()=>expect(openThread).toHaveBeenCalledWith({spaceId:"spc_alpha",threadId:"thr_2"}));
     await waitFor(()=>expect(document.querySelector('[data-thread-id="thr_2"]')?.getAttribute("data-atlas-highlight")).toBe("true"));
     fireEvent.click(screen.getByTestId("atlas-back"));
-    expect((await screen.findByTestId("input") as HTMLTextAreaElement).value).toBe("личный черновик");
+    expect((await screen.findByTestId("input") as HTMLTextAreaElement).value).toBe("");
+  });
+  it.each(["ты можешь меня перекниуть в новый диалог отсюда", "@Атлас, перекинь меня в новый диалог", "Открой мне новый диалог"])("opens a fresh conversation without publishing the request: %s",async text=>{
+    const {switchConversation}=setupApp({});
+    await prompt("Открой тред Релиз Q4");
+    const field=await screen.findByTestId("thread-input");
+    const client=(globalThis as unknown as {megabrain:MegabrainApi}).megabrain;
+    const send = vi.fn(); client.sendMessage=send;
+    fireEvent.change(field,{target:{value:text}});
+    fireEvent.submit(screen.getByTestId("thread-composer"));
+    const input=await screen.findByTestId("input") as HTMLTextAreaElement;
+    expect(switchConversation).toHaveBeenCalledExactlyOnceWith();
+    expect(send).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    fireEvent.click(screen.getByTestId("atlas-back"));
+    expect((await screen.findByTestId("thread-input") as HTMLTextAreaElement).value).toBe("");
+  });
+  it("handles a failed switch locally and retains the unsent request",async()=>{
+    const {switchConversation}=setupApp({switchConversation:async()=>({ok:false,error:{code:"conflict",message:"busy"}})});
+    await prompt("Открой тред Релиз Q4");
+    const field=await screen.findByTestId("thread-input") as HTMLTextAreaElement;
+    const client=(globalThis as unknown as {megabrain:MegabrainApi}).megabrain;
+    const send=vi.fn();client.sendMessage=send;
+    fireEvent.change(field,{target:{value:"переключи меня в новый диалог"}});
+    fireEvent.submit(screen.getByTestId("thread-composer"));
+    await screen.findByText(/Дождитесь ответа помощника/);
+    expect(switchConversation).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(field.value).toContain("новый диалог");
+  });
+  it("uses the thread composer for Atlas navigation, leaves coworker messages alone",async()=>{
+    const {switchConversation}=setupApp({});
+    await prompt("Открой тред Релиз Q4");
+    const field=await screen.findByTestId("thread-input");
+    const client=(globalThis as unknown as {megabrain:MegabrainApi}).megabrain;
+    const send=vi.fn();client.sendMessage=send;
+    fireEvent.change(field,{target:{value:"@Атлас, покажи где прикрепить файл"}});
+    fireEvent.submit(screen.getByTestId("thread-composer"));
+    await waitFor(()=>expect(screen.getByTestId("thread-attach").dataset.atlasHighlight).toBe("true"));
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.change(field,{target:{value:"@user:7 открой новый диалог"}});
+    fireEvent.submit(screen.getByTestId("thread-composer"));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(switchConversation).not.toHaveBeenCalled();
+  });
+  it("does not follow suggestions from conversation history without a local click",async()=>{
+    const {switchConversation}=setupApp({initialDialog:{...emptyDialog(),items:[{kind:"assistant",id:"m1",text:"Откройте «Диалоги» → «Новый диалог».",final:true}]}});
+    const action = await screen.findByTestId("atlas-new-dialog");
+    expect(switchConversation).not.toHaveBeenCalled();
+    fireEvent.click(action);
+    await waitFor(()=>expect(switchConversation).toHaveBeenCalledExactlyOnceWith());
+  });
+  it("opens a new dialog directly from another personal dialog",async()=>{
+    const {switchConversation}=setupApp({});
+    await prompt("Ты можешь меня перекинуть в новый диалог отсюда?");
+    await waitFor(()=>expect(switchConversation).toHaveBeenCalledExactlyOnceWith());
+    expect((await screen.findByTestId("input") as HTMLTextAreaElement).value).toBe("");
   });
   it("offers a separate personal chat before sending, without copying a thread draft",async()=>{
     Element.prototype.scrollIntoView=vi.fn();

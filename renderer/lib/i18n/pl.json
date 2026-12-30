@@ -1055,17 +1055,15 @@
   "Добавить участника": "Dodaj członka",
   "Есть ещё результаты. Уточните запрос.": "Jest więcej wyników. Zawęź wyszukiwanie.",
   "Завершить": "Zakończ",
-  "Куда вас провести?": "Dokąd chcesz przejść?",
   "Куда перейти?": "Co otworzyć?",
-  "Навигация с Атласом": "Nawigacja z Atlasem",
   "Не удалось открыть раздел. Проверьте подключение.": "Nie udało się otworzyć. Sprawdź połączenie.",
   "Нужна роль редактора или владельца.": "Wymagana jest rola redaktora lub właściciela.",
-  "Открой #показ или покажи, где подключить контекст": "Otwórz #launch lub pokaż, gdzie dodać kontekst",
   "Показать в Meridian": "Pokaż w Meridian",
   "Раздел недоступен. Проверьте права или выберите другое место.": "Brak dostępu. Sprawdź uprawnienia lub wybierz inne miejsce.",
   "Сначала завершите работу с вложениями в личном диалоге.": "Najpierw zakończ pracę z załącznikami w osobistej rozmowie.",
   "Совпадений нет. Уточните название или проверьте доступ.": "Brak wyników. Sprawdź nazwę lub uprawnienia.",
   "Только владелец может приглашать участников.": "Tylko właściciel może zapraszać członków.",
   "Участники пространства не видят личный диалог. Уже отправленное останется в треде.": "Członkowie przestrzeni nie widzą rozmów osobistych. Wysłane wiadomości zostają w wątku.",
-  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "To wspólny wątek. Aby porozmawiać prywatnie, zacznij nową rozmowę. Tekst i załączniki pozostaną tutaj."
+  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "To wspólny wątek. Aby porozmawiać prywatnie, zacznij nową rozmowę. Tekst i załączniki pozostaną tutaj.",
+  "В личном диалоге есть черновик. Сначала сохраните или отправьте его.": "Masz szkic w rozmowie osobistej. Najpierw go zapisz lub wyślij."
 }

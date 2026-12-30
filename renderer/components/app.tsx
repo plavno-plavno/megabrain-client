@@ -1,8 +1,8 @@
 "use client";
 import {ReactionCounts,MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
-import { AtlasBar, AtlasGuide, AtlasToggle, useAtlas, useWorkspaceDraft } from "./atlas-guide";
-import type { AtlasTab, Destination } from "@/lib/atlas-navigation";
+import { AtlasFeedback, AtlasGuide, NewDialogShortcut, useAtlas, useWorkspaceDraft } from "./atlas-guide";
+import { newDialogRequest, type AtlasTab, type Destination } from "@/lib/atlas-navigation";
 import { TelegramFragment, TelegramSources } from "./telegram";
 
 import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
@@ -33,7 +33,7 @@ import { QuotaIndicator } from "@/components/quota-indicator";
 import { ArtifactCard, AttachmentChip, extractTransferFiles, SentAttachments, SpaceFilesPage, useFileDrop, useSpaceFileActions } from "@/components/space-files";
 import { LockControl } from "./workspace-lock";
 import { SpacesNav } from "@/components/spaces-nav";
-import { WorkspaceSearchPalette } from "@/components/workspace-search";
+
 import { Button } from "@/components/ui/button";
 import { api, type ArtifactDocMeta, type ArtifactPageMeta, type OpEntry, type QuotaExceededDetail, type SearchHit, type UiEvent, type UiSnapshot, type UserQuotaSnapshot } from "@/lib/api";
 import { CitationList, DbCitationNotice, Markdown } from "@/lib/markdown";
@@ -56,6 +56,7 @@ import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabul
 const NotificationPrompt = lazy(() => import("./notifications").then((m) => ({ default: m.NotificationPrompt })));
 const Settings = lazy(() => import("./notifications").then((m) => ({ default: m.Settings })));
 const LazyTour = lazy(() => import("./orbit-tour").then((m) => ({ default: m.OrbitTour })));
+const WorkspaceSearchPalette = lazy(() => import("@/components/workspace-search").then((m) => ({ default: m.WorkspaceSearchPalette })));
 const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
 const DirectChat = lazy(() => import("./direct-chat").then((m) => ({ default: m.DirectChat })));
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
@@ -303,7 +304,8 @@ export function App() {
   const activePeer = page?.kind === "direct" ? page.id : undefined;
   const [navTarget, setNavTarget] = useState<NavTarget | null>(null);
   const [activeThread, setActiveThread] = useState<{ spaceId: string; threadId: string | null } | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
+  // Load search on first use and retain the query when closed.
+  const [searchOpen, setSearchOpen] = useState<boolean>();
   const [searchSessionKey, setSearchSessionKey] = useState(0);
   const [personalFocus, setPersonalFocus] = useState<MessageFocusTarget | null>(null);
   const [personalHistory, setPersonalHistory] = useState<{ state: HistoricalContextState; nonce: number } | null>(null);
@@ -410,7 +412,7 @@ export function App() {
       setPage(null);
       wasSignedOut.current = true;
       setEntered(false);
-      setSearchOpen(false);
+      setSearchOpen(undefined);
       setSearchSessionKey((k) => k + 1);
       setPersonalFocus(null);
       setPersonalHistory(null);
@@ -1026,7 +1028,6 @@ export function App() {
               ? spaceStreamKey(screen.spaceId, activeThread.threadId) : undefined} />
         </div>
         <div className={cn("mt-auto flex shrink-0 flex-col gap-1 px-2 py-2", compact && "items-center")}>
-          <AtlasToggle compact={compact}/>
           {tour.available && <TourNav tour={tour} compact={compact} ref={tourEntry} />}
           <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
           <Suspense fallback={null}><UserSettings onChannels={handleOpenSettingsScreen} key={account} account={account} email={email} avatarUrl={s.status.session.avatarUrl} customAvatar={s.status.session.customAvatar} compact={compact} light={light} setLight={setLight} /></Suspense>
@@ -1058,7 +1059,7 @@ export function App() {
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <AtlasBar/>
+        <AtlasFeedback/>
         {s.status.session.ephemeral ? <Banner tone="warn">{t("Хранилище ключей недоступно: после перезапуска потребуется войти снова.")}</Banner> : null}
         {s.status.policy === null ? <Banner tone="muted">{t("Политика устройства не получена: доступ к файлам временно недоступен.")}</Banner> : null}
         {s.error ? (
@@ -1160,14 +1161,16 @@ export function App() {
         </div>
         </Activity>
       </section>
-      <WorkspaceSearchPalette
-        key={searchSessionKey}
-        open={searchOpen}
-        online={s.status.connection === "online"}
-        activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
-        onClose={() => setSearchOpen(false)}
-        onSelect={handleSearchSelect}
-      />
+      {searchOpen !== undefined && <Suspense fallback={null}>
+        <WorkspaceSearchPalette
+          key={searchSessionKey}
+          open={searchOpen}
+          online={s.status.connection === "online"}
+          activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
+          onClose={() => setSearchOpen(false)}
+          onSelect={handleSearchSelect}
+        />
+      </Suspense>}
     </div>
     </PagePreviewOcclusionProvider>
     </AtlasGuide>
@@ -1333,6 +1336,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
           <div className="min-w-0 flex-1 text-lg leading-relaxed">
             <MessageActions item={item} header={<strong className="text-foreground">{t("Атлас")}</strong>}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
+            {item.final && <NewDialogShortcut text={item.text}/>}
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
             <ReactionCounts item={item} />
           </div>
@@ -1642,6 +1646,7 @@ export const ChatComposer = memo(function ChatComposer({
   const actions=useActions(), keys=useMessageKeys();
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (newDialogRequest(text) && atlas?.ask(text)) return;
     if(actions?.reply){
       const paths=attachments.flatMap(x=>x.state==="ready"&&x.path?[x.path]:[]);
       const value=text.trim()||(paths.length?t("Посмотри приложенные файлы."):"");
@@ -1663,6 +1668,7 @@ export const ChatComposer = memo(function ChatComposer({
       className="chat-composer mx-auto w-full max-w-chat px-6 pb-5"
       data-testid="composer"
     >
+      <AtlasFeedback inChat/>
       <ReplyBar/>
       <ContextBar
         selfUserId={selfUserId}

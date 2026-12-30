@@ -1055,17 +1055,15 @@
   "Добавить участника": "Lisää jäsen",
   "Есть ещё результаты. Уточните запрос.": "Lisää tuloksia saatavilla. Tarkenna hakua.",
   "Завершить": "Lopeta",
-  "Куда вас провести?": "Minne haluat siirtyä?",
   "Куда перейти?": "Mikä avataan?",
-  "Навигация с Атласом": "Navigoi Atlaksen kanssa",
   "Не удалось открыть раздел. Проверьте подключение.": "Avaaminen epäonnistui. Tarkista yhteys.",
   "Нужна роль редактора или владельца.": "Tarvitset muokkaajan tai omistajan oikeudet.",
-  "Открой #показ или покажи, где подключить контекст": "Avaa #launch tai näytä kontekstin liittäminen",
   "Показать в Meridian": "Näytä Meridianissa",
   "Раздел недоступен. Проверьте права или выберите другое место.": "Ei käytettävissä. Tarkista oikeudet tai valitse toinen kohde.",
   "Сначала завершите работу с вложениями в личном диалоге.": "Viimeistele ensin henkilökohtaisen keskustelun liitteet.",
   "Совпадений нет. Уточните название или проверьте доступ.": "Ei osumia. Tarkista nimi tai käyttöoikeudet.",
   "Только владелец может приглашать участников.": "Vain omistaja voi kutsua jäseniä.",
   "Участники пространства не видят личный диалог. Уже отправленное останется в треде.": "Tilan jäsenet eivät näe henkilökohtaisia keskusteluja. Lähetetyt viestit säilyvät ketjussa.",
-  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Tämä on jaettu ketju. Aloita uusi keskustelu yksityistä viestintää varten. Teksti ja liitteet pysyvät täällä."
+  "Это общий тред. Для личного разговора начните новый диалог. Текст и вложения останутся здесь.": "Tämä on jaettu ketju. Aloita uusi keskustelu yksityistä viestintää varten. Teksti ja liitteet pysyvät täällä.",
+  "В личном диалоге есть черновик. Сначала сохраните или отправьте его.": "Henkilökohtaisessa keskustelussa on luonnos. Tallenna tai lähetä se ensin."
 }
