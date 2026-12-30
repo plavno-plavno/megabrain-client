@@ -35,6 +35,7 @@ export function lockNavigation(wc: WebContents): void {
 
 export interface WindowOptions {
   readonly preload: string;
+  readonly icon: string;
   readonly url: string;
   readonly width?: number;
   readonly height?: number;
@@ -47,6 +48,7 @@ export interface WindowOptions {
 /** Sandboxed renderer window without Node.js (task 2.1). */
 export function createSecureWindow(o: WindowOptions): BrowserWindow {
   const win = new BrowserWindow({
+    icon: o.icon,
     width: o.width ?? 1100,
     height: o.height ?? 760,
     title: o.title ?? "Meridian0",

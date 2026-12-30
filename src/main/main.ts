@@ -63,6 +63,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const root = join(__dirname, "..", "..");
+const appIcon = join(root, "renderer", "out", "media", "meridian-icon.png");
 const profile = app.getPath("userData");
 const CONFIG = {
   cortexUrl: process.env.MB_CORTEX_URL ?? "https://meridian.188.166.1.172.nip.io",
@@ -83,7 +84,7 @@ let restoring = true;
 const notifications = new Set<Notification>();
 function notifyDesktop(title: string, body: string, onClick?: () => void) {
   if (appLock.locked || !Notification.isSupported()) return;
-  const n = new Notification({ title, body });
+  const n = new Notification({ title, body, icon: appIcon });
   notifications.add(n);
   n.on("close", () => notifications.delete(n));
   n.on("failed", () => notifications.delete(n));
@@ -276,6 +277,7 @@ const approvals = new ApprovalQueue(
         return;
       }
       approvalWindow = createSecureWindow({
+        icon: appIcon,
         preload: join(root, "dist", "preload", "approval-preload.cjs"),
         url: `${APP_SCHEME}://${APP_HOST}/approval`,
         width: 620,
@@ -1069,6 +1071,7 @@ app.on("second-instance", (_e, argv) => {
 
 function openMain(): void {
   mainWindow = createSecureWindow({
+    icon: appIcon,
     preload: join(root, "dist", "preload", "preload.cjs"),
     url: `${APP_SCHEME}://${APP_HOST}/`,
     forwardConsole: !app.isPackaged && !E2E,
@@ -1089,6 +1092,7 @@ function openMain(): void {
 }
 
 void app.whenReady().then(async () => {
+  app.dock?.setIcon(appIcon);
   if (!E2E) app.setAsDefaultProtocolClient("megabrain");
   secrets.attach(await initSecretStore());
   const site = await staticSite(join(root, "renderer", "out"));

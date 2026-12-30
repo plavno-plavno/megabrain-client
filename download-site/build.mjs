@@ -12,7 +12,7 @@ const assets = "meridian-" + version;
 mkdirSync(join(out, assets), { recursive: true });
 for (const file of ["manrope-cyrillic-wght-normal.woff2", "manrope-latin-wght-normal.woff2", "manrope-license.txt", "site.css", "site.js"])
   copyFileSync(file, join(out, assets, file));
-for (const file of ["logo-mask.png", "noli-wave.webp", "noli-notices.webp"]) copyFileSync(join("../renderer/public/media", file), join(out, assets, file));
+for (const file of ["meridian-icon.png", "logo-mask.png", "noli-wave.webp", "noli-notices.webp"]) copyFileSync(join("../renderer/public/media", file), join(out, assets, file));
 const escape = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const history = releases
