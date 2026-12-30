@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Check, Languages, Moon, Settings2, Sun, X } from "lucide-react";
 import { isLanguage, LANGUAGES, type Language } from "../../src/shared/i18n";
 import { api } from "@/lib/api";
@@ -9,9 +9,11 @@ import { cn } from "@/lib/utils";
 import { usePagePreviewOcclude } from "./page-preview-occlusion";
 import { LockControl } from "./workspace-lock";
 
+const ProfilePhoto = lazy(() => import("./profile-photo").then((m) => ({ default: m.ProfilePhoto })));
+
 const languages = LANGUAGES.map((code) => ({ code, name: new Intl.DisplayNames([code], { type: "language" }).of(code) ?? code }));
 
-export function UserSettings({ compact, light, setLight }: { compact: boolean; light: boolean; setLight: (light: boolean) => void }) {
+export function UserSettings({ compact, light, setLight, email, avatarUrl, customAvatar }: { email?: string; avatarUrl?: string | null; customAvatar?: boolean; compact: boolean; light: boolean; setLight: (light: boolean) => void }) {
   const { t, lang } = useI18n();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -97,6 +99,7 @@ export function UserSettings({ compact, light, setLight }: { compact: boolean; l
               <X className="size-4" />
             </button>
           </div>
+          <Suspense fallback={null}><ProfilePhoto email={email} avatarUrl={avatarUrl} custom={customAvatar} /></Suspense>
           <label className="block space-y-2 text-sm">
             <span className="flex items-center gap-2">
               <Languages className="size-4 text-muted-foreground" />

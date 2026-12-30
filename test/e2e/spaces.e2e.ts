@@ -524,6 +524,13 @@ test("e2e-spaces-7: упоминание участника и переходы 
 test("настройки пользователя меняют язык и тему без закрытия треда", async () => {
   await expect(t.page.getByTestId("theme-toggle")).toHaveCount(0);
   await t.page.getByTestId("user-settings").click();
+  await t.page.getByTestId("avatar-input").setInputFiles("renderer/public/media/emoji-wave.webp");
+  const photo = t.page.locator("#preferences [data-testid=user-avatar] img");
+  await expect(photo).toHaveAttribute("src", /^data:image\/webp;base64,/);
+  expect(cortex.users.get("user:42")?.avatarUrl).toBe(await photo.getAttribute("src"));
+  await t.page.getByTestId("avatar-reset").click();
+  await expect(photo).toHaveCount(0);
+  expect(cortex.users.get("user:42")?.avatarUrl).toBeNull();
   await t.page.getByTestId("theme-light").click();
   const html = t.page.locator("html");
   await expect(html).not.toHaveClass(/dark/);

@@ -61,6 +61,7 @@ export interface RequestChannel {
 }
 
 export interface ClientCoreOptions {
+  readonly avatar?: () => { avatarUrl?: string | null; customAvatar?: boolean };
   readonly gatewayUrl: string;
   readonly gatewayCa?: string;
   readonly session: SessionManager;
@@ -138,6 +139,7 @@ export class ClientCore {
     return {
       session: {
         state: s.state,
+        ...(s.state === "signed_in" ? this.o.avatar?.() : {}),
         ...(s.account ? { userId: s.account.userId, tenant: s.account.tenant, email: s.account.email } : {}),
         ...(s.reason ? { reason: s.reason } : {}),
         ephemeral: s.ephemeral,

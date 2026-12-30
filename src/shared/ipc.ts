@@ -80,6 +80,7 @@ export const MAIN_INVOKE = {
   "settings.testNotification": z.tuple([]),
   /** UI language: from cortex profile, or last known / OS language before sign-in. Changes arrive via the `language` event. */
   "settings.getLanguage": z.tuple([]),
+  "settings.setAvatar": z.tuple([z.string().max(80000).regex(/^data:image\/webp;base64,[A-Za-z0-9+/]+=*$/).nullable()]),
   "settings.setLanguage": z.tuple([z.enum(LANGUAGES)]),
   /** Open a pending approval request in the approval window. */
   "approval.open": z.tuple([z.object({ requestId: z.string().min(1).max(600) }).strict()]),

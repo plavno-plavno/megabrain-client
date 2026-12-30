@@ -959,5 +959,10 @@
   "Привет, я Атлас!": "Hej, jag är Atlas!",
   "Напишите Атласу…": "Skriv till Atlas…",
   "Поручить Атласу": "Låt Atlas bestämma",
-  "Атлас может сам вступить в разговор. Отправьте /quiet для тишины или /participate для возобновления.": "Atlas kan delta. Pausa med /quiet och återuppta med /participate."
+  "Атлас может сам вступить в разговор. Отправьте /quiet для тишины или /participate для возобновления.": "Atlas kan delta. Pausa med /quiet och återuppta med /participate.",
+  "Фото профиля": "Profilbild",
+  "Загрузить фото": "Ladda upp bild",
+  "Убрать своё фото": "Ta bort egen bild",
+  "JPG, PNG или WebP до 8 МБ": "JPG, PNG eller WebP upp till 8 MB",
+  "Не удалось сохранить фото. Попробуйте ещё раз.": "Det gick inte att spara bilden. Försök igen."
 }

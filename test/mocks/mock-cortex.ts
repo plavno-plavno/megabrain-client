@@ -47,6 +47,7 @@ export interface MockDirectoryDept {
 
 export interface MockUser {
   language?: string;
+  avatarUrl?: string | null;
   id: string;
   tenant: string;
   email: string;
@@ -235,9 +236,17 @@ export async function startMockCortex(): Promise<MockCortex> {
         });
         const path = u.pathname.slice("/api/v1/me".length);
         if (path === "/notifications" && req.method === "GET") return json(res, 200, view());
+        if (path === "/settings/avatar" && req.method === "PUT") {
+          const { avatar } = await readBody(req);
+          // Cortex decodes the uploaded crop and returns a much smaller WebP.
+          user.avatarUrl = typeof avatar === "string" && avatar.startsWith("data:image/webp;base64,")
+            ? "data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"
+            : null;
+          return json(res, 200, { avatarUrl: user.avatarUrl, customAvatar: Boolean(user.avatarUrl) });
+        }
         if (path === "/settings" && req.method === "PUT") user.language = String((await readBody(req)).language);
         if (path === "/settings" && (req.method === "GET" || req.method === "PUT"))
-          return json(res, 200, { language: user.language ?? "ru", languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] });
+          return json(res, 200, { language: user.language ?? "ru", avatarUrl: user.avatarUrl ?? null, customAvatar: Boolean(user.avatarUrl), languages: ["ru", "en", "de", "es", "sv", "fi", "pl", "ar", "ur"], rtl: ["ar", "ur"] });
         if (path === "/quotas" && req.method === "GET") {
           const snap = quotas.get(user.id);
           if (!snap) return json(res, 404, { code: "not_found", message: "quotas not enabled" });

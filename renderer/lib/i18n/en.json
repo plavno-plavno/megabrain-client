@@ -966,5 +966,10 @@
   "Привет, я Атлас!": "Hi, I’m Atlas!",
   "Напишите Атласу…": "Message Atlas…",
   "Поручить Атласу": "Let Atlas decide",
-  "Атлас может сам вступить в разговор. Отправьте /quiet для тишины или /participate для возобновления.": "Atlas can join in. Send /quiet to pause or /participate to resume."
+  "Атлас может сам вступить в разговор. Отправьте /quiet для тишины или /participate для возобновления.": "Atlas can join in. Send /quiet to pause or /participate to resume.",
+  "Фото профиля": "Profile photo",
+  "Загрузить фото": "Upload photo",
+  "Убрать своё фото": "Remove custom photo",
+  "JPG, PNG или WebP до 8 МБ": "JPG, PNG or WebP up to 8 MB",
+  "Не удалось сохранить фото. Попробуйте ещё раз.": "Could not save your photo. Please try again."
 }

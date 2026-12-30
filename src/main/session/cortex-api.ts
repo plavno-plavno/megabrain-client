@@ -8,7 +8,7 @@ import {
   type SpaceAgentView,
   type SpaceConnectionView,
   type SpaceDetails,
-  type SpaceMemberView,
+  SpaceMemberView,
   type SpaceSummary,
 } from "../../shared/spaces.js";
 import { LoginError, OIDC_CLIENT_ID, OIDC_REDIRECT_URI } from "./oidc.js";
@@ -42,7 +42,8 @@ export const NotificationSettings = z.object({
 });
 export type NotificationSettings = z.infer<typeof NotificationSettings>;
 /** User settings: UI language, list of deployment languages, and right-to-left languages. */
-export const UserSettings = z.object({ language: z.string(), languages: z.array(z.string()).default([]), rtl: z.array(z.string()).default([]) });
+const AvatarSettings = z.object({ avatarUrl: z.string().max(4096).nullable(), customAvatar: z.boolean() });
+export const UserSettings = AvatarSettings.partial().extend({ language: z.string(), languages: z.array(z.string()).default([]), rtl: z.array(z.string()).default([]) });
 
 export interface SessionTokens {
   readonly accessToken: string;
@@ -178,6 +179,12 @@ export class CortexApi {
     }, UserSettings);
   }
 
+  setAvatar(token: string, avatar: string | null) {
+    return this.call("/api/v1/me/settings/avatar", {
+      method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ avatar }),
+    }, AvatarSettings);
+  }
+
   getSettings(token: string) {
     return this.call("/api/v1/me/settings", { method: "GET", headers: { authorization: `Bearer ${token}` } }, UserSettings);
   }
@@ -309,6 +316,7 @@ const CortexSpaceCard = z.object({
     .array(
       z.object({
         userId: z.union([z.number(), z.string()]),
+        avatarUrl: SpaceMemberView.shape.avatarUrl,
         departmentId: z.number().int().positive().nullable().optional(),
         departmentName: z.string().nullable().optional(),
         departmentPath: z.string().nullable().optional(),
@@ -351,6 +359,7 @@ const CortexSpaceMutation = z.union([CortexSpaceCard, z.record(z.string(), z.unk
 function toSpaceDetails(r: z.infer<typeof CortexSpaceCard>): SpaceDetails {
   const members: SpaceMemberView[] = r.members.map((m) => ({
     userId: m.ref ?? String(m.userId),
+    ...(m.avatarUrl ? { avatarUrl: m.avatarUrl } : {}),
     departmentId: m.departmentId,
     departmentName: m.departmentName,
     departmentPath: m.departmentPath,
