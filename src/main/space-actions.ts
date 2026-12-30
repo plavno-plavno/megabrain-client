@@ -192,7 +192,7 @@ export class SpaceActions {
     return ids;
   }
 
-  private async download(path: string, spaceId?: string, maxBytes: number = MAX_DOWNLOAD): Promise<Uint8Array> {
+  async download(path: string, spaceId?: string, maxBytes: number = MAX_DOWNLOAD): Promise<Uint8Array> {
     const key = cacheKeyFor(path, spaceId);
     const cached = this.cache.get(key);
     if (cached !== undefined) {

@@ -845,7 +845,7 @@ export function App() {
               />
             </Suspense>
           )}
-          {NAV.map(({ key, label, icon: Icon }) => (
+          {NAV.filter(({ key }) => api()?.capabilities?.localFiles !== false || (key !== "folders" && key !== "log")).map(({ key, label, icon: Icon }) => (
             <button
               key={key}
               type="button"
@@ -1107,7 +1107,7 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
               t("Войти")
             )}
           </Button>
-          <p className="anim-fade mt-4 text-xs text-muted-foreground [--delay:1600ms]">{t("Откроется браузер со страницей входа вашей организации.")}</p>
+          {!api()?.capabilities?.browserLogin && <p className="anim-fade mt-4 text-xs text-muted-foreground [--delay:1600ms]">{t("Откроется браузер со страницей входа вашей организации.")}</p>}
         </div>
       </div>
     </main>
@@ -1385,7 +1385,7 @@ const PersonalFeed = memo(function PersonalFeed({
             </p>
             <NotificationPrompt onSetup={onSetupNotifications} />
             <div className="stagger mt-6 w-full border-t border-border">
-              {SUGGESTIONS.map((key) => t(key)).map((q) => (
+              {SUGGESTIONS.filter((_, i) => i !== 1 || api()?.capabilities?.localFiles !== false).map((key) => t(key)).map((q) => (
                 <button
                   key={q}
                   type="button"

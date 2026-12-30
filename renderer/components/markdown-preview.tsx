@@ -407,7 +407,8 @@ function HtmlFilePreviewPane({
   const resolvedReportPath = page?.reportPath ?? reportPath;
   const hasAgentMetadata = Boolean(page || resolvedReportPath);
 
-  const [htmlMode, setHtmlMode] = useState<"preview" | "source" | "report">("preview");
+  const nativePreview = api()?.capabilities?.nativePreview !== false;
+  const [htmlMode, setHtmlMode] = useState<"preview" | "source" | "report">(nativePreview ? "preview" : "source");
   const [loadState, setLoadState] = useState<HtmlLoadState>({ status: "loading" });
   const [runtimeState, setRuntimeState] = useState<PagePreviewState>("loading");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -451,7 +452,7 @@ function HtmlFilePreviewPane({
   useEffect(() => {
     sourceLoadedKeyRef.current = null;
     setPending(null);
-    setHtmlMode("preview");
+    setHtmlMode(nativePreview ? "preview" : "source");
     setSourceState({ status: "idle" });
     setSourceDraft("");
     setSavingSource(false);
@@ -470,6 +471,7 @@ function HtmlFilePreviewPane({
     setLoadState({ status: "loading" });
     setRuntimeState("loading");
 
+    if (!nativePreview) return;
     const openFn = api()?.openPagePreview;
     if (!openFn) {
       setLoadState({ status: "error", code: "unavailable" });
@@ -813,7 +815,7 @@ function HtmlFilePreviewPane({
 
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
           <div className="flex max-w-full flex-wrap items-center rounded-2xl border border-border bg-background p-0.5" data-testid="html-mode-switcher">
-            <button
+            {nativePreview && <button
               type="button"
               onClick={() => switchMode("preview")}
               data-testid="html-mode-preview"
@@ -824,7 +826,7 @@ function HtmlFilePreviewPane({
               )}
             >
               <Eye className="h-3 w-3" /> {t("Просмотр")}
-            </button>
+            </button>}
             <button
               type="button"
               onClick={() => switchMode("source")}
@@ -864,7 +866,7 @@ function HtmlFilePreviewPane({
             </Button>
           ) : null}
 
-          <Button
+          {nativePreview && <Button
             variant="outline"
             onClick={() => {
               setBrowserError(null);
@@ -874,7 +876,7 @@ function HtmlFilePreviewPane({
             className="h-8 px-2.5 text-xs"
           >
             <ExternalLink className="h-3.5 w-3.5" /> {t("Открыть в браузере")}
-          </Button>
+          </Button>}
           <Button variant="outline" onClick={handleSaveAs} data-testid="html-preview-save" className="h-8 px-2.5 text-xs">
             <Download className="h-3.5 w-3.5" /> {t("Сохранить как…")}
           </Button>

@@ -64,7 +64,7 @@ export interface ClientCoreOptions {
   readonly avatar?: () => { avatarUrl?: string | null; customAvatar?: boolean };
   readonly gatewayUrl: string;
   readonly gatewayCa?: string;
-  readonly session: SessionManager;
+  readonly session: Pick<SessionManager, "snapshot" | "token" | "logout" | "invalidate">;
   readonly cursorFor: (account: { tenant: string; userId: string }) => CursorStore | MultiCursorStore;
   readonly platform: Platform;
   readonly roots: RootsProvider;

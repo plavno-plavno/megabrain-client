@@ -199,6 +199,13 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: str
 export type PickResult = { kind: "added"; warnHome: boolean } | { kind: "cancelled" } | { kind: "denied"; category: string } | { kind: "policy" } | { kind: "duplicate" };
 
 export interface MegabrainApi {
+  readonly capabilities?: {
+    browserLogin: boolean;
+    localFiles: boolean;
+    localLock: boolean;
+    nativePreview: boolean;
+    embeddedApprovals: boolean;
+  };
   getClientUpdate(): Promise<import("../../src/shared/ui").ClientUpdate | undefined>;
   restartForUpdate(version: string): Promise<boolean>;
   login(): Promise<{ ok: boolean; reason?: { kind: string; message: string } }>;

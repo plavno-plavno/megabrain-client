@@ -295,6 +295,7 @@ async function fsUpload(args: unknown, ctx: ToolContext) {
     let res: Response;
     try {
       res = await fetch(a.uploadUrl, {
+        redirect: "error",
         method: "PUT",
         body: Readable.toWeb(counted) as unknown as BodyInit,
         headers: { "content-type": "application/octet-stream", "content-length": String(before.size) },

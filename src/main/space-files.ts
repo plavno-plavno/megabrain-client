@@ -43,7 +43,7 @@ export interface SpaceFilesOptions {
   /** Worker: upload and text extraction run here, just like `fs.upload` and `fs.read`. */
   readonly executor: { request(m: Omit<RunRequest, "id">): Promise<ExecutorResponse> };
   /** File types allowed by device policy. */
-  readonly uploadFileTypes: () => readonly string[] | undefined;
+  readonly uploadFileTypes: () => readonly string[] | undefined | Promise<readonly string[]>;
   readonly timeoutMs?: number;
 }
 
@@ -478,7 +478,7 @@ export class SpaceFiles {
     const roots = [{ id: ROOT_ID, path: dirname(resolvedPath) }];
     const name = basename(absPath);
     const execPath = basename(resolvedPath);
-    const types = this.o.uploadFileTypes();
+    const types = await this.o.uploadFileTypes();
     const ready = await this.request(
       { type: "files.upload", name, size, ...(spaceId ? { spaceId } : {}), ...(spaceId && originThreadId ? { originThreadId } : {}) },
       "files.upload.ready",

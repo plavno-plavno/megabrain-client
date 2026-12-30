@@ -1,0 +1,204 @@
+/* global URL, setTimeout, process, fetch, window, document, File, console */
+// Runs the built renderer and real BFF in Chromium against isolated Cortex and Gateway fixtures.
+import { chromium } from "@playwright/test";
+import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
+import { WebSocketServer, WebSocket } from "ws";
+
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return "http://127.0.0.1:" + server.address().port;
+}
+const fields = {};
+const token = "fixture-access-for-web";
+const fixture = createServer(async (req, res) => {
+  const { pathname, searchParams } = new URL(req.url, upstream);
+  const send = (value) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
+  if (pathname === "/oauth/authorize") {
+    fields.redirect = searchParams.get("redirect_uri");
+    fields.challenge = searchParams.get("code_challenge");
+    assert.equal(searchParams.get("client_id"), "megabrain-web");
+    return res.writeHead(302, { location: fields.redirect + "?code=test-only&state=" + searchParams.get("state") }).end();
+  }
+  if (pathname === "/oauth/token") {
+    let body = "";
+    for await (const part of req) body += part;
+    const data = JSON.parse(body);
+    assert.equal(data.redirect_uri, fields.redirect);
+    assert.equal(createHash("sha256").update(data.code_verifier).digest("base64url"), fields.challenge);
+    return send({ access_token: token, refresh_token: "fixture-refresh", expires_in: 900, user: { id: "user:7", tenant: "acme", email: "editor@example.test" } });
+  }
+  if (pathname === "/upload") {
+    fields.uploaded = "";
+    for await (const part of req) fields.uploaded += part;
+    return res.writeHead(200).end();
+  }
+  if (req.headers.authorization !== "Bearer " + token) return res.writeHead(401).end();
+  if (pathname === "/api/v1/me/devices/upload-policy") return send({ uploadFileTypes: ["txt"] });
+  if (pathname === "/api/v1/me/settings") return send({ language: "ru" });
+  if (pathname === "/api/v1/spaces") return send({ spaces: [{ id: "spc_team", title: "Отдел продаж", role: "editor" }] });
+  if (pathname === "/api/v1/me/tasks")
+    return send([
+      {
+        id: "task/acme/web",
+        title: "Отгрузка 48291",
+        context: "none",
+        agentId: "harness",
+        status: "waiting",
+        revision: 7,
+        trigger: { kind: "event", fallbackMinutes: 15 },
+        mode: "code",
+        action: "transfer",
+        source: { name: "orders", object: "48291" },
+        checks: 25,
+        calls: 0,
+        maxCalls: 0,
+        tokens: 0,
+        matches: 0,
+        skipped: 24,
+        history: [],
+        expiresAt: "2027-02-10T00:00:00Z",
+        stale: false,
+      },
+    ]);
+  if (pathname === "/api/v1/auth/logout") fields.revoked = true;
+  return send({});
+});
+const upstream = await listen(fixture);
+const gateway = new WebSocketServer({ server: fixture });
+gateway.on("connection", (ws, req) => {
+  assert.equal(req.headers.authorization, "Bearer " + token);
+  ws.on("message", (data) => {
+    const m = JSON.parse(data);
+    const reply = (type, details) => ws.send(JSON.stringify({ requestId: m.requestId, type, ...details }));
+    switch (m.type) {
+      case "client.hello":
+        fields.hello = m;
+        break;
+      case "spaces.unread.sync":
+        return reply("spaces.unread.snapshot", { spaces: [] });
+      case "conversations.list":
+        return reply("conversations.listing", { currentId: "conv-web", conversations: [] });
+      case "files.list":
+        return reply("files.listing", { files: [] });
+      case "files.upload":
+        return reply("files.upload.ready", {
+          uploadId: "upload-1",
+          url: upstream + "/upload",
+          targetPath: "inbox/test.txt",
+          expiresAt: new Date(Date.now() + 60000).toISOString(),
+          maxBytes: 1024,
+        });
+      case "files.upload.confirm":
+        return reply("files.uploaded", {
+          file: { path: "inbox/test.txt", mediaType: "text/plain", createdAt: new Date().toISOString(), size: m.size, author: { user: "user:7" } },
+        });
+      case "user.message": {
+        fields.sent = m;
+        reply("assistant.delta", { responseId: "a1", cursor: "c1", text: "Проверяю" });
+        setTimeout(() => reply("assistant.message", { responseId: "a1", cursor: "c2", text: "Отгрузка в реестре." }), 500);
+        break;
+      }
+    }
+  });
+});
+const probe = createServer();
+const origin = await listen(probe);
+await new Promise((resolve) => probe.close(resolve));
+const proc = spawn(process.execPath, ["dist/web/start.cjs"], {
+  stdio: "inherit",
+  env: {
+    ...process.env,
+    MB_WEB_PORT: new URL(origin).port,
+    MB_CORTEX_URL: upstream,
+    MB_WEB_ORIGIN: origin,
+    MB_WEB_STORAGE_ORIGINS: upstream,
+    MB_GATEWAY_URL: upstream.replace("http:", "ws:") + "/v1/connect",
+  },
+});
+const browser = await chromium.launch();
+const page = await browser.newPage({ locale: "ru-RU", viewport: { width: 1440, height: 900 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.setDefaultTimeout(8000);
+try {
+  for (let i = 0; i < 50; i++) {
+    if (
+      await fetch(origin + "/app/healthz")
+        .then((r) => r.ok)
+        .catch(() => false)
+    )
+      break;
+    await sleep(100);
+  }
+  assert.equal((await fetch(origin + "/app/auth/callback?code=bad&state=bad")).status, 400);
+  await page.goto(origin + "/app/");
+  await page.getByTestId("login-button").click();
+  await page.getByTestId("space-nav-item").filter({ hasText: "Отдел продаж" }).waitFor();
+  assert.equal(await page.getByTestId("nav-folders").count(), 0);
+  assert.equal(await page.getByTestId("nav-log").count(), 0);
+  await page.waitForFunction(async () => (await window.megabrain.getState()).status.connection === "online");
+  assert.deepEqual(fields.hello.roots, []);
+  assert.deepEqual(fields.hello.capabilities, []);
+  assert.equal(await page.evaluate(() => document.cookie), "");
+  const apiState = await page.evaluate(() => window.megabrain.getState());
+  assert(!JSON.stringify(apiState).includes(token));
+  const sid = (await page.context().cookies()).find((c) => c.name.endsWith("-sid"));
+  assert(sid?.httpOnly);
+  const cookie = sid.name + "=" + sid.value;
+  const bad = new WebSocket(origin + "/app/socket", { origin: "https://wrong.example", headers: { cookie } });
+  const [err] = await once(bad, "error");
+  assert.match(err.message, /403/);
+  const raw = new WebSocket(origin + "/app/socket", { origin, headers: { cookie } });
+  await once(raw, "open");
+  const reply = new Promise((resolve) =>
+    raw.on("message", (data) => {
+      if (JSON.parse(data).id === 1) resolve(JSON.parse(data));
+    }),
+  );
+  raw.send(JSON.stringify({ id: 1, channel: "roots.pick", args: [] }));
+  assert.equal((await reply).error, "unavailable");
+  raw.close();
+  const composer = page.getByTestId("composer").locator("textarea");
+  await composer.fill("Проверь отгрузку");
+  await composer.press("Enter");
+  await page.getByText("Проверяю", { exact: true }).first().waitFor();
+  await page.getByText("Отгрузка в реестре.", { exact: true }).first().waitFor();
+  assert.equal(fields.sent.text, "Проверь отгрузку");
+  const attachment = await page.evaluate(
+    async () =>
+      new Promise((resolve) => {
+        const off = window.megabrain.onEvent((e) => {
+          if (e.kind === "attachment" && e.state !== "uploading") {
+            off();
+            resolve(e);
+          }
+        });
+        void window.megabrain.attachDropped([new File(["order:42"], "test.txt")]);
+      }),
+  );
+  assert.equal(attachment.state, "ready", JSON.stringify(attachment));
+  assert.equal(fields.uploaded, "order:42");
+  await page.getByTestId("nav-tasks").click();
+  await page.getByText("Отгрузка 48291", { exact: true }).first().waitFor();
+  await page.getByTestId("logout").click();
+  await page.getByTestId("login-button").waitFor();
+  assert(fields.revoked);
+  assert.deepEqual(errors, []);
+  console.log("Passed: OAuth PKCE, session isolation, origin check, native method denial, Spaces, streaming, file upload, Jobs, logout");
+} catch (e) {
+  console.error(errors, (await page.locator("body").innerText()).slice(0, 420));
+  throw e;
+} finally {
+  await browser.close();
+  proc.kill();
+  for (const c of gateway.clients) c.terminate();
+  gateway.close();
+  fixture.close();
+  fixture.closeAllConnections();
+}

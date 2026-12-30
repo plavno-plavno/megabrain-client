@@ -10,8 +10,8 @@ const section = (title: string) => {
 const rows = (s: string) => [...s.matchAll(/^\| `(\w+)` \| `([\w.]+)`/gm)].map((m) => [m[1], m[2]] as const);
 const apiOf = (file: string) => {
   const src = readFileSync(new URL(file, import.meta.url), "utf8");
-  const body = src.slice(src.indexOf("const api = {"), src.indexOf("};", src.indexOf("const api = {")));
-  return [...body.matchAll(/^ {2}(\w+): (?:\([^)]*\)[^=]*=> )?(?:invoke|ipcRenderer\.invoke)?\(?"?([\w.]+)?/gm)].map((m) => m[1]);
+  const body = src.slice(src.indexOf("const api = {"), src.lastIndexOf("};"));
+  return [...body.matchAll(/^ {2,4}(\w+): (?:\([^)]*\)[^=]*=> )?(?:invoke|ipcRenderer\.invoke)?\(?"?([\w.]+)?/gm)].map((m) => m[1]);
 };
 
 describe("docs/architecture.md (2.4)", () => {
@@ -20,7 +20,7 @@ describe("docs/architecture.md (2.4)", () => {
       rows(section("### window.megabrain\n"))
         .map(([m]) => m)
         .sort(),
-    ).toEqual(apiOf("../preload/preload.ts").sort());
+    ).toEqual(apiOf("./client-api.ts").sort());
   });
   it("документ перечисляет методы preload окна согласования", () => {
     expect(

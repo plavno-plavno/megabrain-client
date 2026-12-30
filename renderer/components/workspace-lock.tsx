@@ -1,9 +1,9 @@
 "use client";
 
-import { Activity, createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, Activity, createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, Heart, LockKeyhole, PawPrint, Sparkles, Volume2, VolumeX } from "lucide-react";
 import type { LockView } from "../../src/shared/ui";
-import { api } from "@/lib/api";
+import { api, approvalApi } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useLightTheme } from "@/lib/appearance";
 import { ClientVersion, VideoWordmark } from "./ui/wordmark";
@@ -13,7 +13,7 @@ const LockContext = createContext<{ configured: boolean; setup: () => void } | n
 export function LockControl({ settings = false }: { settings?: boolean }) {
   const ctx = useContext(LockContext);
   const t = useT();
-  if (!ctx) return null;
+  if (!ctx || api()?.capabilities?.localLock === false) return null;
   const label = settings || !ctx.configured ? t("Автоблокировка") : t("Заблокировать");
   return (
     <button
@@ -269,6 +269,20 @@ function LockScreen({ state, cancel }: { state: LockView; cancel: () => void }) 
   );
 }
 
+const Approval = lazy(() => import("./approval").then(m => ({ default: m.ApprovalScreen })));
+
+function EmbeddedApprovals() {
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    const queue = approvalApi();
+    if (!queue) return;
+    const sync = () => void queue.current().then(v => setActive(!!v));
+    sync();
+    return queue.onChange(sync);
+  }, []);
+  return active ? <Suspense fallback={null}><section className="fixed inset-0 z-50"><Approval /></section></Suspense> : null;
+}
+
 export function LockGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<LockView>();
   const [setup, setSetup] = useState(false);
@@ -299,6 +313,7 @@ export function LockGate({ children }: { children: ReactNode }) {
       <Activity key={sessionKey} mode={hide ? "hidden" : "visible"}>
         {children}
       </Activity>
+      {!hide && api()?.capabilities?.embeddedApprovals && <EmbeddedApprovals />}
       {hide && <LockScreen key={String(state.locked)} state={state} cancel={() => setSetup(false)} />}
     </LockContext.Provider>
   );

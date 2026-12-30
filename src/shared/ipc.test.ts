@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { APPROVAL_INVOKE, IpcValidationError, MAIN_INVOKE, validateInvoke } from "./ipc.js";
 
 const preload = readFileSync(new URL("../preload/preload.ts", import.meta.url), "utf8");
+const bindings = readFileSync(new URL("./client-api.ts", import.meta.url), "utf8");
 const approvalPreload = readFileSync(new URL("../preload/approval-preload.ts", import.meta.url), "utf8");
 const channelsIn = (src: string) => [...src.matchAll(/invoke\("([a-z.A-Z]+)"/g)].map((m) => m[1] as string);
 
@@ -45,7 +46,7 @@ describe("IPC: фиксированный набор и проверка выз�
   });
 
   it("preload вызывает только каналы из таблицы main, окно согласования — только свои", () => {
-    expect(new Set(channelsIn(preload))).toEqual(new Set(Object.keys(MAIN_INVOKE)));
+    expect(new Set(channelsIn(preload + bindings))).toEqual(new Set(Object.keys(MAIN_INVOKE)));
     expect(new Set([...approvalPreload.matchAll(/invoke\("([a-z.A-Z]+)"/g)].map((m) => m[1]))).toEqual(new Set(Object.keys(APPROVAL_INVOKE)));
   });
 

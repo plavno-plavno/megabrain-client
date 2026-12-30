@@ -117,6 +117,11 @@ export class CortexApi {
     return { tokens: tokens(r), policy: r.policy };
   }
 
+  async uploadFileTypes(token: string) {
+    const policy = await this.call("/api/v1/me/devices/upload-policy", { method: "GET", headers: { authorization: `Bearer ${token}` } }, DevicePolicy.pick({ uploadFileTypes: true }));
+    return policy.uploadFileTypes;
+  }
+
   getNotifications(token: string) {
     return this.call("/api/v1/me/notifications", { method: "GET", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
   }
