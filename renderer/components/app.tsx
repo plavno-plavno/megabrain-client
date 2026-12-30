@@ -36,12 +36,13 @@ import { api, type ArtifactDocMeta, type ArtifactPageMeta, type OpEntry, type Qu
 import { CitationList, DbCitationNotice, Markdown } from "@/lib/markdown";
 import { useI18n, useT } from "@/lib/i18n";
 import { MaskedHeading } from "@/components/ui/rolling-text";
+import { useFirstTour } from "@/lib/use-first-tour";
+import { TourInvite, TourNav } from "./tour-entry";
 import { Noli } from "@/components/ui/noli";
 import { SpiralMark, SpringLogo } from "@/components/ui/spring-logo";
 import { ClientVersion, VideoWordmark } from "@/components/ui/wordmark";
 import { useSmoothScroll } from "@/lib/smooth-scroll";
 import { Page } from "@/components/page";
-import { NotificationPrompt, Settings } from "@/components/notifications";
 import { groupDialogItems, ToolActivityLine, type FeedEntry } from "@/components/tool-activity";
 import { useFollowFeed } from "./use-follow-feed";
 import { useVirtualFeed, VirtualFeedItem } from "@/components/virtual-feed";
@@ -49,6 +50,9 @@ import { VirtualSpacer } from "@/components/virtual-spacer";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
 
+const NotificationPrompt = lazy(() => import("./notifications").then((m) => ({ default: m.NotificationPrompt })));
+const Settings = lazy(() => import("./notifications").then((m) => ({ default: m.Settings })));
+const LazyTour = lazy(() => import("./orbit-tour").then((m) => ({ default: m.OrbitTour })));
 const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
 const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
@@ -361,6 +365,21 @@ export function App() {
   const ready = s.status !== null;
   const signedIn = s.status?.session.state === "signed_in";
   const account = JSON.stringify([s.status?.session.tenant, s.status?.session.userId ?? s.status?.session.email]);
+  const tour = useFirstTour(s.status?.session);
+  const studying = tour.phase === "active";
+  const tourRef = useRef(tour);
+  tourRef.current = tour;
+  const [firstChat, setFirstChat] = useState<string>();
+  const onHistory = useCallback((hasHistory: boolean) => {
+    setFirstChat(hasHistory ? undefined : account);
+  }, [account]);
+  const offerTour = tour.available && firstChat === account && tour.phase === "new";
+  const tourEntry = useRef<HTMLButtonElement>(null);
+  const wasStudying = useRef(false);
+  useEffect(() => {
+    if (wasStudying.current && !studying) tourEntry.current?.focus({ preventScroll: true });
+    wasStudying.current = studying;
+  }, [studying]);
   const spaces = catalog?.account === account ? catalog.spaces : undefined;
   const setSpaces = useCallback((value: SpaceSummary[]) => setCatalog({account, spaces: value}), [account]);
   const signedInRef = useRef(signedIn);
@@ -418,6 +437,7 @@ export function App() {
         if (typeof cur === "object" && cur.spaceId === e.spaceId) setScreen("dialog");
       }
       if (e.kind === "navigate") {
+        tourRef.current.send("pause");
         dispatch({ kind: "spaceNotice.clear" });
         const nonce = ++navNonceRef.current;
         setScreen({ kind: "space", spaceId: e.spaceId });
@@ -433,7 +453,7 @@ export function App() {
             : { nonce, kind: "space", spaceId: e.spaceId },
         );
       }
-      if (e.kind === "shortcut.search" && signedInRef.current) {
+      if (e.kind === "shortcut.search" && signedInRef.current && tourRef.current.phase !== "active") {
         setSearchOpen(true);
       }
       if (e.kind === "dialog") {
@@ -476,7 +496,7 @@ export function App() {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key.toLowerCase() !== "k" && e.code !== "KeyK") return;
       e.preventDefault();
-      setSearchOpen((prev) => !prev);
+      if (tourRef.current.phase !== "active") setSearchOpen((prev) => !prev);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -777,7 +797,12 @@ export function App() {
 
   return (
     <PagePreviewOcclusionProvider>
-    <div className={cn("flex h-full bg-background text-foreground", entered && "anim-enter")}>
+    {studying && (
+      <Suspense fallback={<div className="grid h-full place-items-center"><SpiralMark spin className="size-6" /></div>}>
+        <LazyTour tour={tour} />
+      </Suspense>
+    )}
+    <div inert={studying} className={cn("h-full bg-background text-foreground", studying ? "hidden" : "flex", entered && "anim-enter")}>
       <aside
         data-testid="sidebar"
         data-compact={compact}
@@ -892,6 +917,8 @@ export function App() {
         </nav>
         <div id="sidebar-details" hidden={compact} className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-3">
           <ConversationsNav
+            key={account}
+            onHistory={onHistory}
             visible={screen === "dialog"}
             online={s.status.connection === "online"}
             onOpen={() => {
@@ -919,6 +946,7 @@ export function App() {
               ? spaceStreamKey(screen.spaceId, activeThread.threadId) : undefined} />
         </div>
         <div className={cn("mt-auto flex shrink-0 flex-col gap-1 px-2 py-2", compact && "items-center")}>
+          {tour.available && <TourNav tour={tour} compact={compact} ref={tourEntry} />}
           <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
           <Suspense fallback={null}><UserSettings key={account} account={account} email={email} avatarUrl={s.status.session.avatarUrl} customAvatar={s.status.session.customAvatar} compact={compact} light={light} setLight={setLight} /></Suspense>
         </div>
@@ -964,6 +992,7 @@ export function App() {
         <div key={typeof screen === "string" ? screen : `space:${screen.spaceId}`} className="anim-fade min-h-0 flex-1">
           {screen === "dialog" ? (
             <Dialog
+              tourInvite={offerTour ? <TourInvite tour={tour} /> : undefined}
               attachments={personalAttachments}
               online={s.status.connection === "online"}
               spaces={spaces}
@@ -998,7 +1027,7 @@ export function App() {
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
           {screen === "tasks" ? <Suspense fallback={null}><LazyJobs /></Suspense> : null}
           {screen === "log" ? <OpsLog /> : null}
-          {screen === "settings" ? <Settings /> : null}
+          {screen === "settings" ? <Suspense fallback={null}><Settings /></Suspense> : null}
           {typeof screen === "object" ? (
             <Suspense
               fallback={
@@ -1305,6 +1334,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
 });
 
 const PersonalFeed = memo(function PersonalFeed({
+  tourInvite,
   dialogOverride,
   focusTarget,
   quotaBlockedBy,
@@ -1320,6 +1350,7 @@ const PersonalFeed = memo(function PersonalFeed({
   onSetupNotifications,
   onSendSuggestion,
 }: {
+  tourInvite?: ReactNode;
   dialogOverride?: DialogState;
   focusTarget?: MessageFocusTarget | null;
   quotaBlockedBy: QuotaExceededDetail | null;
@@ -1373,34 +1404,36 @@ const PersonalFeed = memo(function PersonalFeed({
       <div className="flex min-h-full flex-col">
         {empty ? (
           <div className="chat-welcome mx-auto my-auto flex w-full max-w-[50rem] flex-col items-center px-6 py-8 text-center">
-            <div className="chat-greeting flex max-w-full flex-col items-center">
-              <Noli pose="hello" />
-              <div>
-                <p className="mb-1 mt-2 text-sm font-medium text-muted-foreground">{t("Привет, я Атлас!")}</p>
-                <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
+            {tourInvite ?? (<>
+              <div className="chat-greeting flex max-w-full flex-col items-center">
+                <Noli pose="hello" />
+                <div>
+                  <p className="mb-1 mt-2 text-sm font-medium text-muted-foreground">{t("Привет, я Атлас!")}</p>
+                  <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
+                </div>
               </div>
-            </div>
-            <p className="anim-rise mt-3 text-[17px] text-muted-foreground [--delay:200ms]">
-              {t("Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.")}
-            </p>
-            <NotificationPrompt onSetup={onSetupNotifications} />
-            <div className="stagger mt-6 w-full border-t border-border">
-              {SUGGESTIONS.filter((_, i) => i !== 1 || api()?.capabilities?.localFiles !== false).map((key) => t(key)).map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  disabled={Boolean(quotaBlockedBy)}
-                  onClick={() => onSendSuggestion(q)}
-                  className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-lg text-foreground/80 transition-colors duration-500 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
-                    <MessageSquare className="h-3.5 w-3.5" />
-                  </span>
-                  <span className="row-title flex-1">{q}</span>
-                  <ArrowUpRight className="row-arrow h-4 w-4 rtl:-scale-x-100" />
-                </button>
-              ))}
-            </div>
+              <p className="anim-rise mt-3 text-[17px] text-muted-foreground [--delay:200ms]">
+                {t("Поручите задачу — помощник выполнит её и сообщит о результате, даже если приложение закрыто.")}
+              </p>
+              <Suspense fallback={null}><NotificationPrompt onSetup={onSetupNotifications} /></Suspense>
+              <div className="stagger mt-6 w-full border-t border-border">
+                {SUGGESTIONS.filter((_, i) => i !== 1 || api()?.capabilities?.localFiles !== false).map((key) => t(key)).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={Boolean(quotaBlockedBy)}
+                    onClick={() => onSendSuggestion(q)}
+                    className="row-hover anim-rise flex w-full items-center gap-4 border-b border-border px-2 py-3 last:border-b-0 text-start text-lg text-foreground/80 transition-colors duration-500 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <span className="row-thumb grid h-8 w-8 shrink-0 place-items-center rounded-full border border-input">
+                      <MessageSquare className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="row-title flex-1">{q}</span>
+                    <ArrowUpRight className="row-arrow h-4 w-4 rtl:-scale-x-100" />
+                  </button>
+                ))}
+              </div>
+            </>)}
           </div>
         ) : (
           <div className="chat-column mx-auto w-full max-w-chat space-y-5 px-6 py-6" data-testid="dialog-column" data-virtualized={virtual.virtualized ? "true" : undefined}>
@@ -1628,6 +1661,7 @@ export const ChatComposer = memo(function ChatComposer({
 });
 
 function Dialog({
+  tourInvite,
   dialog,
   attachments,
   online,
@@ -1648,6 +1682,7 @@ function Dialog({
   quotaChecking = false,
   onCheckQuota,
 }: {
+  tourInvite?: ReactNode;
   dialog?: DialogState;
   attachments: readonly AttachmentEvent[];
   online: boolean;
@@ -1822,6 +1857,7 @@ function Dialog({
         ) : (
         <>
           <PersonalFeed
+            tourInvite={tourInvite}
             dialogOverride={dialog}
             focusTarget={focusTarget}
             quotaBlockedBy={quotaBlockedBy}

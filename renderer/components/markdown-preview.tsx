@@ -95,10 +95,15 @@ type HtmlSourceState =
 /**
  * Inline 60% right-hand pane for viewing/editing text files and live isolated HTML pages (split view, no modals).
  */
-type PreviewProps = PageBuildPaneProps | Omit<Parameters<typeof StoredFilePreviewPane>[0], "moving">;
+// Local lesson documents have no storage path, download or edit capability.
+interface LessonPreview {
+  lesson: { name: string; body: React.ReactNode };
+  onClose: () => void;
+}
+type PreviewProps = LessonPreview | PageBuildPaneProps | Omit<Parameters<typeof StoredFilePreviewPane>[0], "moving">;
 type PreviewPhase = "opening" | "open" | "leaving" | "entering" | "closing";
 const previewKey = (p: PreviewProps) =>
-  "progress" in p
+  "lesson" in p ? "lesson:" + p.lesson.name : "progress" in p
     ? "build:" + p.progress.runId
     : `file:${p.spaceId ?? ""}:${p.sourceScope ?? ""}:${p.versionId ?? ""}:${p.path}`;
 const motionEnabled = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
@@ -166,7 +171,9 @@ export function FilePreviewPane(props: PreviewProps) {
         onTransitionEnd={(e) => {
           if (e.target === e.currentTarget && e.propertyName === "transform") finish();
         }}>
-        {"progress" in current
+        {"lesson" in current
+          ? <LessonDocument lesson={current.lesson} onClose={close} />
+          : "progress" in current
           ? <PageBuildPane {...current} onClose={close} />
           : <StoredFilePreviewPane {...current} moving={moving} onClose={close}
               onPathChange={(path, page) => {
@@ -176,6 +183,26 @@ export function FilePreviewPane(props: PreviewProps) {
               }} />}
       </div>
     </div>
+  );
+}
+
+function LessonDocument({ lesson, onClose }: LessonPreview) {
+  const t = useT();
+  return (
+    <aside data-testid="file-preview-pane" aria-label={lesson.name}
+      className="flex h-full min-h-0 w-[60%] min-w-0 shrink-0 flex-col border-l border-border bg-card">
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <FileCheck2 className="size-5 text-brand" aria-hidden />
+        <strong className="min-w-0 flex-1 truncate text-sm">{lesson.name}</strong>
+        <button type="button" onClick={onClose} aria-label={t("Закрыть")} title={t("Закрыть")}
+          className="rounded-lg p-2 hover:bg-accent"><X className="size-4" aria-hidden /></button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-8">
+        <article className="mx-auto min-h-[85%] max-w-xl space-y-6 border border-border bg-background p-6 shadow-sm lg:p-12">
+          {lesson.body}
+        </article>
+      </div>
+    </aside>
   );
 }
 

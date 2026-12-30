@@ -26,7 +26,7 @@ function when(iso: string, locale: string): string {
 }
 
 /** Sidebar conversations: start a new conversation or return to previous ones (`conversation` spec, "Previous conversations"). */
-export function ConversationsNav({ online, visible = true, onOpen }: { online: boolean; visible?: boolean; onOpen: () => void }) {
+export function ConversationsNav({ online, visible = true, onOpen, onHistory }: { online: boolean; visible?: boolean; onOpen: () => void; onHistory?: (hasHistory: boolean) => void }) {
   const { t, locale } = useI18n();
   const [list, setList] = useState<ConversationList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -49,6 +49,10 @@ export function ConversationsNav({ online, visible = true, onOpen }: { online: b
       }),
     [load],
   );
+
+  useEffect(() => {
+    if (list) onHistory?.(list.conversations.some((c) => c.messageCount > 0));
+  }, [list, onHistory]);
 
   const go = (conversationId?: string) => {
     if (busy) return;
