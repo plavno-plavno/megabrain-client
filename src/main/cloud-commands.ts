@@ -1,3 +1,4 @@
+import type { DirectCommand } from "../shared/direct.js";
 import type { MainChannel } from "../shared/ipc.js";
 import type { UiEvent } from "../shared/ui.js";
 import type { SpaceRole } from "../shared/spaces.js";
@@ -252,6 +253,7 @@ export function registerCloudCommands(
     }),
   );
   handle("spaces.roster.get", (a) => fileResult(() => spacesService.getRoster(first<{ spaceId: string }>(a).spaceId)));
+  handle("direct.command", (a) => withToken<unknown>((token) => cortex.direct(token, first<DirectCommand>(a))));
   handle("spaces.directory", (a) => {
     const req = Array.isArray(a) && a.length > 0 ? first<{ q?: string; departmentId?: number }>(a) : undefined;
     return fileResult(() => spacesService.getDirectory(req));

@@ -635,6 +635,7 @@ describe("App — точки входа палитры поиска (3.2)", () =
 
     const screenTestIds = ["nav-dialog", "nav-files", "nav-folders", "nav-log", "nav-settings"] as const;
     for (const navId of screenTestIds) {
+      if (navId === "nav-settings") fireEvent.click(await screen.findByTestId("user-settings"));
       fireEvent.click(screen.getByTestId(navId));
       fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
       const dlg = await screen.findByRole("dialog");

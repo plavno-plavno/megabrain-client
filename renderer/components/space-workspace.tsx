@@ -52,6 +52,7 @@ export function SpaceWorkspace({
   compact = false,
   spaces,
   onSelectSpace,
+  directAction,
   spaceId,
   online,
   dialogs,
@@ -75,6 +76,7 @@ export function SpaceWorkspace({
 }: {
   compact?: boolean;
   spaces?: readonly SpaceSummary[];
+  directAction?: (id:string) => (()=>void) | undefined;
   onSelectSpace?: (id: string) => void;
   spaceId: string;
   online: boolean;
@@ -714,7 +716,7 @@ export function SpaceWorkspace({
           />
         ) : null}
         {tab === "roster" ? <SpaceRosterPage spaceId={spaceId} agents={space.agents} connections={space.connections} /> : null}
-        {tab === "members" ? <SpaceMembersPage key={spaceId} focusUserId={focusUserId} spaceId={spaceId} role={space.role} members={space.members} onUpdated={setSpace} /> : null}
+        {tab === "members" ? <SpaceMembersPage directAction={directAction} key={spaceId} focusUserId={focusUserId} spaceId={spaceId} role={space.role} members={space.members} onUpdated={setSpace} /> : null}
       </div>
     </div>
   );

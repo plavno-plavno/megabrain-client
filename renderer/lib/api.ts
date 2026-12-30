@@ -1,3 +1,4 @@
+import type { DirectCommand, DirectResponse } from "../../src/shared/direct";
 /** Access to the preload API. Types come from shared modules; no Node.js calls here. */
 import type { ApprovalView, AttachmentEvent, LanguageView, UiEvent, UiSnapshot } from "../../src/shared/ui";
 import type {
@@ -255,6 +256,7 @@ export interface MegabrainApi {
   updateSpaceMemberRole(req: { spaceId: string; userId: string; role: SpaceRole }): Promise<Result<SpaceDetails>>;
   removeSpaceMember(req: { spaceId: string; userId: string }): Promise<Result<SpaceDetails>>;
   getSpaceRoster(spaceId: string): Promise<Result<SpaceRoster>>;
+  direct<C extends DirectCommand>(command: C): Promise<Result<DirectResponse<C>>>;
   listSpaceDirectory(req?: { q?: string; departmentId?: number }): Promise<Result<SpaceDirectory>>;
   listThreads(spaceId: string): Promise<Result<ThreadSummary[]>>;
   createThread(req: { spaceId: string; title: string }): Promise<Result<ThreadSummary>>;

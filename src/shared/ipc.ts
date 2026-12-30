@@ -1,3 +1,4 @@
+import { DirectCommand } from "./direct.js";
 import {ActionInput} from "./interactions.js";
 import { TaskCommand } from "./recurring.js";
 import { LANGUAGES } from "./i18n.js";
@@ -272,6 +273,7 @@ export const MAIN_INVOKE = {
   "spaces.members.updateRole": z.tuple([z.object({ spaceId: SpaceId, userId: memberUserId, role: SpaceRole }).strict()]),
   "spaces.members.remove": z.tuple([z.object({ spaceId: SpaceId, userId: memberUserId }).strict()]),
   "spaces.roster.get": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
+  "direct.command": z.tuple([DirectCommand]),
   "spaces.directory": z.union([
     z.tuple([]),
     z.tuple([z.object({ q: z.string().max(200).optional(), departmentId: z.number().int().positive().optional() }).strict()]),

@@ -1,3 +1,4 @@
+import type { DirectCommand } from "./direct.js";
 import type { MainChannel } from "./ipc.js";
 
 type Listener = (data: unknown) => void;
@@ -82,6 +83,7 @@ export function createClientApi({ invoke, subscribe, attachDroppedFiles }: Clien
     updateSpaceMemberRole: (req: { spaceId: string; userId: string; role: "owner" | "editor" | "viewer" }) => invoke("spaces.members.updateRole", req),
     removeSpaceMember: (req: { spaceId: string; userId: string }) => invoke("spaces.members.remove", req),
     getSpaceRoster: (spaceId: string) => invoke("spaces.roster.get", { spaceId }),
+    direct: (command: DirectCommand) => invoke("direct.command", command),
     listSpaceDirectory: (req?: { q?: string; departmentId?: number }) => invoke("spaces.directory", ...(req ? [req] : [])),
     listThreads: (spaceId: string) => invoke("threads.list", { spaceId }),
     createThread: (req: { spaceId: string; title: string }) => invoke("threads.create", req),

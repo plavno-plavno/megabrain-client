@@ -16,7 +16,7 @@ const invite = (n: number, now = Date.now()): SpaceSummary => ({
   activeRunsCount: 0,
   invitation: { id: n, addedAt: new Date(now).toISOString(), inviter: "Дмитрий" },
 });
-const view = (spaces: SpaceSummary[], account = "acme:1") => <NoticeCenter key={account} compact={false} userId="user:1" account={account} spaces={spaces} onOpen={open} />;
+const view = (spaces: SpaceSummary[], account = "acme:1") => <NoticeCenter key={account} userId="user:1" account={account} spaces={spaces} onOpen={open} />;
 const pop = () => screen.getByTestId("notice-toast");
 const bell = () => fireEvent.click(screen.getByTestId("notice-bell"));
 beforeEach(() => {
@@ -56,7 +56,7 @@ it("показывает приглашения по очереди, приос�
   bell();
   expect(screen.getByTestId("notice-inbox").textContent).toContain("Команда 1");
   fireEvent.click(screen.getByLabelText("Прочитать все"));
-  expect(screen.getByTestId("notice-bell").textContent).toBe("Уведомления");
+  expect(screen.getByTestId("notice-bell").textContent).toBe("");
 });
 
 it("не повторяет просмотренные приглашения при смене роли, отзыве, перезапуске или смене аккаунта", () => {
@@ -170,4 +170,38 @@ it("восстанавливает релиз после входа и игно�
   act(() => emit({ kind: "client.update", update: { version: "1.0.1", phase: "ready" } }));
   await act(async () => {});
   expect(pop().textContent).toContain("Версия 1.0.1");
+});
+
+it("сохраняет ссылки на всю серию уведомлений без текста и проверяет членство после входа", () => {
+  const space = { ...invite(7), invitation: undefined };
+  const { unmount } = render(view([space]));
+  for (const id of ["first", "second"])
+    act(() =>
+      emit({
+        kind: "thread.activity",
+        announce: true,
+        event: {
+          type: "thread.activity",
+          spaceId: space.id,
+          threadId: "thr_5",
+          messageId: id,
+          seq: 2,
+          author: { kind: "user", id: "user:2", name: "Анна" },
+          preview: "Приватный текст",
+          ts: new Date().toISOString(),
+          mentionedUserIds: [],
+        },
+      }),
+    );
+  bell();
+  expect(within(screen.getByTestId("notice-inbox")).getAllByText("Новое сообщение")).toHaveLength(2);
+  expect(JSON.stringify(localStorage)).not.toMatch(/Анна|Приватный|Команда/);
+  unmount();
+  const restored = render(view([space]));
+  bell();
+  expect(within(screen.getByTestId("notice-inbox")).getAllByText("Команда 7")).toHaveLength(2);
+  restored.unmount();
+  render(view([]));
+  bell();
+  expect(screen.getByText("Пока нет уведомлений")).toBeTruthy();
 });

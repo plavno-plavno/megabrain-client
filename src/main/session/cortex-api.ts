@@ -1,3 +1,4 @@
+import { DirectAck, DirectHistory, DirectList, type DirectCommand } from "../../shared/direct.js";
 import { RecurringTask, type TaskCommand } from "../../shared/recurring.js";
 import { z } from "zod";
 import { UserQuotaSnapshot } from "../../shared/quotas.js";
@@ -222,6 +223,14 @@ export class CortexApi {
       unreadCount: s.unreadCount ?? 0,
       activeRunsCount: s.activeRunsCount ?? 0,
     }));
+  }
+
+  direct(token: string, command: DirectCommand) {
+    const init = { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(command) };
+    const path = "/api/v1/direct";
+    if (command.op === "list") return this.call(path, init, DirectList);
+    if (command.op === "history") return this.call(path, init, DirectHistory);
+    return this.call(path, init, DirectAck);
   }
 
   async getSpaceDirectory(token: string, req?: { q?: string; departmentId?: number }): Promise<SpaceDirectory> {

@@ -76,6 +76,7 @@ export interface MockCortex {
   /** Optional per-user quota snapshots served by `GET /api/v1/me/quotas` (missing entry returns 404). */
   readonly quotas: Map<string, UserQuotaSnapshot>;
   departments: MockDirectoryDept[];
+  direct?: (userId: string, command: Record<string, unknown>) => unknown;
   /** Who signs in on the next /oauth/authorize; `deny` makes SSO return a denial. */
   nextLogin: { userId: string } | { deny: string };
   /** Cortex is unavailable (503 for all requests). */
@@ -221,6 +222,12 @@ export async function startMockCortex(): Promise<MockCortex> {
         user.mailbox = { provider, address: provider === "google" ? "ivan@gmail.com" : "ivan@outlook.com", state: "connected" };
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end("<p>Готово</p>");
         return;
+      }
+      if (u.pathname === "/api/v1/direct" && req.method === "POST") {
+        const session = bearer ? sessions.get(bearer) : undefined;
+        if (!session) return json(res, 401, { code: "unauthorized" });
+        const result = mock.direct?.(session.userId, await readBody(req)) ?? { org: 1, peers: [] };
+        return json(res, 200, result);
       }
       if (u.pathname.startsWith("/api/v1/me/")) {
         const s = bearer ? sessions.get(bearer) : undefined;

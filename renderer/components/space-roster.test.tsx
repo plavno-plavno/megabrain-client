@@ -10,6 +10,17 @@ describe("SpaceRosterPage и SpaceMembersPage", () => {
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
   });
 
+  it("показывает действие для доступного коллеги из списка участников", () => {
+    const open = vi.fn();
+    const member = { role: "editor" as const, active: true, departmentId: null };
+    render(<SpaceMembersPage spaceId="s" role="viewer" members={[
+      { ...member, name: "Иван", userId: "user:1" },
+      { ...member, name: "Лев", userId: "user:2" },
+    ]} directAction={id => id === "user:2" ? open : undefined} onUpdated={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText("Написать"));
+    expect(open).toHaveBeenCalledOnce();
+  });
+
   it("группирует участников по полному пути без запроса каталога и не объединяет одноимённые отделы", () => {
     const listSpaceDirectory = vi.fn();
     (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { listSpaceDirectory };

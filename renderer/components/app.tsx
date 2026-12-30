@@ -7,7 +7,8 @@ import { TelegramFragment, TelegramSources } from "./telegram";
 
 import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
 import "@/lib/zod-csp";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { DirectNav, useDirect } from "./direct-messages";
+import { Activity, lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { contextIndexKey, type CitationRef, type IndexStatus, type PreviewAnchor } from "../../src/shared/context";
 import type { Approval, DialogItem, DialogState, Task } from "../../src/shared/dialog";
 import type { SearchFileSection } from "../../src/shared/search";
@@ -56,6 +57,7 @@ const NotificationPrompt = lazy(() => import("./notifications").then((m) => ({ d
 const Settings = lazy(() => import("./notifications").then((m) => ({ default: m.Settings })));
 const LazyTour = lazy(() => import("./orbit-tour").then((m) => ({ default: m.OrbitTour })));
 const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
+const DirectChat = lazy(() => import("./direct-chat").then((m) => ({ default: m.DirectChat })));
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
 const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
 const UserSettings = lazy(() => import("@/components/user-settings").then((m) => ({ default: m.UserSettings })));
@@ -64,7 +66,6 @@ import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
   ArrowUp,
   Bell,
-  Mail,
   FileText,
   FolderOpen,
   HardDrive,
@@ -218,7 +219,6 @@ const NAV: readonly { key: PersonalScreen; label: string; icon: typeof MessageSq
   { key: "files", label: "Файлы", icon: HardDrive },
   { key: "folders", label: "Папки", icon: FolderOpen },
   { key: "log", label: "Журнал", icon: ScrollText },
-  { key: "settings", label: "Каналы уведомлений", icon: Mail },
 ];
 
 function ThemeButton({ light, toggle, compact }: { light: boolean; toggle: () => void; compact: boolean }) {
@@ -291,8 +291,16 @@ export function App() {
     indexStatusByKey: {},
   });
   const t = useT();
-  const [personalSession,setPersonalSession]=useState(0);
-  const [screen, setScreen] = useState<Screen>("dialog");
+  const [personalSession, setPersonalSession] = useState(0);
+  const [screen, changeScreen] = useState<Screen>("dialog");
+  const [page, setPage] = useState<{ kind: "notices" } | { kind: "direct"; id: string } | null>(null);
+  const [noticeTarget, setNoticeTarget] = useState<HTMLDivElement | null>(null);
+  const setScreen = useCallback((next: Screen) => {
+    setPage(null);
+    changeScreen(next);
+  }, []);
+  const openDirect = useCallback((id: string) => setPage({ kind: "direct", id }), []);
+  const activePeer = page?.kind === "direct" ? page.id : undefined;
   const [navTarget, setNavTarget] = useState<NavTarget | null>(null);
   const [activeThread, setActiveThread] = useState<{ spaceId: string; threadId: string | null } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -369,6 +377,12 @@ export function App() {
   const ready = s.status !== null;
   const signedIn = s.status?.session.state === "signed_in";
   const account = JSON.stringify([s.status?.session.tenant, s.status?.session.userId ?? s.status?.session.email]);
+  const direct = useDirect(account, signedIn && !!s.status?.session.userId);
+  const contact = direct.peers.find(p => p.id === activePeer);
+  const directAction = useCallback((id: string) => {
+    const peer = direct.peers.find(p => p.id === id || p.id === "user:" + id);
+    return peer?.name ? () => openDirect(peer.id) : undefined;
+  }, [direct.peers, openDirect]);
   const tour = useFirstTour(s.status?.session);
   const studying = tour.phase === "active";
   const tourRef = useRef(tour);
@@ -393,6 +407,7 @@ export function App() {
     if (!signedIn) {
       queryCache.clear();
       setCatalog(undefined);
+      setPage(null);
       wasSignedOut.current = true;
       setEntered(false);
       setSearchOpen(false);
@@ -710,7 +725,9 @@ export function App() {
       const a = api();
       if (!a?.setActiveView) return;
       const focused = typeof document === "undefined" ? true : document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus());
-      if (typeof screen === "object") {
+      if (page) {
+        void a.setActiveView({ focused, screen: page.kind });
+      } else if (typeof screen === "object") {
         const tid = activeThread?.spaceId === screen.spaceId ? activeThread.threadId : null;
         void a.setActiveView({
           focused,
@@ -731,7 +748,7 @@ export function App() {
       window.removeEventListener("blur", syncActiveView);
       document.removeEventListener("visibilitychange", syncActiveView);
     };
-  }, [screen, activeThread]);
+  }, [screen, activeThread, page]);
 
   const personalTargetFile = useMemo<FileNavigationTarget | null>(
     () =>
@@ -818,6 +835,7 @@ export function App() {
       setCompact(compact);
       const nonce=++navNonceRef.current;
       setScreen(saved);
+      setPage(page);
       if (typeof saved === "object") {
         const spaceId=saved.spaceId;
         setNavTarget(tab && tab!=="threads"?{kind:"space-tab",spaceId,tab,nonce}:
@@ -854,6 +872,38 @@ export function App() {
         className={cn("flex shrink-0 flex-col overflow-y-auto border-e border-border bg-sidebar", compact ? "w-16" : "w-64")}
       >
         <div className={cn("flex shrink-0 items-center gap-2 px-3 pb-3 pt-4", compact && "flex-col")}>
+          {s.status.session.userId && (
+            <Suspense fallback={null}>
+              <LazyNoticeCenter
+                key={account}
+                direct={direct.peers}
+                directOrg={direct.org}
+                activePeer={activePeer}
+                page={page?.kind === "notices"}
+                target={noticeTarget}
+                onPage={(show) => setPage(show ? { kind: "notices" } : null)}
+                account={account}
+                userId={s.status.session.userId}
+                spaces={spaces}
+                onOpen={(item) => {
+                  if (item.kind === "direct") {
+                    openDirect(item.peer);
+                    return;
+                  }
+                  if (item.kind === "result") {
+                    setPersonalHistory(null);
+                    setPersonalFocus(null);
+                    setScreen("dialog");
+                    return;
+                  }
+                  selectSpace(item.spaceId);
+                  if (item.kind === "message") {
+                    setNavTarget({ nonce: ++navNonceRef.current, kind: "space-thread", spaceId: item.spaceId, threadId: item.threadId, focusMessageId: item.messageId });
+                  }
+                }}
+              />
+            </Suspense>
+          )}
           {compact ? <SpringLogo compact className="h-7 w-7" /> : <VideoWordmark compact />}
           <ClientVersion compact={compact} />
           <button
@@ -897,24 +947,6 @@ export function App() {
               </>
             ) : null}
           </button>
-          {s.status.session.userId && (
-            <Suspense fallback={null}>
-              <LazyNoticeCenter key={account} compact={compact} account={account} userId={s.status.session.userId} spaces={spaces}
-                onOpen={(item) => {
-                  if (item.kind === "result") {
-                    setPersonalHistory(null);
-                    setPersonalFocus(null);
-                    setScreen("dialog");
-                    return;
-                  }
-                  selectSpace(item.spaceId);
-                  if (item.kind === "message") {
-                    setNavTarget({ nonce: ++navNonceRef.current, kind: "space-thread", spaceId: item.spaceId, threadId: item.threadId, focusMessageId: item.messageId });
-                  }
-                }}
-              />
-            </Suspense>
-          )}
           {NAV.filter(({ key }) => api()?.capabilities?.localFiles !== false || (key !== "folders" && key !== "log")).map(({ key, label, icon: Icon }) => (
             <button
               key={key}
@@ -925,33 +957,34 @@ export function App() {
               }}
               data-manual-nav data-atlas={`nav-${key}`}
               data-testid={`nav-${key}`}
-              aria-current={screen === key ? "page" : undefined}
+              aria-current={!page && screen === key ? "page" : undefined}
               aria-label={t(label)}
               title={compact ? t(label) : undefined}
               className={cn(
                 "nav-item flex items-center gap-3 rounded-lg text-start text-sm transition-colors",
                 compact ? "size-10 justify-center" : "h-9 w-full px-3",
-                screen === key ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent/50 hover:text-foreground",
+                !page && screen === key ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent/50 hover:text-foreground",
               )}
             >
               <Icon className={cn("shrink-0", compact ? "size-5" : "size-4")} />
               {!compact && <span>{t(label)}</span>}
             </button>
           ))}
+          {compact && <DirectNav compact direct={direct} active={activePeer} open={openDirect} expand={() => setCompact(false)} />}
           {compact && (
             <button
               type="button"
               data-testid="nav-spaces"
               aria-label={t("Пространства")}
               title={t("Пространства")}
-              aria-current={typeof screen === "object" ? "page" : undefined}
+              aria-current={!page && typeof screen === "object" ? "page" : undefined}
               onClick={() => {
                 setCompact(false);
                 requestAnimationFrame(() => spacesSection.current?.focus());
               }}
               className={cn(
                 "nav-item relative grid size-10 place-items-center rounded-lg transition-colors",
-                typeof screen === "object" ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent hover:text-foreground",
+                !page && typeof screen === "object" ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent hover:text-foreground",
               )}
             >
               <Users className="size-5" />
@@ -962,6 +995,7 @@ export function App() {
           )}
         </nav>
         <div id="sidebar-details" hidden={compact} className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-3">
+          {!compact && <DirectNav key={account} compact={false} direct={direct} active={activePeer} open={openDirect} expand={() => setCompact(false)} />}
           <ConversationsNav
             key={account}
             onHistory={onHistory}
@@ -979,7 +1013,7 @@ export function App() {
             <SpacesNav
               key={account}
               online={s.status.connection === "online"}
-              activeSpaceId={typeof screen === "object" ? screen.spaceId : null}
+              activeSpaceId={!page && typeof screen === "object" ? screen.spaceId : null}
               canCreate={s.status.policy?.canCreateSpace !== false}
               version={s.spacesVersion}
               unreadBySpace={s.unreadBySpace}
@@ -995,7 +1029,7 @@ export function App() {
           <AtlasToggle compact={compact}/>
           {tour.available && <TourNav tour={tour} compact={compact} ref={tourEntry} />}
           <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
-          <Suspense fallback={null}><UserSettings key={account} account={account} email={email} avatarUrl={s.status.session.avatarUrl} customAvatar={s.status.session.customAvatar} compact={compact} light={light} setLight={setLight} /></Suspense>
+          <Suspense fallback={null}><UserSettings onChannels={handleOpenSettingsScreen} key={account} account={account} email={email} avatarUrl={s.status.session.avatarUrl} customAvatar={s.status.session.customAvatar} compact={compact} light={light} setLight={setLight} /></Suspense>
         </div>
         <div className={cn("flex shrink-0 items-center gap-3 border-t border-border px-3 py-3", compact && "flex-col")}>
           <div className="relative" title={email}>
@@ -1037,6 +1071,19 @@ export function App() {
             {t(s.spaceNotice)}
           </Banner>
         ) : null}
+        <div ref={setNoticeTarget} className={cn("min-h-0 flex-1", page?.kind !== "notices" && "hidden")} />
+        {activePeer && (contact ? (
+          <div className="min-h-0 flex-1">
+            <Suspense fallback={null}>
+              <DirectChat key={JSON.stringify([account, direct.org, activePeer])} direct={direct} peer={contact} back={() => setPage(null)} />
+            </Suspense>
+          </div>
+        ) : (
+          <button type="button" className="m-auto text-sm" onClick={() => setPage(null)}>
+            {t("Пользователь недоступен")} · {t("Назад")}
+          </button>
+        ))}
+        <Activity mode={page ? "hidden" : "visible"}>
         <div key={typeof screen === "string" ? screen : `space:${screen.spaceId}`} className="anim-fade min-h-0 flex-1">
           {screen === "dialog" ? (
             <Dialog key={personalSession}
@@ -1075,7 +1122,7 @@ export function App() {
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
           {screen === "tasks" ? <Suspense fallback={null}><LazyJobs /></Suspense> : null}
           {screen === "log" ? <OpsLog /> : null}
-          {screen === "settings" ? <Suspense fallback={null}><Settings /></Suspense> : null}
+          {screen === "settings" ? <div className="h-full" data-atlas="nav-settings"><Suspense fallback={null}><Settings /></Suspense></div> : null}
           {typeof screen === "object" ? (
             <Suspense
               fallback={
@@ -1085,6 +1132,7 @@ export function App() {
               }
             >
               <LazySpaceWorkspace
+                directAction={directAction}
                 spaces={spaces}
                 onSelectSpace={selectSpace}
                 compact={compact}
@@ -1110,6 +1158,7 @@ export function App() {
             </Suspense>
           ) : null}
         </div>
+        </Activity>
       </section>
       <WorkspaceSearchPalette
         key={searchSessionKey}

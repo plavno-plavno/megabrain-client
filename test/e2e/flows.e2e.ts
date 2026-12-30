@@ -45,6 +45,66 @@ test("вход через SSO: экран входа, затем приложе�
   expect(hello.deviceId).toBe(deviceId);
 });
 
+test("direct: коллеги слева, черновик, ответ через колокольчик и возврат к Атласу", async () => {
+  const page = t.page;
+  const at = new Date().toISOString();
+  const messages = [{ seq: 1, at, mine: false, text: "Успеешь к показу?" }];
+  let seen = 0;
+  const senders = new Set<string>();
+  cortex.direct = (userId, command) => {
+    senders.add(userId);
+    switch (command.op) {
+      case "list":
+        return {
+          org: 1,
+          peers: [
+            {
+              id: "user:7",
+              email: "test@example.test",
+              name: "Ирина Павлова",
+              department: "Продажи",
+              avatar: null,
+              at,
+              seq: messages.length,
+              seen,
+              peerSeen: 0,
+              unread: seen ? 0 : 1,
+              first: seen ? null : 1,
+              latest: 1,
+              received: at,
+            },
+          ],
+        };
+      case "history":
+        return { messages: messages.filter((m) => m.seq > Number(command.after ?? 0)), more: false };
+      case "read":
+        seen = Number(command.seq);
+        return { seq: seen };
+      case "send":
+        messages.push({ seq: 2, at, mine: true, text: String(command.text) });
+        return { seq: 2 };
+    }
+  };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByTestId("direct-contact")).toContainText("Ирина Павлова");
+  await expect(page.getByTestId("sidebar").locator("nav").getByTestId("notice-bell")).toHaveCount(0);
+  await expect(page.getByTestId("nav-settings")).toHaveCount(0);
+  await page.getByTestId("notice-bell").click();
+  await page.getByTestId("notice-inbox").getByText("Ирина Павлова").click();
+  const chat = page.getByTestId("direct-chat");
+  await expect(chat).toContainText("Успеешь к показу?");
+  await chat.locator("textarea").fill("Конечно, @atlas!");
+  await page.getByTestId("nav-dialog").click();
+  await page.getByTestId("direct-contact").click();
+  await expect(chat.locator("textarea")).toHaveValue("Конечно, @atlas!");
+  await chat.locator("textarea").press("Enter");
+  await expect(chat.getByText("Конечно, @atlas!")).toBeVisible();
+  expect([...senders]).toEqual([USER]);
+  expect(messages).toHaveLength(2);
+  await page.getByTestId("nav-dialog").click();
+  cortex.direct = undefined;
+});
+
 test("3.7: индикатор связи — «нет связи» при остановленном шлюзе и возврат в норму", async () => {
   await gw.stop();
   await expect(conn(t.page)).toHaveAttribute("data-state", /offline|connecting/);
@@ -210,6 +270,7 @@ test("notification-setup-wizard: подключение Gmail во внешне�
     shell.openExternal = async (url: string) => void opened.push(url);
   });
   // Empty-chat prompt is verified by a component test; here the chat is already non-empty. No channel configured — the wizard prompts immediately.
+  await t.page.getByTestId("user-settings").click();
   await t.page.getByTestId("nav-settings").click();
   await expect(t.page.getByTestId("wizard-choose")).toBeVisible();
 
@@ -227,6 +288,7 @@ test("notification-setup-wizard: подключение Gmail во внешне�
 
   // WhatsApp: phone number -> 6-digit code (invalid first) -> done.
   await t.page.getByTestId("nav-dialog").click();
+  await t.page.getByTestId("user-settings").click();
   await t.page.getByTestId("nav-settings").click();
   await t.page.getByTestId("wizard-change").click();
   await t.page.getByTestId("pick-whatsapp").click();
@@ -261,13 +323,15 @@ test("conversation: Раскладка диалога — колонка шир�
 test("conversation: автопрокрутка после отправки и во время потокового ответа", async () => {
   await t.page.getByTestId("nav-dialog").click();
   const feed = t.page.getByTestId("feed");
-  const gap = () => feed.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  const gap = () => feed.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
   for (let i = 0; i < 55; i++) {
     gw.publish(USER, { type: "assistant.message", responseId: "scroll-" + i, text: "Строка " + i });
   }
   await expect(t.page.getByTestId("dialog-column")).toHaveAttribute("data-virtualized", "true");
   await expect.poll(gap).toBeLessThan(2);
-  await feed.evaluate(el => { el.scrollTop = 0; });
+  await feed.evaluate((el) => {
+    el.scrollTop = 0;
+  });
   await expect(feed.getByText("Строка 0", { exact: true })).toBeVisible();
   await t.page.getByTestId("input").fill("Моё новое сообщение");
   await t.page.getByTestId("send").click();

@@ -49,11 +49,13 @@ export function SpaceMembersPage({
   members,
   focusUserId,
   onUpdated,
+  directAction,
 }: {
   spaceId: string;
   role: SpaceRole;
   members: readonly SpaceMemberView[];
   focusUserId?: string;
+  directAction?: (id:string) => (()=>void) | undefined;
   onUpdated: (d: SpaceDetails) => void;
 }) {
   const t = useT();
@@ -330,6 +332,7 @@ export function SpaceMembersPage({
                     <p className="truncate text-sm font-medium">{m.name}</p>
                     {m.email && m.email !== m.name ? <p className="truncate text-xs text-muted-foreground">{m.email}</p> : null}
                   </div>
+                  {directAction?.(m.userId) && <Button variant="outline" onClick={directAction(m.userId)}>{t("Написать")}</Button>}
                   {isOwner ? (
                     <div className="flex items-center gap-2">
                       <select

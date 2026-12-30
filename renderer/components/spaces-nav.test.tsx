@@ -55,7 +55,7 @@ describe("SpacesNav и боковая панель пространств", () =
     expect(screen.getByTestId("nav-files")).toBeTruthy();
     expect(screen.getByTestId("nav-folders")).toBeTruthy();
     expect(screen.getByTestId("nav-log")).toBeTruthy();
-    expect(screen.getByTestId("nav-settings")).toBeTruthy();
+    expect(screen.queryByTestId("nav-settings")).toBeNull();
     expect(await screen.findByTestId("space-nav-item")).toBeTruthy();
     expect(screen.getByTestId("space-badge").textContent).toBe("2");
   });

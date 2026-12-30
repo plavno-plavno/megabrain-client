@@ -66,6 +66,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `updateSpaceMemberRole` | `spaces.members.updateRole` | Изменить роль участника совместного пространства |
 | `removeSpaceMember` | `spaces.members.remove` | Удалить участника из совместного пространства |
 | `getSpaceRoster` | `spaces.roster.get` | Ростер подключённых агентов и MCP-соединений пространства |
+| `direct` | `direct.command` | Личная переписка между сотрудниками через Cortex. Каталог, история, отправка и прочтение |
 | `listSpaceDirectory` | `spaces.directory` | Каталог отделов и активных сотрудников для приглашения в пространство |
 | `listThreads` | `threads.list` | Список тредов совместного пространства |
 | `createThread` | `threads.create` | Создать тред в совместном пространстве |

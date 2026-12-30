@@ -2,7 +2,7 @@
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { playCue, setSoundEnabled, soundEnabled } from "@/lib/sounds";
-import { Volume2, Check, Languages, Moon, Settings2, Sun, X } from "lucide-react";
+import { Mail, Volume2, Check, Languages, Moon, Settings2, Sun, X } from "lucide-react";
 import { isLanguage, LANGUAGES, type Language } from "../../src/shared/i18n";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -42,7 +42,7 @@ function SoundPreferences({ account }: { account: string }) {
   );
 }
 
-export function UserSettings({ account = "", compact, light, setLight, email, avatarUrl, customAvatar }: { account?: string; email?: string; avatarUrl?: string | null; customAvatar?: boolean; compact: boolean; light: boolean; setLight: (light: boolean) => void }) {
+export function UserSettings({ onChannels, account = "", compact, light, setLight, email, avatarUrl, customAvatar }: { onChannels?: () => void; account?: string; email?: string; avatarUrl?: string | null; customAvatar?: boolean; compact: boolean; light: boolean; setLight: (light: boolean) => void }) {
   const { t, lang } = useI18n();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -157,6 +157,7 @@ export function UserSettings({ account = "", compact, light, setLight, email, av
             </p>
           )}
           <SoundPreferences account={account} />
+          {onChannels && <button type="button" data-testid="nav-settings" className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-muted" onClick={()=>{setOpen(false);onChannels();}}><Mail size={16}/>{t("Каналы уведомлений")}</button>}
           <LockControl settings />
           <fieldset>
             <legend className="mb-2 text-sm">{t("Тема")}</legend>

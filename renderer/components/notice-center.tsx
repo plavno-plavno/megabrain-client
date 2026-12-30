@@ -1,10 +1,13 @@
 "use client";
 
+import { createPortal } from "react-dom";
+import type { DirectContact } from "../../src/shared/direct";
 import { ArrowUpRight, Bell, CheckCheck, RefreshCw, X } from "lucide-react";
 import { createSoundPlayer } from "@/lib/sounds";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, type SpaceSummary } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { loadHistory, restoreHistory, saveHistory } from "@/lib/notice-history";
 import { invitations, noticeQueue, type Item } from "@/lib/notice-queue";
 import { cn } from "@/lib/utils";
 import { usePagePreviewOccluded } from "./page-preview-occlusion";
@@ -28,7 +31,21 @@ function Copy({ item }: { item: Item }) {
       </span>
     );
   }
-  const heading = item.kind === "invitation" ? t("Приглашение в пространство") : item.kind === "result" ? item.title : item.mentioned ? t("Вас упомянули") : t("Новое сообщение");
+  if (item.kind === "direct")
+    return (
+      <span className="min-w-0 flex-1 text-start">
+        <span className="block text-xs font-medium text-muted-foreground">{t("Личное сообщение")}</span>
+        <span className="mt-1 block truncate text-sm font-semibold">{item.author || t("Пользователь недоступен")}</span>
+      </span>
+    );
+  const heading =
+    item.kind === "invitation"
+      ? t("Приглашение в пространство")
+      : item.kind === "result"
+        ? item.title || t("Результаты агентов")
+        : item.mentioned
+          ? t("Вас упомянули")
+          : t("Новое сообщение");
   const body =
     item.kind === "invitation"
       ? item.inviter
@@ -148,13 +165,23 @@ function Pop({ item, more, onRead, onExpire, onView, onList }: { item: Item; mor
 }
 
 export function NoticeCenter({
-  compact,
+  page,
+  target,
+  onPage,
+  direct,
+  directOrg,
+  activePeer,
   account,
   userId,
   spaces,
   onOpen,
 }: {
-  compact: boolean;
+  page?: boolean;
+  target?: HTMLElement | null;
+  onPage?: (open: boolean) => void;
+  direct?: DirectContact[];
+  directOrg?: number;
+  activePeer?: string;
   account: string;
   userId: string;
   spaces?: SpaceSummary[];
@@ -162,14 +189,25 @@ export function NoticeCenter({
 }) {
   const { t, locale } = useI18n();
   const [items, dispatch] = useReducer(noticeQueue, []);
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = page ?? localOpen;
+  const setOpen = onPage ?? setLocalOpen;
+  const [pending, setPending] = useState(() => loadHistory(account));
   const [synced, setSynced] = useState<SpaceSummary[]>();
   const bell = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLElement>(null);
+
   const occluded = usePagePreviewOccluded();
   const storageKey = "meridian.invitations.v1/" + account;
   const sound = useMemo(() => createSoundPlayer(account), [account]);
   const knownInvites = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (!spaces || !pending.length) return;
+    const rest = directOrg ? [] : pending.filter((item) => item.kind === "direct");
+    if (rest.length === pending.length) return;
+    dispatch({ type: "history", items: restoreHistory(pending, spaces, directOrg, direct) });
+    setPending(rest);
+  }, [pending, spaces, directOrg, direct]);
 
   useEffect(() => {
     if (!spaces) return;
@@ -177,14 +215,14 @@ export function NoticeCenter({
     for (const invite of invites) {
       if (invite.state === "queued" && knownInvites.current && !knownInvites.current.has(invite.id)) sound("notice", invite.id);
     }
-    knownInvites.current = new Set(invites.map(i => i.id));
+    knownInvites.current = new Set(invites.map((i) => i.id));
     dispatch({ type: "restore", items: invites, spaces: spaces.map((s) => s.id) });
     setSynced(spaces);
   }, [spaces, storageKey, sound]);
 
   useEffect(() => {
     if (!synced || synced !== spaces) return;
-    // Evicted history must not trigger a new toast on the next reconnect.
+    saveHistory(account, items, pending);
     const status: Record<string, Item["state"]> = {};
     for (const s of synced) if (s.invitation) status[`invite/${s.id}/${s.invitation.id}`] = "read";
     for (const item of items) if (item.kind === "invitation") status[item.id] = item.state;
@@ -193,7 +231,7 @@ export function NoticeCenter({
     } catch {
       /* The live queue still works. */
     }
-  }, [synced, spaces, items, storageKey]);
+  }, [synced, spaces, items, storageKey, account, pending]);
 
   useEffect(() => {
     const client = api();
@@ -241,24 +279,32 @@ export function NoticeCenter({
     };
   }, [userId, sound]);
 
+  const previous = useRef<DirectContact[] | undefined>(undefined);
+  useEffect(() => {
+    if (!direct) return;
+    const old = previous.current;
+    const active = document.hasFocus() && !document.hidden ? activePeer : undefined;
+    if (old?.length) {
+      for (const p of direct) {
+        if (p.id !== active && p.unread && p.latest && (old.find((prior) => prior.id === p.id)?.latest ?? 0) < p.latest)
+          sound("message", JSON.stringify(["direct", p.id, p.latest]));
+      }
+    }
+    dispatch({ type: "direct", peers: direct, org: directOrg, active, initial: !old?.length });
+    previous.current = direct;
+  }, [direct, directOrg, activePeer, sound]);
+
   useEffect(() => {
     if (!open) return;
-    const outside = (e: PointerEvent) => {
-      if (!panel.current?.contains(e.target as Node) && !bell.current?.contains(e.target as Node)) setOpen(false);
-    };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !occluded) {
         setOpen(false);
         bell.current?.focus();
       }
     };
-    document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
+    return () => document.removeEventListener("keydown", escape);
+  }, [open, occluded, setOpen]);
 
   const unread = items.filter((i) => i.state !== "read").length;
   const current = items.find((i) => i.kind === "update" && i.state === "queued") ?? items.find((i) => i.state === "queued");
@@ -272,72 +318,63 @@ export function NoticeCenter({
           .catch(() => {});
     } else onOpen(item);
   };
+  const inbox = open ? (
+    <section data-testid="notice-inbox" aria-label={t("Уведомления")} className="mx-auto flex h-full w-full max-w-chat flex-col overflow-hidden px-4 pt-4">
+      <div className="flex items-center gap-2 px-5 py-3">
+        <h2 className="me-auto text-xl font-semibold">{t("Уведомления")}</h2>
+        {unread > 0 && (
+          <button type="button" onClick={() => dispatch({ type: "readAll" })} title={t("Прочитать все")} aria-label={t("Прочитать все")} className="rounded-lg p-2 hover:bg-muted">
+            <CheckCheck size={17} />
+          </button>
+        )}
+        <button type="button" aria-label={t("Закрыть")} onClick={() => setOpen(false)} className="rounded-lg p-2 hover:bg-muted">
+          <X size={17} />
+        </button>
+      </div>
+      {items.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{t("Пока нет уведомлений")}</p>}
+      <div className="overflow-y-auto">
+        {items
+          .toReversed()
+          .sort((a, b) => b.at - a.at)
+          .map((item) => (
+            <button key={item.id} type="button" onClick={() => visit(item)} className="flex w-full items-start gap-3 border-t border-border/60 px-5 py-4 hover:bg-muted">
+              <span className={cn("mt-1 size-2 shrink-0 rounded-full", item.state !== "read" && "bg-primary")} />
+              <Copy item={item} />
+              {item.kind === "update" && item.phase === "ready" ? (
+                <span className="text-xs font-semibold text-primary">{t("Обновить клиент")}</span>
+              ) : (
+                <time className="text-xs tabular-nums text-muted-foreground" title={new Date(item.at).toLocaleString(locale)}>
+                  {new Date(item.at).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                </time>
+              )}
+            </button>
+          ))}
+      </div>
+    </section>
+  ) : null;
   return (
     <>
       <button
         ref={bell}
         type="button"
-        aria-expanded={open}
-        data-atlas="bell" data-testid="notice-bell"
-        onClick={() => setOpen(!open)}
+        data-atlas="bell"
+        data-manual-nav
+        aria-current={open ? "page" : undefined}
+        data-testid="notice-bell"
+        onClick={() => setOpen(true)}
         aria-label={t("Уведомления")}
         title={t("Уведомления")}
         className={cn(
-          "nav-item relative flex items-center gap-3 rounded-lg text-start text-sm text-foreground/70 hover:bg-accent/50 hover:text-foreground",
-          open && "bg-accent",
-          compact ? "size-10 justify-center" : "h-9 w-full px-3",
+          "relative grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground",
+          open && "bg-accent text-accent-foreground",
         )}
       >
-        <Bell className={compact ? "size-5" : "size-4"} />
-        {!compact && t("Уведомления")}
+        <Bell size={18} />
         {unread > 0 && (
-          <span className={cn("rounded-full bg-primary text-[11px] font-semibold tabular-nums text-primary-foreground", compact ? "absolute end-0 top-0 px-1" : "ms-auto px-2")}>
-            {unread}
-          </span>
+          <span className="absolute -end-1 -top-1 rounded-full bg-primary px-1 text-[10px] font-semibold tabular-nums text-primary-foreground">{unread > 99 ? "99+" : unread}</span>
         )}
       </button>
-      {!occluded && open && (
-        <section
-          ref={panel}
-          data-testid="notice-inbox"
-          aria-label={t("Уведомления")}
-          className="fixed right-5 top-5 z-40 flex max-h-[min(35rem,calc(100vh-2.5rem))] w-[min(24rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-3xl border border-border bg-popover text-popover-foreground shadow-2xl"
-        >
-          <div className="flex items-center gap-2 px-5 py-3">
-            <h2 className="me-auto text-base font-semibold">{t("Уведомления")}</h2>
-            {unread > 0 && (
-              <button
-                type="button"
-                onClick={() => dispatch({ type: "readAll" })}
-                title={t("Прочитать все")}
-                aria-label={t("Прочитать все")}
-                className="rounded-lg p-2 hover:bg-muted"
-              >
-                <CheckCheck size={17} />
-              </button>
-            )}
-            <button type="button" aria-label={t("Закрыть")} onClick={() => setOpen(false)} className="rounded-lg p-2 hover:bg-muted">
-              <X size={17} />
-            </button>
-          </div>
-          {items.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{t("Пока нет уведомлений")}</p>}
-          <div className="overflow-y-auto">
-            {items.toReversed().map((item) => (
-              <button key={item.id} type="button" onClick={() => visit(item)} className="flex w-full items-start gap-3 border-t border-border/60 px-5 py-3.5 hover:bg-muted">
-                <span className={cn("mt-1 size-2 shrink-0 rounded-full", item.state !== "read" && "bg-primary")} />
-                <Copy item={item} />
-                {item.kind === "update" && item.phase === "ready" ? (
-                  <span className="text-xs font-semibold text-primary">{t("Обновить клиент")}</span>
-                ) : (
-                  <time className="text-xs tabular-nums text-muted-foreground" title={new Date(item.at).toLocaleString(locale)}>
-                    {new Date(item.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
-                  </time>
-                )}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      {target ? createPortal(inbox, target) : inbox}
       {!occluded && !open && current && (
         <Pop
           key={current.kind === "update" ? current.id + current.phase : current.id}

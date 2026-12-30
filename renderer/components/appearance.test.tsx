@@ -100,7 +100,7 @@ describe("Оформление рабочего пространства", () =>
     expect(screen.getByTestId("sidebar").classList.contains("w-16")).toBe(true);
     expect(screen.getByTestId("sidebar-toggle").getAttribute("aria-expanded")).toBe("false");
     await screen.findByTestId("notice-bell");
-    for (const label of ["Диалог", "Файлы", "Папки", "Журнал", "Уведомления", "Каналы уведомлений", "Пространства"]) {
+    for (const label of ["Диалог", "Файлы", "Папки", "Журнал", "Уведомления", "Личные сообщения", "Пространства"]) {
       const button = screen.getByRole("button", { name: label });
       expect(button.getAttribute("title")).toBe(label);
       expect(button.querySelector("svg")).toBeTruthy();

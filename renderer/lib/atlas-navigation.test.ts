@@ -21,6 +21,8 @@ describe("Atlas only handles local navigation intent", () => {
     ["Открой тред Релиз и покажи где прикрепить файл", "thread-attach"],
     ["Покажи, где подключить контекст", "attach-context"],
     ["Open #launch", "thread"],
+    ["Где личные сообщения?", "direct"],
+    ["Открой уведомления", "bell"],
   ])("recognizes %s", (text, anchor) => expect(atlasIntent(text)?.anchor).toBe(anchor));
   it("suggests before navigating for questions", () => {
     expect(atlasIntent("Где подключить контекст?")?.suggest).toBe(true);

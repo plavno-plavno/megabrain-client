@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { QRCodeSVG } from "qrcode.react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+const QRCodeSVG = lazy(() => import("qrcode.react").then((module) => ({ default: module.QRCodeSVG })));
 
 type Mode = "account" | "bot";
 type Source = { unavailable?: boolean; id: string; chat: string; mode: Mode; state: string; days: number; lastSync?: string; until?: string; media: string[] };
@@ -119,7 +119,7 @@ function Wizard({ space, mode, done }: { space?: string; mode: Mode; done: () =>
       {status.stage === "starting" && <p>Подключаемся…</p>}
       {status.stage === "qr" && status.link && (
         <div className="flex items-center gap-4">
-          <QRCodeSVG value={status.link} size={176} marginSize={4} />
+          <Suspense fallback={<div className="size-44 shrink-0" />}><QRCodeSVG value={status.link} size={176} marginSize={4} /></Suspense>
           <p>Откройте Telegram на телефоне. В настройках выберите «Устройства» → «Подключить устройство». Сканируйте код только со своего телефона.</p>
         </div>
       )}

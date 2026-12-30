@@ -1,3 +1,4 @@
+import type { DirectContact } from "../../src/shared/direct";
 import type { ClientUpdate } from "../../src/shared/ui";
 import type { SpaceSummary } from "@/lib/api";
 
@@ -5,37 +6,33 @@ export type Notice =
   | ({ kind: "update"; id: string } & ClientUpdate)
   | { kind: "invitation"; id: string; spaceId: string; title: string; inviter: string | null }
   | { kind: "message"; id: string; spaceId: string; threadId: string; messageId: string; author: string; preview: string; mentioned: boolean }
+  | { kind: "direct"; id: string; org: number; peer: string; seq: number; author: string }
   | { kind: "result"; id: string; title: string; body: string };
 
 export type Item = Notice & { at: number; state: "queued" | "unread" | "read" };
 export type Action =
   | { type: "update"; update: ClientUpdate; at: number }
   | { type: "add"; notice: Exclude<Notice, { kind: "update" }>; at: number }
+  | { type: "direct"; peers: DirectContact[]; org?: number; active?: string; initial: boolean }
   | { type: "restore"; items: Item[]; spaces: string[] }
+  | { type: "history"; items: Item[] }
   | { type: "revoke"; spaceId: string }
   | { type: "expire" | "read"; id: string }
   | { type: "readAll" };
 
-const MAX_HISTORY = 100;
 const MAX_POPUPS = 8;
 
 function append(items: Item[], incoming: Item): Item[] {
   if (items.some((item) => item.id === incoming.id)) return items;
-  // Replace a burst from the same thread in place, keeping its position in the queue.
+  // Collapse only the toast. Previous notifications remain available in history.
   if (incoming.kind === "message") {
     const index = items.findIndex(
       (item) => item.kind === "message" && item.state === "queued" && item.spaceId === incoming.spaceId && item.threadId === incoming.threadId && incoming.at - item.at < 4000,
     );
-    if (index >= 0) return items.with(index, incoming);
+    if (index >= 0) items = items.with(index, { ...items[index]!, state: "unread" });
   }
   const overflow = incoming.state === "queued" && items.filter((item) => item.state === "queued").length >= MAX_POPUPS;
-  const next = [...items, overflow ? { ...incoming, state: "unread" as const } : incoming];
-  if (next.length > MAX_HISTORY)
-    next.splice(
-      next.findIndex((item) => item.kind !== "update" && item.state !== "queued"),
-      1,
-    );
-  return next;
+  return [...items, overflow ? { ...incoming, state: "unread" as const } : incoming];
 }
 
 export function noticeQueue(items: Item[], action: Action): Item[] {
@@ -55,6 +52,30 @@ export function noticeQueue(items: Item[], action: Action): Item[] {
     }
     case "add":
       return append(items, { ...action.notice, at: action.at, state: "queued" });
+    case "direct": {
+      const byId = new Map(action.peers.map((p) => [p.id, p]));
+      let next = items
+        .filter((item) => item.kind !== "direct" || (item.org === action.org && byId.has(item.peer)))
+        .map((item): Item => {
+          if (item.kind !== "direct") return item;
+          const contact = byId.get(item.peer)!;
+          return { ...item, author: contact.name ?? "", state: contact.seen >= item.seq ? "read" : item.state };
+        });
+      for (const p of action.peers) {
+        if (!p.latest || !p.received || !action.org) continue;
+        next = append(next, {
+          kind: "direct",
+          id: JSON.stringify(["direct", action.org, p.id, p.latest]),
+          org: action.org,
+          peer: p.id,
+          seq: p.latest,
+          author: p.name ?? "",
+          at: Date.parse(p.received),
+          state: !p.unread ? "read" : action.initial || action.active === p.id ? "unread" : "queued",
+        });
+      }
+      return next;
+    }
     case "restore": {
       const invitations = new Map(action.items.map((item) => [item.id, item]));
       const active = new Set(action.spaces);
@@ -65,6 +86,11 @@ export function noticeQueue(items: Item[], action: Action): Item[] {
       });
       const existing = new Set(refreshed.map((item) => item.id));
       return action.items.filter((item) => !existing.has(item.id)).reduce(append, refreshed);
+    }
+    case "history": {
+      const known = new Set(items.map((item) => item.id));
+      const read = new Set(action.items.filter((item) => item.state === "read").map((item) => item.id));
+      return [...action.items.filter((item) => !known.has(item.id)), ...items.map((item): Item => (read.has(item.id) ? { ...item, state: "read" } : item))];
     }
     case "revoke":
       return items.filter((item) => !("spaceId" in item) || item.spaceId !== action.spaceId);

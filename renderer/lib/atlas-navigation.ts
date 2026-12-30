@@ -92,6 +92,9 @@ export function atlasIntent(raw: string, panel = false): AtlasGoal | undefined {
     const attach = /прикреп|скрепк|attach/i.test(body);
     return { kind: "thread", anchor: attach ? "thread-attach" : "thread", label: attach ? "Приложить файлы" : "Треды", query, space: name, suggest };
   }
+  if (/^(?:личные сообщения|прямые сообщения|написать коллеге|direct messages)$/iu.test(body)) {
+    return { anchor: "direct", label: "Личные сообщения", suggest };
+  }
   const message = /(?:^|\s)(?:сообщение|message)\s+(?:про |о |about )?(.+)/iu.exec(body);
   if (message) return { kind: "message", anchor: "thread", label: "Треды", query: clean(message[1]!), suggest };
   if (space && /^(?:пространство|спейс|space) /iu.test(body)) return { kind: "space", anchor: "space", label: "Пространства", space: name, suggest };
