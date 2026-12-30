@@ -18,6 +18,7 @@ export type Action =
   | { type: "history"; items: Item[] }
   | { type: "revoke"; spaceId: string }
   | { type: "expire" | "read"; id: string }
+  | {type:"remove";id:string}
   | { type: "readAll" };
 
 const MAX_POPUPS = 8;
@@ -37,6 +38,7 @@ function append(items: Item[], incoming: Item): Item[] {
 
 export function noticeQueue(items: Item[], action: Action): Item[] {
   switch (action.type) {
+    case "remove":return items.filter(item=>item.id!==action.id);
     case "update": {
       const { version, phase } = action.update;
       const previous = items.find((item) => item.kind === "update");

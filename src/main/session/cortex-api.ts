@@ -1,5 +1,6 @@
 import { DirectAck, DirectHistory, DirectList, type DirectCommand } from "../../shared/direct.js";
 import { RecurringTask, type TaskCommand } from "../../shared/recurring.js";
+import { InviteReview, type InviteProposal, type InviteDecision } from "../../shared/approval-inbox.js";
 import { z } from "zod";
 import { UserQuotaSnapshot } from "../../shared/quotas.js";
 import {
@@ -125,6 +126,19 @@ export class CortexApi {
 
   getNotifications(token: string) {
     return this.call("/api/v1/me/notifications", { method: "GET", headers: { authorization: `Bearer ${token}` } }, NotificationSettings);
+  }
+
+  invitationReviews(token:string){
+    return this.call("/api/v1/spaces/invitation-reviews",{method:"GET",headers:{authorization:"Bearer "+token}},z.array(InviteReview));
+  }
+
+  reviewAction(token:string, action:InviteProposal | InviteDecision){
+    const {spaceId,...body}=action;
+    const propose="userId" in body;
+    return this.call("/api/v1/spaces/"+encodeURIComponent(spaceId)+"/invitation-reviews"+(propose?"":"/decision"),{
+      method:"POST",headers:{authorization:"Bearer "+token},
+      body:JSON.stringify(propose?{role:body.role,userId:numericUserId(body.userId)}:body),
+    },z.object({ok:z.literal(true)}));
   }
 
   listRecurring(token: string, page: number) {

@@ -60,6 +60,7 @@ export function SpaceMembersPage({
 }) {
   const t = useT();
   const isOwner = role === "owner";
+  const [proposed,setProposed]=useState(false);
 
   const [query, setQuery] = useState("");
   const [selectedUser, setSelectedUser] = useState<DirectoryUser | null>(null);
@@ -75,7 +76,7 @@ export function SpaceMembersPage({
   const [catalogRole, setCatalogRole] = useState<SpaceRole>("editor");
 
   // Older Cortex versions omit department data on space cards.
-  const needsDirectory = isOwner || members.some((m) => m.departmentId === undefined);
+  const needsDirectory = isOwner || role==="editor" || members.some((m) => m.departmentId === undefined);
   useEffect(() => {
     if (!needsDirectory) return;
     let cancelled = false;
@@ -166,6 +167,18 @@ export function SpaceMembersPage({
   const addByUserId = async (subjectId: string, roleToAdd: SpaceRole) => {
     setBusy(true);
     setError(null);
+    setProposed(false);
+    if(!isOwner){
+      try {
+        if(role!=="editor" || roleToAdd==="owner")return;
+        const result=await api()?.proposeInvitation({spaceId,userId:subjectId,role:roleToAdd});
+        if(!result?.ok)throw new Error();
+        setQuery("");setSelectedUser(null);setCatalogOpen(false);setProposed(true);
+        window.dispatchEvent(new Event("reviews.refresh"));
+      }catch{setError(t("Не удалось отправить запрос. Проверьте участника и список согласований."));}
+      finally{setBusy(false);}
+      return;
+    }
     const res = await api()?.addSpaceMember({ spaceId, subjectType: "user", subjectId, role: roleToAdd });
     setBusy(false);
     if (res?.ok) {
@@ -205,7 +218,8 @@ export function SpaceMembersPage({
 
   return (
     <Page testId="space-members" title={t("Участники")} lead={t("Коллеги, имеющие доступ к тредам, файлам и агентам пространства.")}>
-      {isOwner ? (
+      {proposed && <p role="status" className="text-sm text-brand">{t("Запрос отправлен владельцу. Статус доступен в согласованиях.")}</p>}
+      {isOwner || role==="editor" ? (
         <form onSubmit={(e) => void addMember(e)} data-testid="member-add-form" className="relative space-y-2 rounded-2xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-56 flex-1">
@@ -264,10 +278,10 @@ export function SpaceMembersPage({
             >
               <option value="editor">{t("Редактор")}</option>
               <option value="viewer">{t("Наблюдатель")}</option>
-              <option value="owner">{t("Владелец")}</option>
+              {isOwner&&<option value="owner">{t("Владелец")}</option>}
             </select>
             <Button type="submit" disabled={busy || (!selectedUser && !query.trim())} data-testid="member-add-submit">
-              <UserPlus className="h-4 w-4" /> {t("Добавить")}
+              <UserPlus className="h-4 w-4" /> {isOwner?t("Добавить"):t("Запросить приглашение")}
             </Button>
             <Button
               type="button"
@@ -406,7 +420,7 @@ export function SpaceMembersPage({
               >
                 <option value="editor">{t("Редактор")}</option>
                 <option value="viewer">{t("Наблюдатель")}</option>
-                <option value="owner">{t("Владелец")}</option>
+                {isOwner&&<option value="owner">{t("Владелец")}</option>}
               </select>
             </div>
 

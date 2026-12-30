@@ -90,7 +90,8 @@ describe("SpaceRosterPage и SpaceMembersPage", () => {
       members = members.filter((m) => m.userId !== req.userId);
       return { ok: true as const, value: makeDetails() };
     });
-    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { addSpaceMember, updateSpaceMemberRole, removeSpaceMember };
+    const proposeInvitation=vi.fn(async()=>({ok:true as const,value:{ok:true as const}}));
+    (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain = { proposeInvitation,addSpaceMember, updateSpaceMemberRole, removeSpaceMember };
 
     const onUpdated = vi.fn((d: SpaceDetails) => {
       rerender(<SpaceMembersPage spaceId="spc_1" role="owner" members={d.members} onUpdated={onUpdated} />);
@@ -113,8 +114,13 @@ describe("SpaceRosterPage и SpaceMembersPage", () => {
     await waitFor(() => expect(removeSpaceMember).toHaveBeenCalledWith({ spaceId: "spc_1", userId: "user:7" }));
     expect(screen.getAllByTestId("member-row")).toHaveLength(1);
 
-    // Non-owners see only the list without management controls.
+    // Editors propose changes without being able to apply them.
     rerender(<SpaceMembersPage spaceId="spc_1" role="editor" members={members} onUpdated={onUpdated} />);
+    fireEvent.change(screen.getByTestId("member-add-id"), { target: { value: "user:8" } });
+    fireEvent.click(screen.getByTestId("member-add-submit"));
+    await waitFor(()=>expect(proposeInvitation).toHaveBeenCalledWith({spaceId:"spc_1",userId:"user:8",role:"editor"}));
+    expect(addSpaceMember).toHaveBeenCalledTimes(1);
+    rerender(<SpaceMembersPage spaceId="spc_1" role="viewer" members={members} onUpdated={onUpdated} />);
     expect(screen.queryByTestId("member-add-form")).toBeNull();
     expect(screen.queryByTestId("member-role-select")).toBeNull();
     expect(screen.queryByTestId("member-remove")).toBeNull();

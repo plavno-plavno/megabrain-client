@@ -327,6 +327,14 @@ export function registerCloudCommands(
     fileResult(() => spacesService.pinArtifact(first<{ spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }>(a))),
   );
   handle("task.cancel", (a) => core.cancelTask(first<{ taskId: string }>(a).taskId));
+  handle("reviews.list",()=>withToken(token=>cortex.invitationReviews(token)));
+  handle("reviews.propose",args=>withToken(token=>cortex.reviewAction(token,first<import("../shared/approval-inbox.js").InviteProposal>(args))));
+  handle("reviews.decide",args=>withToken(async token=>{
+    const input=first<import("../shared/approval-inbox.js").InviteDecision>(args);
+    const response=await cortex.reviewAction(token,input);
+    if(input.decision==="approve")emit({kind:"spaces.updated",spaceId:input.spaceId});
+    return response;
+  }));
   handle("recurring.list", (a) => withToken((t) => cortex.listRecurring(t, first<number>(a))));
   handle("recurring.control", (a) => withToken((t) => cortex.controlRecurring(t, first<import("../shared/recurring.js").TaskCommand>(a))));
   handle("settings.getNotifications", () => withToken((t) => cortex.getNotifications(t)));

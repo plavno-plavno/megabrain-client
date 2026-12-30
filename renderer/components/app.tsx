@@ -10,6 +10,8 @@ import "@/lib/zod-csp";
 import { DirectNav, useDirect } from "./direct-messages";
 import { Activity, lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { contextIndexKey, type CitationRef, type IndexStatus, type PreviewAnchor } from "../../src/shared/context";
+import { useReviews } from "@/lib/use-reviews";
+import type { InboxItem } from "../../src/shared/approval-inbox";
 import type { Approval, DialogItem, DialogState, Task } from "../../src/shared/dialog";
 import type { SearchFileSection } from "../../src/shared/search";
 import { PERSONAL_STREAM_KEY, spaceStreamKey, type SpaceSummary } from "../../src/shared/spaces";
@@ -57,6 +59,7 @@ const NotificationPrompt = lazy(() => import("./notifications").then((m) => ({ d
 const Settings = lazy(() => import("./notifications").then((m) => ({ default: m.Settings })));
 const LazyTour = lazy(() => import("./orbit-tour").then((m) => ({ default: m.OrbitTour })));
 const WorkspaceSearchPalette = lazy(() => import("@/components/workspace-search").then((m) => ({ default: m.WorkspaceSearchPalette })));
+const ApprovalList=lazy(()=>import("./approval-inbox").then(m=>({default:m.ApprovalList})));
 const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
 const DirectChat = lazy(() => import("./direct-chat").then((m) => ({ default: m.DirectChat })));
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
@@ -91,6 +94,7 @@ import {
 } from "lucide-react";
 
 interface State {
+  inbox:readonly InboxItem[];
   status: AppStatus | null;
   roots: readonly RootView[];
   filesEnabled: boolean;
@@ -113,9 +117,11 @@ type Action =
 function reduce(s: State, a: Action): State {
   switch (a.kind) {
     case "snapshot":
-      return { ...s, status: a.s.status, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
+      return { ...s,inbox:a.s.inbox??[], status: a.s.status, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
+    case "approval.inbox":
+      return {...s,inbox:a.items};
     case "status":
-      return { ...s, status: a.status };
+      return { ...s, inbox:a.status.session.userId===s.status?.session.userId && a.status.session.tenant===s.status?.session.tenant?s.inbox:[],status: a.status };
     case "sound":
     case "client.update":
     case "dialog":
@@ -203,7 +209,7 @@ const TASK_STATUS: Record<string, string> = {
 };
 const FINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 
-type PersonalScreen = "tasks" | "dialog" | "files" | "folders" | "log" | "settings";
+type PersonalScreen = "approvals" | "tasks" | "dialog" | "files" | "folders" | "log" | "settings";
 type Screen = PersonalScreen | { kind: "space"; spaceId: string };
 
 type NavTarget =
@@ -217,6 +223,7 @@ type NavTarget =
 const NAV: readonly { key: PersonalScreen; label: string; icon: typeof MessageSquare }[] = [
   { key: "dialog", label: "Диалог", icon: MessageSquare },
   { key: "tasks", label: "Поручения", icon: ListChecks },
+  { key:"approvals",label:"Согласования",icon:ShieldCheck },
   { key: "files", label: "Файлы", icon: HardDrive },
   { key: "folders", label: "Папки", icon: FolderOpen },
   { key: "log", label: "Журнал", icon: ScrollText },
@@ -281,6 +288,7 @@ export function App() {
   const [catalog, setCatalog] = useState<{ account: string; spaces: SpaceSummary[] }>();
   const spacesSection = useRef<HTMLDivElement>(null);
   const [s, dispatch] = useReducer(reduce, {
+    inbox:[],
     status: null,
     roots: [],
     filesEnabled: true,
@@ -400,6 +408,12 @@ export function App() {
     if (wasStudying.current && !studying) tourEntry.current?.focus({ preventScroll: true });
     wasStudying.current = studying;
   }, [studying]);
+  const reviews=useReviews(account,signedIn,screen==="approvals");
+  const reviewIds=useMemo(()=>[
+    ...s.inbox.filter(a=>!a.outcome).map(a=>"request/"+a.requestId),
+    ...(reviews?.invites??[]).filter(a=>a.forMe && a.status==="pending").map(a=>"invite/"+a.id),
+    ...(reviews?.jobs??[]).map(a=>"job/"+a.id+"/"+a.revision)
+  ],[s.inbox,reviews]);
   const spaces = catalog?.account === account ? catalog.spaces : undefined;
   const setSpaces = useCallback((value: SpaceSummary[]) => setCatalog({account, spaces: value}), [account]);
   const signedInRef = useRef(signedIn);
@@ -877,6 +891,7 @@ export function App() {
           {s.status.session.userId && (
             <Suspense fallback={null}>
               <LazyNoticeCenter
+                reviews={reviewIds}
                 key={account}
                 direct={direct.peers}
                 directOrg={direct.org}
@@ -893,6 +908,7 @@ export function App() {
                     return;
                   }
                   if (item.kind === "result") {
+                    if (item.id.startsWith("review/")) {setScreen("approvals");return;}
                     setPersonalHistory(null);
                     setPersonalFocus(null);
                     setScreen("dialog");
@@ -963,13 +979,14 @@ export function App() {
               aria-label={t(label)}
               title={compact ? t(label) : undefined}
               className={cn(
-                "nav-item flex items-center gap-3 rounded-lg text-start text-sm transition-colors",
+                "nav-item relative flex items-center gap-3 rounded-lg text-start text-sm transition-colors",
                 compact ? "size-10 justify-center" : "h-9 w-full px-3",
                 !page && screen === key ? "bg-accent text-accent-foreground" : "text-foreground/70 hover:bg-accent/50 hover:text-foreground",
               )}
             >
               <Icon className={cn("shrink-0", compact ? "size-5" : "size-4")} />
               {!compact && <span>{t(label)}</span>}
+              {key==="approvals" && reviewIds.length>0 && <span data-testid="approval-count" className={cn("rounded-full bg-brand px-1.5 text-[11px] font-semibold leading-5 text-white",compact?"absolute -end-1 -top-1":"ms-auto")}>{reviewIds.length}</span>}
             </button>
           ))}
           {compact && <DirectNav compact direct={direct} active={activePeer} open={openDirect} expand={() => setCompact(false)} />}
@@ -1121,6 +1138,10 @@ export function App() {
             />
           ) : null}
           {screen === "folders" ? <Folders roots={s.roots} filesEnabled={s.filesEnabled} allowRoots={s.status.policy?.allowRoots === true} /> : null}
+          {screen==="approvals" && <Suspense fallback={null}><ApprovalList items={s.inbox} reviews={reviews} spaces={spaces} go={(spaceId,threadId)=>{
+            selectSpace(spaceId);
+            if(threadId)setNavTarget({nonce:++navNonceRef.current,kind:"space-thread",spaceId,threadId});
+          }}/></Suspense>}
           {screen === "tasks" ? <Suspense fallback={null}><LazyJobs /></Suspense> : null}
           {screen === "log" ? <OpsLog /> : null}
           {screen === "settings" ? <div className="h-full" data-atlas="nav-settings"><Suspense fallback={null}><Settings /></Suspense></div> : null}

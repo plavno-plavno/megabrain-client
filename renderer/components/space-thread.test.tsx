@@ -292,7 +292,7 @@ describe("SpaceThreadView", () => {
     );
 
     expect(screen.getByTestId("thread-task")).toBeTruthy();
-    expect(screen.getByTestId("thread-approval")).toBeTruthy();
+    expect(screen.queryByTestId("thread-approval")).toBeNull();
     expect(screen.getByTestId("viewer-readonly-notice")).toBeTruthy();
     expect(screen.queryByTestId("thread-composer")).toBeNull();
     expect(screen.queryByTestId("thread-input")).toBeNull();

@@ -344,12 +344,12 @@ test("e2e-spaces-4: окно согласования с контекстом п
     scope: "call",
     spaceId: createdSpaceId,
     threadId: createdThreadId,
-    initiatedBy: "Дмитрий",
+    initiatedBy: "user:42",
   });
   const w = await winP;
   await expect(w.getByTestId("approval-space")).toHaveText("Q4 Launch: Romashka");
   await expect(w.getByTestId("approval-thread")).toHaveText("Запуск Romashka");
-  await expect(w.getByTestId("approval-initiator")).toHaveText("Дмитрий");
+  await expect(w.getByTestId("approval-initiator")).toHaveText("user:42");
   await expect(w.getByTestId("approval-tool")).toHaveText("mcp_erp_po_create");
   await expect(w.getByTestId("approval-args")).toContainText('"account": "Romashka"');
   await w.getByTestId("approval-approve").click();
@@ -373,7 +373,7 @@ test("e2e-spaces-4: окно согласования с контекстом п
     spaceTitle: longSpaceTitle,
     threadId: "th_long_check",
     threadTitle: longThreadTitle,
-    initiatedBy: "Дмитрий Соколов-Александровский",
+    initiatedBy: "user:42",
   });
   const w2 = await winP2;
   await expect(w2.getByTestId("approval-space")).toHaveText(longSpaceTitle);
@@ -427,7 +427,7 @@ test("e2e-spaces-5: режим только чтения для роли viewer"
     spaceId: viewerSpaceId,
     threadId: "th_ro_1",
   });
-  await expect(t.page.getByTestId("thread-approval")).toBeVisible();
+  await expect(t.page.getByTestId("thread-approval")).toHaveCount(0);
   await expect(t.page.getByTestId("thread-approval-open")).toHaveCount(0);
 
   await t.page.getByTestId("space-tab-members").click();

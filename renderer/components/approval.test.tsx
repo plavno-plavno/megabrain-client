@@ -47,7 +47,7 @@ describe("ApprovalScreen", () => {
     expect(approveBtn).toBeTruthy();
 
     fireEvent.click(approveBtn);
-    await waitFor(() => expect(decide).toHaveBeenCalledWith("approve"));
+    await waitFor(() => expect(decide).toHaveBeenCalledWith("approve",view.requestId));
   });
 });
 

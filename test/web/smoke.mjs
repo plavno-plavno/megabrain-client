@@ -42,6 +42,7 @@ const fixture = createServer(async (req, res) => {
   if (pathname === "/api/v1/me/devices/upload-policy") return send({ uploadFileTypes: ["txt"] });
   if (pathname === "/api/v1/me/settings") return send({ language: "ru" });
   if (pathname === "/api/v1/spaces") return send({ spaces: [{ id: "spc_team", title: "Отдел продаж", role: "editor" }] });
+  if (pathname === "/api/v1/spaces/invitation-reviews") return send([]);
   if (pathname === "/api/v1/me/tasks")
     return send([
       {
@@ -77,6 +78,16 @@ gateway.on("connection", (ws, req) => {
     const m = JSON.parse(data);
     const reply = (type, details) => ws.send(JSON.stringify({ requestId: m.requestId, type, ...details }));
     switch (m.type) {
+      case "stream.resume":
+        assert.equal(m.approvalInbox,true);
+        fields.prompt??=()=>{
+          fields.row={tool:"mail.send",requestId:"run|1",scope:"call",runId:"run",initiatedBy:"user:7",spaceId:"spc_team",threadId:"orders",at:new Date().toISOString(),args:{subject:"Shipment 48291"}};
+          reply("approval.inbox",{items:[fields.row,{...fields.row,initiatedBy:"user:8",requestId:"run|2",args:{subject:"foreign"}}]});
+        };
+        break;
+      case "approval.decision":
+        fields.decision=m;
+        return reply("approval.inbox",{items:[{...fields.row,outcome:"approved",args:{}}]});
       case "client.hello":
         fields.hello = m;
         break;
@@ -202,6 +213,19 @@ try {
   assert.equal(fields.uploaded, "order:42");
   await page.getByTestId("nav-tasks").click();
   await page.getByText("Отгрузка 48291", { exact: true }).first().waitFor();
+  fields.prompt();
+  await page.getByTestId("approval-count").waitFor();
+  assert.equal(await page.getByTestId("approval-count").innerText(),"1");
+  await page.getByTestId("nav-approvals").click();
+  await page.getByTestId("approval-list").getByText("mail.send").waitFor();
+  assert(!JSON.stringify(await page.evaluate(()=>window.megabrain.getState())).includes("foreign"));
+  await page.getByTestId("approval-list").getByRole("button",{name:"Рассмотреть"}).click();
+  await page.getByTestId("approval-args").waitFor(); assert.match(await page.getByTestId("approval-args").innerText(),/Shipment 48291/);
+  await page.getByTestId("approval-approve").click();
+  await page.getByTestId("approval-count").waitFor({state:"hidden"});
+  assert.equal(fields.decision.requestId,"run|1");
+  await page.getByTestId("approval-list").getByRole("button",{name:"История"}).click();
+  await page.getByTestId("approval-list").getByText("mail.send").waitFor();
   await page.getByTestId("logout").click();
   await page.getByTestId("login-button").waitFor();
   assert(fields.revoked);

@@ -171,6 +171,7 @@ export function NoticeCenter({
   direct,
   directOrg,
   activePeer,
+  reviews,
   account,
   userId,
   spaces,
@@ -182,6 +183,7 @@ export function NoticeCenter({
   direct?: DirectContact[];
   directOrg?: number;
   activePeer?: string;
+  reviews?:readonly string[];
   account: string;
   userId: string;
   spaces?: SpaceSummary[];
@@ -199,6 +201,19 @@ export function NoticeCenter({
   const occluded = usePagePreviewOccluded();
   const storageKey = "meridian.invitations.v1/" + account;
   const sound = useMemo(() => createSoundPlayer(account), [account]);
+  const announced=useRef(new Set<string>());
+  useEffect(()=>{
+    if(!reviews)return;
+    const ids=reviews.map(id=>"review/"+id);
+    for(const id of ids)if(!announced.current.has(id)){
+      announced.current.add(id);
+      dispatch({type:"add",at:Date.now(),notice:{kind:"result",id,title:t("Согласования"),body:t("Требуется ваше решение")}});
+    }
+    for(const id of announced.current)if(!ids.includes(id)){
+      announced.current.delete(id);
+      dispatch({type:"remove",id});
+    }
+  },[reviews,t]);
   const knownInvites = useRef<Set<string> | null>(null);
 
   useEffect(() => {

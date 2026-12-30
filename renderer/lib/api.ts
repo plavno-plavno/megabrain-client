@@ -269,6 +269,9 @@ export interface MegabrainApi {
   setThreadNotifyMode(req: { spaceId: string; threadId: string; mode: ThreadNotifyMode }): Promise<Result<void>>;
   setActiveView(req: { focused: boolean; screen: string; spaceId?: string; threadId?: string }): Promise<void>;
   pinArtifact(req: { spaceId: string; path: string; pinned: boolean; artifactId?: string; threadId?: string; tags?: string[] }): Promise<Result<unknown>>;
+  invitationReviews():Promise<Result<import("../../src/shared/approval-inbox").InviteReview[]>>;
+  proposeInvitation(req:import("../../src/shared/approval-inbox").InviteProposal):Promise<Result<{ok:true}>>;
+  reviewInvitation(req:import("../../src/shared/approval-inbox").InviteDecision):Promise<Result<{ok:true}>>;
   listRecurring(page: number): Promise<Result<import("../../src/shared/recurring").RecurringTask[]>>;
   controlRecurring(input: import("../../src/shared/recurring").TaskCommand): Promise<Result<{ ok: true }>>;
   cancelTask(taskId: string): Promise<boolean>;

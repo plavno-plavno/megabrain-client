@@ -188,6 +188,7 @@ describe("ClientCore & SpacesService: мультипоточность и изо
     gw.publishThread("spc_1", "th_2", {
       type: "approval.request",
       requestId: "apr-spc",
+      initiatedBy:userId,
       tool: "http.post",
       args: {},
       scope: "call",
@@ -204,6 +205,22 @@ describe("ClientCore & SpacesService: мультипоточность и изо
     expect(events).toContainEqual({ kind: "dialog.reset", streamKey: spaceStreamKey("spc_1", "th_2") });
     expect(events).toContainEqual({ kind: "space.revoked", spaceId: "spc_1", reason: "member_removed" });
     expect(core.allDialogs()[spaceStreamKey("spc_1", "th_2")]).toBeUndefined();
+  });
+
+  it("restores only my approvals in a closed thread, independent of the thread cursor", async()=>{
+    const own={requestId:"r|1",tool:"mail.send",args:{subject:"demo"},scope:"call",runId:"r",spaceId:"spc_1",threadId:"th_2",initiatedBy:userId,at:new Date().toISOString()};
+    const other={...own,requestId:"other",initiatedBy:"user:99"};
+    const key=spaceStreamKey("spc_1","th_2");
+    gw.sendToUser(userId,{type:"approval.inbox",items:[own,other]});
+    await until(()=>core.approvalInbox.length===1);
+    expect(core.pendingApprovals().map(a=>a.requestId)).toEqual(["r|1"]);
+    expect(core.decide("other","approve")).toBe(false);
+    expect(core.allDialogs()[key]?.approvals.other).toBeUndefined();
+    expect(await cursors.getFor(key)).toBeFalsy();
+    gw.sendToUser(userId,{type:"approval.inbox",items:[{...own,args:{},outcome:"approved"}]});
+    await until(()=>closed.includes("r|1"));
+    expect(core.pendingApprovals()).toHaveLength(0);
+    expect(core.decide("r|1","approve")).toBe(false);
   });
 
   it("collaborative-spaces-ui: Запуск агента в пространстве не имеет доступа к локальным папкам", async () => {

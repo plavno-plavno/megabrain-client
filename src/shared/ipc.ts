@@ -2,6 +2,7 @@ import { DirectCommand } from "./direct.js";
 import {ActionInput} from "./interactions.js";
 import { TaskCommand } from "./recurring.js";
 import { LANGUAGES } from "./i18n.js";
+import { InviteProposal, InviteDecision } from "./approval-inbox.js";
 import { z } from "zod";
 import {
   ContextEntityId,
@@ -260,6 +261,9 @@ export const MAIN_INVOKE = {
   "spaces.get": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
   "spaces.create": z.tuple([z.object({ title: shortText, description: z.string().max(2000).optional() }).strict()]),
   "spaces.members.list": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
+  "reviews.list":z.tuple([]),
+  "reviews.propose":z.tuple([InviteProposal]),
+  "reviews.decide":z.tuple([InviteDecision]),
   "spaces.members.add": z.tuple([
     z
       .object({
