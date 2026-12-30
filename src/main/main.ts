@@ -1,3 +1,4 @@
+import { codingDevice } from "./coding.js";
 import { fileResult, registerCloudCommands } from "./cloud-commands.js";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -508,6 +509,7 @@ handle("session.login", async () => {
   }
 });
 handle("session.logout", async () => {
+  coding.stop();
   spaceActions.clearCache();
   await pagePreview.closeAll();
   approvals.clear();
@@ -592,6 +594,7 @@ handle("files.setEnabled", (a) => {
   const on = first<{ enabled: boolean }>(a).enabled;
   // Disabling file access aborts in-flight calls.
   if (!on) {
+    coding.stop();
     pipeline.abortAll("files disabled");
     pipeline.reopen();
   }
@@ -632,11 +635,10 @@ handle("approval.open", (a) => {
   approvals.reopen(pending);
   return true;
 });
-handle("connectors.command", async (args) => {
+async function sendConnector(input: {command:Record<string,unknown>;space?:string}) {
   const token = session.token;
   const url = new URL("/v1/connectors", CONFIG.gatewayUrl);
   // The unpackaged stand runs on loopback. Its HTTP exception is for availability checks only.
-  const input = first<{ command: { op: string } }>(args);
   const local = !app.isPackaged && url.protocol === "ws:" && url.hostname === "127.0.0.1" && input.command.op === "list";
   if (!token || (!local && url.protocol !== "wss:")) throw new Error("unavailable");
   url.protocol = local ? "http:" : "https:";
@@ -666,6 +668,16 @@ handle("connectors.command", async (args) => {
     req.on("error", fail);
     req.end(JSON.stringify(input));
   });
+}
+const coding = codingDevice({
+  profile, send:sendConnector, login:openExternalSafe, snapshot:()=>session.snapshot(),
+  enabled:()=>roots.filesEnabled && !appLock.locked,
+});
+handle("connectors.command", (args) => {
+  const input=first<{command:Record<string,unknown>;space?:string}>(args);
+  if(input.command.op==="coding.local")return coding.command(input.space,input.command);
+  if(input.command.op==="coding" && ["start","register","finish"].includes(String(input.command.action)))throw Error("device only");
+  return sendConnector(input);
 });
 handle("link.open", (a) => openExternalSafe(first<{ url: string }>(a).url));
 handle("pagePreview.open", (a) => {
@@ -823,6 +835,7 @@ void app.whenReady().then(async () => {
 
 let cursorsFlushedForQuit = false;
 app.on("before-quit", (e) => {
+  coding.stop();
   if (cursorsFlushedForQuit) return;
   e.preventDefault();
   cursorsFlushedForQuit = true;

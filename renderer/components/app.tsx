@@ -62,6 +62,7 @@ const WorkspaceSearchPalette = lazy(() => import("@/components/workspace-search"
 const ApprovalList=lazy(()=>import("./approval-inbox").then(m=>({default:m.ApprovalList})));
 const LazyJobs = lazy(() => import("./recurring-tasks").then((m) => ({ default: m.RecurringTasks })));
 const DirectChat = lazy(() => import("./direct-chat").then((m) => ({ default: m.DirectChat })));
+const CodingInbox = lazy(()=>import("./coding-agents").then(m=>({default:m.CodingInbox})));
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
 const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
 const UserSettings = lazy(() => import("@/components/user-settings").then((m) => ({ default: m.UserSettings })));
@@ -941,6 +942,10 @@ export function App() {
           </button>
         </div>
         <nav className="flex shrink-0 flex-col items-center gap-1 px-2">
+          {s.status.session.userId&&<Suspense fallback={null}><CodingInbox key={account} compact={compact} open={(spaceId,threadId)=>{
+            selectSpace(spaceId);
+            setNavTarget({kind:"space-thread",spaceId,threadId,nonce:++navNonceRef.current});
+          }}/></Suspense>}
           <button
             type="button"
             onClick={() => setSearchOpen(true)}

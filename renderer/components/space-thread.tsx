@@ -6,7 +6,7 @@ import { AtlasFeedback, NewDialogShortcut, PrivateHint, useAtlas, useWorkspaceDr
 import { TelegramFragment } from "./telegram";
 
 import { EmojiPicker } from "./ui/mascot-emoji";
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, lazy, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, AtSign, Bot, Check, CheckCheck, Clock, ListChecks, Paperclip, RotateCw, ShieldCheck, Square, UsersRound, X } from "lucide-react";
 import { contextIndexKey } from "../../src/shared/context";
 import type { Approval, DialogItem, Task } from "../../src/shared/dialog";
@@ -489,6 +489,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
   }
 });
 
+const CodingPanel = lazy(()=>import("./coding-agents").then(m=>({default:m.CodingPanel})));
 const SpaceThreadComposer = memo(function SpaceThreadComposer({
   spaceId,
   spaceTitle,
@@ -672,11 +673,17 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
 
   const atlas = useAtlas();
   const actions=useActions(),keys=useMessageKeys();
+  const [coding,showCoding]=useState({streamKey:"",nonce:0});
+  const codingPrefix=/^\s*(?:@codex|\/codex|@(?:Атлас|Atlas)[,，]?\s+(?:(?:передай|отправь|поручи)\s+(?:в\s+)?)?@?codex)(?=\s|$|[:,])\s*[:,]?\s*/i;
   const replyToAtlas = actions?.reply?.kind==="assistant" && (!actions.reply.author?.id || actions.reply.author.id===ATLAS_ID);
   const toAtlas = addressedToAtlas(text) || mentions.has("agent:"+ATLAS_ID) || replyToAtlas;
   const toOthers = [...mentions].some(m=>m!=="agent:"+ATLAS_ID) || (actions?.reply && !replyToAtlas && !toAtlas);
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if(codingPrefix.test(text)&&!actions?.reply&&!threadAttachments.length&&api()?.connectors){
+      showCoding(prev=>({streamKey,nonce:prev.nonce+1}));
+      return;
+    }
     // Local navigation belongs to the sender, including when replying to Atlas.
     // Never publish the navigation request, quote or attachments on failure.
     if (!toOthers && atlas?.ask(text,{streamKey,addressed:toAtlas,attached:threadAttachments.length>0})) {
@@ -719,6 +726,11 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
       className="chat-composer relative mx-auto w-full max-w-chat px-6 pb-5 pt-2"
       data-testid="thread-composer"
     >
+      <Suspense fallback={null}>
+        <CodingPanel key={streamKey} space={spaceId} thread={threadId} mine={selfUserId}
+          trigger={coding.streamKey===streamKey?coding.nonce:0}
+          input={text.replace(codingPrefix,"")} clear={()=>{picker.update(null);setText("")}}/>
+      </Suspense>
       <AtlasFeedback inChat/>
       <ReplyBar/>
       {privateQuestion(text) && <PrivateHint/>}

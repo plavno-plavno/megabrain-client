@@ -1,7 +1,7 @@
 {
   "name": "meridian0-client",
   "productName": "Meridian0",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "private": true,
   "description": "Десктоп-клиент Meridian0: диалог, согласования и локальные файловые инструменты",
   "type": "module",
