@@ -32,6 +32,7 @@
       <a href="#builds" id="other" hidden>Другие системы ↓</a>
     </div>
     <small id="hint">Windows, macOS и Linux</small>
+    <a id="mac-guide" class="hash" href="#mac-help" hidden>Mac не даёт открыть Meridian0? ↓</a>
   </div>
   <div class="scene">
     <svg viewBox="0 0 480 420" class="sky" aria-hidden="true">
@@ -62,6 +63,7 @@
 <section id="builds">
   <div class="sectionhead"><h2>Скачать Meridian</h2><a class="hash" href="/downloads/SHA256SUMS.txt">Суммы SHA256 ↗</a></div>
   <ul class="builds">@builds</ul>
+  <p class="note"><a href="#mac-help">Mac не может проверить разработчика. Как открыть Meridian0?</a></p>
   <p class="note">Установщики пилотной версии без подписи издателя. Перед установкой <a href="#checksum">проверьте файл</a>. Для входа понадобится учётная запись Meridian.</p>
 </section>
 <section id="help">
@@ -72,10 +74,28 @@
       <p>Версии с 0.1.3 по 0.1.5 проверяют обновления при запуске и каждые четыре часа. После загрузки полностью закройте приложение и откройте снова. Для 0.1.2 и более ранних версий понадобится новая установка.</p>
     </details>
     <details><summary>Как установить на Windows?</summary><p>Скачайте EXE и запустите установщик. Приложение появится в меню «Пуск». Windows может предупредить об отсутствии подписи издателя.</p></details>
-    <details><summary>Какую версию выбрать для Mac?</summary><p>В меню Apple откройте «Об этом Mac». Для чипа Apple M1 и новее выберите Apple Silicon, для процессора Intel выберите Intel. Распакуйте ZIP и перенесите Meridian0 в «Программы». macOS может заблокировать запуск неподписанной сборки.</p></details>
+    <details><summary>Какую версию выбрать для Mac?</summary><p>В меню Apple откройте «Об этом Mac». Для чипа Apple M1 и новее выберите Apple Silicon, для процессора Intel выберите Intel. Распакуйте ZIP и перенесите Meridian0 в «Программы». Если macOS блокирует запуск, <a href="#mac-help">откройте инструкцию</a>.</p></details>
+    <details id="mac-help">
+      <summary>Mac не даёт открыть Meridian0. Что делать?</summary>
+      <p>Эти шаги помогут при предупреждении <strong>«Не удалось проверить разработчика»</strong>. У пилотной версии пока нет подписи Apple Developer ID.</p>
+      <p>Продолжайте, только если вы скачали ZIP с <a href="#builds">meridian.plavno.app</a>, <a href="#checksum">проверили файл</a> и доверяете приложению. Если macOS сообщает о вредоносном ПО или повреждении файла, остановитесь и обратитесь к администратору.</p>
+      <ol>
+        <li><p>Распакуйте ZIP и перенесите <strong>Meridian0</strong> в папку <strong>«Программы»</strong>. Запустите Meridian0 и закройте предупреждение. Не перемещайте приложение в Корзину.</p></li>
+        <li><p>В меню Apple выберите <strong>«Системные настройки»</strong> → <strong>«Конфиденциальность и безопасность»</strong>. Прокрутите вниз до раздела <strong>«Безопасность»</strong>.</p></li>
+        <li><p>Рядом с сообщением о блокировке Meridian0 нажмите <strong>«Всё равно открыть»</strong> (Open Anyway). В некоторых версиях macOS сначала нужно нажать «Открыть».</p></li>
+        <li><p>Если Mac запросит подтверждение, используйте Touch ID или пароль от Mac. В повторном предупреждении нажмите <strong>«Открыть»</strong>.</p></li>
+      </ol>
+      <p><strong>Нет кнопки?</strong> Она доступна около часа после попытки запуска. Снова откройте Meridian0 и вернитесь в настройки. На рабочем Mac может понадобиться помощь администратора.</p>
+      <p><a href="https://support.apple.com/ru-ru/guide/mac-help/mh40616/mac">Инструкция Apple ↗</a></p>
+    </details>
     <details><summary>Что скачать для Linux?</summary><p>Для Debian и Ubuntu скачайте DEB и откройте его в установщике пакетов. Для других систем x64 выберите AppImage. В свойствах файла разрешите запуск. Для работы AppImage может потребоваться FUSE.</p></details>
     <details><summary>Как войти в Meridian?</summary><p>Нажмите «Войти», авторизуйтесь в браузере и вернитесь в приложение. Адрес сервера уже указан. Если у вас нет учётной записи, обратитесь к администратору Meridian.</p></details>
-    <details id="checksum"><summary>Как проверить файл?</summary><p>Сравните SHA256 файла с <a href="/downloads/SHA256SUMS.txt">контрольной суммой</a>. На Windows используйте Get-FileHash в PowerShell, на macOS — shasum -a 256, на Linux — sha256sum. Если суммы различаются, удалите файл и скачайте заново.</p></details>
+    <details id="checksum"><summary>Как проверить файл?</summary>
+      <p>На Mac откройте «Терминал», введите <code>shasum -a 256</code> и поставьте пробел. Перетащите скачанный ZIP из Finder в окно Терминала и нажмите Return.</p>
+      <p>На Windows используйте Get-FileHash в PowerShell, на Linux — sha256sum.</p>
+      <p>Сравните результат с <a href="/downloads/SHA256SUMS.txt" target="_blank" rel="noopener">контрольной суммой SHA256</a> для вашего файла. Если суммы различаются, удалите файл и скачайте заново.</p>
+      <p><a href="#mac-help">К инструкции по запуску на Mac</a></p>
+    </details>
     <details><summary>Можно установить на телефон?</summary><p>Пока Meridian доступен только для компьютера. Откройте эту страницу на Windows, macOS или Linux.</p></details>
   </div>
 </section>

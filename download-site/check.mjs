@@ -49,6 +49,18 @@ const url = process.argv[2]?.replace(/\/$/, "") || "http://127.0.0.1:42801";
       await page.goto(url + "/#v0.1.4");
       await page.locator('[id="v0.1.4"][open]').waitFor();
       assert(await page.locator('[id="v0.1.4"]').evaluate((r) => r.open));
+      const macGuide = page.locator("#mac-guide");
+      assert.equal(await macGuide.isVisible(), platform === "macOS");
+      await (platform === "macOS" ? macGuide : page.locator('#builds a[href="#mac-help"]')).click();
+      await page.locator("#mac-help[open]").waitFor();
+      assert.equal(await page.locator("#mac-help ol li").count(), 4);
+      assert.equal(await page.locator("html").evaluate((el) => el.scrollWidth), width);
+      if (platform === "macOS") {
+        await page.reload();
+        await page.locator("#mac-help[open]").waitFor();
+        await page.locator('#mac-help a[href="#checksum"]').click();
+        await page.locator("#checksum[open]").waitFor();
+      }
       assert.deepEqual(errors, []);
       await page.close();
     }
