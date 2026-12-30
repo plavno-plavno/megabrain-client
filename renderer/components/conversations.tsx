@@ -80,7 +80,7 @@ export function ConversationsNav({ online, visible = true, onOpen, onHistory }: 
           type="button"
           onClick={() => go()}
           disabled={!online || busy !== null}
-          data-testid="conversation-new"
+          data-atlas="new-dialog" data-testid="conversation-new"
           title={t("Новый диалог")}
           aria-label={t("Новый диалог")}
           className="rounded-full p-1 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
@@ -96,7 +96,7 @@ export function ConversationsNav({ online, visible = true, onOpen, onHistory }: 
             type="button"
             onClick={() => (current ? onOpen() : go(c.id))}
             disabled={!online && !current}
-            data-testid="conversation"
+            data-manual-nav data-testid="conversation"
             data-current={current ? "true" : undefined}
             aria-current={visible && current ? "true" : undefined}
             title={c.title || t("Новый диалог")}

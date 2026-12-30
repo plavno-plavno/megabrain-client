@@ -1,6 +1,8 @@
 "use client";
 import {ReactionCounts,MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
+import { AtlasBar, AtlasGuide, AtlasToggle, useAtlas, useWorkspaceDraft } from "./atlas-guide";
+import type { AtlasTab, Destination } from "@/lib/atlas-navigation";
 import { TelegramFragment, TelegramSources } from "./telegram";
 
 import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
@@ -204,6 +206,7 @@ type Screen = PersonalScreen | { kind: "space"; spaceId: string };
 
 type NavTarget =
   | { readonly nonce: number; readonly kind: "personal-chat"; readonly conversationId?: string; readonly focusMessageId?: string; readonly seq?: number }
+  | { readonly nonce: number; readonly kind: "space-tab"; spaceId: string; tab: AtlasTab }
   | { readonly nonce: number; readonly kind: "space"; readonly spaceId: string }
   | { readonly nonce: number; readonly kind: "space-thread"; readonly spaceId: string; readonly threadId: string; readonly focusMessageId?: string; readonly seq?: number }
   | { readonly nonce: number; readonly kind: "personal-file"; readonly path: string; readonly section: SearchFileSection; readonly reportPath?: string; readonly searchQuery?: string }
@@ -288,6 +291,7 @@ export function App() {
     indexStatusByKey: {},
   });
   const t = useT();
+  const [personalSession,setPersonalSession]=useState(0);
   const [screen, setScreen] = useState<Screen>("dialog");
   const [navTarget, setNavTarget] = useState<NavTarget | null>(null);
   const [activeThread, setActiveThread] = useState<{ spaceId: string; threadId: string | null } | null>(null);
@@ -787,6 +791,45 @@ export function App() {
     setNavTarget(null);
     setScreen({ kind: "space", spaceId });
   };
+  const openPersonal = () => {
+    personalNavSeqRef.current++;
+    setPersonalHistory(null);
+    setPersonalFocus(null);
+    setPersonalNavNotice(null);
+    setNavTarget(null);
+    setScreen("dialog");
+  };
+  const guideGo = ({ goal, hit, spaceId, threadId }:Destination) => {
+    setSearchOpen(false);
+    if (hit) return handleSearchSelect(hit, goal.query ?? "");
+    if (spaceId) {
+      const nonce = ++navNonceRef.current;
+      setScreen({kind:"space",spaceId});
+      setNavTarget(threadId ? {kind:"space-thread",spaceId,threadId,nonce} :
+        goal.tab ? {kind:"space-tab",spaceId,tab:goal.tab,nonce} : {kind:"space",spaceId,nonce});
+    } else if(goal.page==="dialog") openPersonal();
+    else if(goal.page) setScreen(goal.page);
+  };
+  const capture = () => {
+    const saved = screen;
+    const tab = document.querySelector<HTMLElement>('[data-atlas-tab][aria-selected="true"]')?.dataset.atlasTab as AtlasTab|undefined;
+    const scroll = document.querySelector<HTMLElement>('[data-testid="feed"],[data-testid="space-thread-feed"]')?.scrollTop;
+    return () => {
+      setCompact(compact);
+      const nonce=++navNonceRef.current;
+      setScreen(saved);
+      if (typeof saved === "object") {
+        const spaceId=saved.spaceId;
+        setNavTarget(tab && tab!=="threads"?{kind:"space-tab",spaceId,tab,nonce}:
+          activeThread?.spaceId===spaceId && activeThread.threadId ? {kind:"space-thread",nonce,spaceId,threadId:activeThread.threadId} : null);
+      } else setNavTarget(navTarget);
+      if(scroll!==undefined)requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(screenRef.current!==saved)return;
+        const feed=document.querySelector<HTMLElement>('[data-testid="feed"],[data-testid="space-thread-feed"]');
+        if(feed)feed.scrollTop=scroll;
+      }));
+    };
+  };
   const sidebarLabel = compact ? t("Развернуть меню") : t("Свернуть меню");
   const SidebarIcon = compact ? PanelLeftOpen : PanelLeftClose;
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
@@ -796,6 +839,8 @@ export function App() {
   const conn = CONNECTION[s.status.connection];
 
   return (
+    <AtlasGuide key={account} spaceId={activeSpaceId??undefined} navigate={guideGo} capture={capture} unfold={()=>setCompact(false)} clearDialog={()=>{setPersonalSession(v=>v+1);openPersonal()}}
+      blocked={personalAttachments.length>0} disabled={studying}>
     <PagePreviewOcclusionProvider>
     {studying && (
       <Suspense fallback={<div className="grid h-full place-items-center"><SpiralMark spin className="size-6" /></div>}>
@@ -831,7 +876,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            data-testid="nav-search"
+            data-atlas="search" data-testid="nav-search"
             aria-label={t("Поиск")}
             title={compact ? t("Поиск") : undefined}
             className={cn(
@@ -878,6 +923,7 @@ export function App() {
                 dispatch({ kind: "spaceNotice.clear" });
                 setScreen(key);
               }}
+              data-manual-nav data-atlas={`nav-${key}`}
               data-testid={`nav-${key}`}
               aria-current={screen === key ? "page" : undefined}
               aria-label={t(label)}
@@ -946,6 +992,7 @@ export function App() {
               ? spaceStreamKey(screen.spaceId, activeThread.threadId) : undefined} />
         </div>
         <div className={cn("mt-auto flex shrink-0 flex-col gap-1 px-2 py-2", compact && "items-center")}>
+          <AtlasToggle compact={compact}/>
           {tour.available && <TourNav tour={tour} compact={compact} ref={tourEntry} />}
           <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
           <Suspense fallback={null}><UserSettings key={account} account={account} email={email} avatarUrl={s.status.session.avatarUrl} customAvatar={s.status.session.customAvatar} compact={compact} light={light} setLight={setLight} /></Suspense>
@@ -977,6 +1024,7 @@ export function App() {
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
+        <AtlasBar/>
         {s.status.session.ephemeral ? <Banner tone="warn">{t("Хранилище ключей недоступно: после перезапуска потребуется войти снова.")}</Banner> : null}
         {s.status.policy === null ? <Banner tone="muted">{t("Политика устройства не получена: доступ к файлам временно недоступен.")}</Banner> : null}
         {s.error ? (
@@ -991,7 +1039,7 @@ export function App() {
         ) : null}
         <div key={typeof screen === "string" ? screen : `space:${screen.spaceId}`} className="anim-fade min-h-0 flex-1">
           {screen === "dialog" ? (
-            <Dialog
+            <Dialog key={personalSession}
               tourInvite={offerTour ? <TourInvite tour={tour} /> : undefined}
               attachments={personalAttachments}
               online={s.status.connection === "online"}
@@ -1046,6 +1094,7 @@ export function App() {
                 version={s.spacesVersion}
                 selfUserId={s.status.session.userId}
                 selfAvatar={s.status.session.avatarUrl}
+                targetTab={navTarget?.kind==="space-tab" && navTarget.spaceId===screen.spaceId?navTarget:null}
                 targetThread={spaceTargetThread}
                 targetFile={spaceTargetFile}
                 onActiveThreadChange={handleActiveThreadChange}
@@ -1072,6 +1121,7 @@ export function App() {
       />
     </div>
     </PagePreviewOcclusionProvider>
+    </AtlasGuide>
   );
 }
 
@@ -1525,7 +1575,8 @@ export const ChatComposer = memo(function ChatComposer({
   onOpenContextFile: (target: PersonalPreviewTarget) => void;
 }) {
   const t = useT();
-  const [text, setText] = useState("");
+  const atlas=useAtlas();
+  const [text, setText] = useWorkspaceDraft("personal","");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastInsertNonceRef = useRef<number | null>(null);
   const uploading = attachments.some((a) => a.state === "uploading");
@@ -1551,6 +1602,7 @@ export const ChatComposer = memo(function ChatComposer({
       });
       return;
     }
+    if (!attachments.length && atlas?.ask(text)) { setText(""); return; }
     if (onSend(text)) {
       setText("");
     }
@@ -1617,7 +1669,7 @@ export const ChatComposer = memo(function ChatComposer({
               ?.catch(() => onSetFileMsg(t("Не удалось выбрать файл.")));
           }}
           disabled={!online || attachments.length >= 10}
-          data-testid="attach"
+          data-atlas="attach" data-testid="attach"
           title={t("Приложить файлы")}
           aria-label={t("Приложить файлы")}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-500 hover:bg-primary hover:text-primary-foreground disabled:opacity-30"
@@ -1643,7 +1695,7 @@ export const ChatComposer = memo(function ChatComposer({
           rows={4}
           placeholder={dragging ? t("Отпустите, чтобы приложить файлы") : t("Напишите Атласу…")}
           className="max-h-72 min-h-28 min-w-0 flex-1 resize-none self-stretch bg-transparent align-top text-lg leading-7 outline-none placeholder:text-muted-foreground"
-          data-testid="input"
+          data-atlas="private-input" data-testid="input"
         />
         <button
           type="submit"

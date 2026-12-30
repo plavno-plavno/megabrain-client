@@ -531,3 +531,59 @@ describe("Единый контроллер навигации NavTarget (4.1)",
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
   });
 });
+
+describe("Atlas navigation", () => {
+  const prompt = async (text:string) => {
+    const field=await screen.findByTestId("input");
+    fireEvent.change(field,{target:{value:text}});
+    fireEvent.submit(screen.getByTestId("composer"));
+  };
+  it("opens a thread in the current window, highlights it and restores a personal draft",async()=>{
+    Element.prototype.scrollIntoView=vi.fn();
+    const {openThread}=setupApp({});
+    fireEvent.change(await screen.findByTestId("input"),{target:{value:"личный черновик"}});
+    fireEvent.click(screen.getByTestId("atlas-nav"));
+    const input=screen.getByTestId("atlas-query");
+    fireEvent.change(input,{target:{value:"Атлас, открой #Релиз Q4"}});
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(()=>expect(openThread).toHaveBeenCalledWith({spaceId:"spc_alpha",threadId:"thr_2"}));
+    await waitFor(()=>expect(document.querySelector('[data-thread-id="thr_2"]')?.getAttribute("data-atlas-highlight")).toBe("true"));
+    fireEvent.click(screen.getByTestId("atlas-back"));
+    expect((await screen.findByTestId("input") as HTMLTextAreaElement).value).toBe("личный черновик");
+  });
+  it("offers a separate personal chat before sending, without copying a thread draft",async()=>{
+    Element.prototype.scrollIntoView=vi.fn();
+    const {switchConversation}=setupApp({});
+    await prompt("Открой тред Релиз Q4");
+    const input=await screen.findByTestId("thread-input");
+    fireEvent.change(input,{target:{value:"@Атлас а мы можем с тобой создать секреный чат?"}});
+    const hint=await screen.findByTestId("atlas-private-hint");
+    expect(switchConversation).not.toHaveBeenCalled();
+    fireEvent.click(hint.querySelector("button")!);
+    await waitFor(()=>expect(switchConversation).toHaveBeenCalledWith());
+    expect((await screen.findByTestId("input") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByText(/секреный/)).toBeNull();
+    fireEvent.click(screen.getByTestId("atlas-back"));
+    expect((await screen.findByTestId("thread-input") as HTMLTextAreaElement).value).toContain("секреный");
+  });
+  it("shows the context button, never opens it, and Esc clears the highlight",async()=>{
+    Element.prototype.scrollIntoView=vi.fn();
+    setupApp({});
+    await prompt("Покажи, где подключить контекст");
+    await waitFor(()=>expect(screen.getByTestId("context-bar-add").dataset.atlasHighlight).toBe("true"));
+    fireEvent.keyDown(window,{key:"Escape"});
+    expect(screen.getByTestId("context-bar-add").dataset.atlasHighlight).toBeUndefined();
+  });
+  it("lets the user choose between ambiguous threads and re-checks access before opening",async()=>{
+    const {openThread}=setupApp({});
+    const client=(globalThis as unknown as {megabrain:MegabrainApi}).megabrain;
+    client.listThreads=async spaceId=>({ok:true,value:["a","b"].map(id=>({id,spaceId,title:"Релиз "+id,updatedAt:"2026-12-10",messageCount:0}))});
+    await prompt("Открой тред Релиз");
+    const choices=await screen.findAllByTestId("atlas-choice");
+    expect(choices).toHaveLength(2);
+    client.listThreads=async()=>({ok:true,value:[]});
+    fireEvent.click(choices[0]!);
+    await screen.findByText(/проверьте права/i);
+    expect(openThread).not.toHaveBeenCalled();
+  });
+});

@@ -18,7 +18,7 @@ function SoundPreferences({ account }: { account: string }) {
   const { t } = useI18n();
   const [enabled, setEnabled] = useState(() => ({ message: soundEnabled(account, "message"), notice: soundEnabled(account, "notice") }));
   return (
-    <fieldset className="space-y-1 text-sm">
+    <fieldset data-atlas="sounds" className="space-y-1 text-sm">
       <legend className="font-medium">{t("Звуки")}</legend>
       {(["message", "notice"] as const).map(cue => {
         const title = cue === "message" ? t("Новые сообщения") : t("Уведомления");
@@ -93,7 +93,7 @@ export function UserSettings({ account = "", compact, light, setLight, email, av
       <button
         ref={trigger}
         type="button"
-        data-testid="user-settings"
+        data-atlas="preferences" data-testid="user-settings"
         title={title}
         aria-label={title}
         aria-expanded={open}

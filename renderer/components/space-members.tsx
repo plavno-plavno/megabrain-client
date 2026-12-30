@@ -215,7 +215,7 @@ export function SpaceMembersPage({
                   if (selectedUser) setSelectedUser(null);
                 }}
                 placeholder={t("Введите имя, email или user:ID…")}
-                data-testid="member-add-id"
+                data-atlas="invite" data-testid="member-add-id"
                 className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-foreground/40"
               />
               {suggestions.length > 0 ? (

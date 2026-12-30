@@ -612,7 +612,7 @@ export function ContextBar({
           <button
             type="button"
             disabled={!online}
-            data-testid="context-bar-add"
+            data-atlas="attach-context" data-testid="context-bar-add"
             title={t("Подключить контекст")}
             aria-label={t("Подключить контекст")}
             onClick={() => setAttachOpen(true)}

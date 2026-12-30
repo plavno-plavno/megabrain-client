@@ -278,7 +278,7 @@ export function NoticeCenter({
         ref={bell}
         type="button"
         aria-expanded={open}
-        data-testid="notice-bell"
+        data-atlas="bell" data-testid="notice-bell"
         onClick={() => setOpen(!open)}
         aria-label={t("Уведомления")}
         title={t("Уведомления")}

@@ -60,6 +60,7 @@ export function SpaceWorkspace({
   selfUserId,
   selfAvatar,
   targetThreadId,
+  targetTab,
   targetThread,
   targetFile,
   onActiveThreadChange,
@@ -83,6 +84,7 @@ export function SpaceWorkspace({
   selfUserId?: string;
   selfAvatar?: string | null;
   targetThreadId?: string;
+  targetTab?: { tab: SpaceTab; nonce: number } | null;
   targetThread?: SpaceThreadNavTarget | null;
   targetFile?: FileNavigationTarget | null;
   onActiveThreadChange?: (spaceId: string, threadId: string | null) => void;
@@ -192,6 +194,10 @@ export function SpaceWorkspace({
     lastHandledFileNonceRef.current = targetFile.nonce;
     setTab("files");
   }, [targetFile]);
+
+  useEffect(() => {
+    if (targetTab) setTab(targetTab.tab);
+  }, [targetTab]);
 
   useEffect(() => {
     onActiveThreadChange?.(spaceId, tab === "threads" ? activeThreadId : null);
@@ -353,7 +359,7 @@ export function SpaceWorkspace({
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-6 py-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <h1 className="truncate text-lg font-semibold tracking-tight" data-testid="space-title">
+            <h1 className="truncate text-lg font-semibold tracking-tight" data-atlas="space" data-testid="space-title">
               {space.title}
             </h1>
             <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs text-foreground/85" data-testid="space-role">
@@ -367,7 +373,7 @@ export function SpaceWorkspace({
             type="button"
             role="tab"
             aria-selected={tab === "threads"}
-            data-testid="space-tab-threads"
+            data-atlas-tab="threads" data-atlas="threads" data-testid="space-tab-threads"
             onClick={() => setTab("threads")}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
@@ -380,7 +386,7 @@ export function SpaceWorkspace({
             type="button"
             role="tab"
             aria-selected={tab === "files"}
-            data-testid="space-tab-files"
+            data-atlas-tab="files" data-atlas="files" data-testid="space-tab-files"
             onClick={() => setTab("files")}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
@@ -393,7 +399,7 @@ export function SpaceWorkspace({
             type="button"
             role="tab"
             aria-selected={tab === "contexts"}
-            data-testid="space-tab-contexts"
+            data-atlas-tab="contexts" data-atlas="contexts" data-testid="space-tab-contexts"
             onClick={() => { setFocusContextId(undefined); setTab("contexts"); }}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
@@ -406,7 +412,7 @@ export function SpaceWorkspace({
             type="button"
             role="tab"
             aria-selected={tab === "roster"}
-            data-testid="space-tab-roster"
+            data-atlas-tab="roster" data-atlas="roster" data-testid="space-tab-roster"
             onClick={() => setTab("roster")}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
@@ -419,7 +425,7 @@ export function SpaceWorkspace({
             type="button"
             role="tab"
             aria-selected={tab === "members"}
-            data-testid="space-tab-members"
+            data-atlas-tab="members" data-atlas="members" data-testid="space-tab-members"
             onClick={() => { setFocusUserId(undefined); setTab("members"); }}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors",
@@ -448,7 +454,7 @@ export function SpaceWorkspace({
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder={t("Новый тред…")}
-                    data-testid="thread-create-title"
+                    data-atlas="new-thread" data-testid="thread-create-title"
                     className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-foreground/40"
                   />
                   <Button
@@ -502,7 +508,7 @@ export function SpaceWorkspace({
                       <div key={th.id} className="group flex items-center gap-1">
                         <button
                           type="button"
-                          data-testid="thread-item"
+                          data-atlas="thread" data-testid="thread-item"
                           data-thread-id={th.id}
                           aria-current={activeThreadId === th.id ? "true" : undefined}
                           onClick={() => setActiveThreadId(th.id)}

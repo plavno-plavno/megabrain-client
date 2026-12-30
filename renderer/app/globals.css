@@ -1493,3 +1493,12 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
   position: relative;
   z-index: 20;
 }
+
+/* A cue on the real control. Keep it interactive and visible without motion. */
+[data-atlas-highlight="true"] {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--brand) 16%, transparent);
+  scroll-margin: 12px;
+}

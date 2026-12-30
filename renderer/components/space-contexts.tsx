@@ -464,7 +464,7 @@ export function SpaceContextsPage({
               type="button"
               disabled={!online}
               onClick={() => setCreateOpen((v) => !v)}
-              data-testid="context-create-toggle"
+              data-atlas="new-context" data-testid="context-create-toggle"
               className="h-8 gap-1.5 px-3 text-xs"
             >
               <Plus className="h-3.5 w-3.5" />

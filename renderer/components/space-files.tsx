@@ -641,7 +641,7 @@ export function SpaceFilesPage({
                   title={t("Загрузить")}
                   onClick={() => void api()?.attachFiles(spaceId ? { spaceId } : undefined)}
                   disabled={!online}
-                  data-testid="space-upload"
+                  data-atlas="upload" data-testid="space-upload"
                 >
                   <Upload className="h-4 w-4" /> <span className="hidden @md:inline">{t("Загрузить")}</span>
                 </Button>

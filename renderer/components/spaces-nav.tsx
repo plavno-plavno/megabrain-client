@@ -112,7 +112,7 @@ export function SpacesNav({
             setError(null);
             setModalOpen(true);
           }}
-          data-testid="space-create-btn"
+          data-atlas="new-space" data-testid="space-create-btn"
           title={canCreate ? t("Новое пространство") : t("Нет права создавать пространства")}
           aria-label={canCreate ? t("Новое пространство") : t("Нет права создавать пространства")}
           className="rounded-full p-1 text-muted-foreground transition-[background-color,color,transform] duration-500 hover:rotate-90 hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
@@ -141,7 +141,7 @@ export function SpacesNav({
               key={sp.id}
               type="button"
               onClick={() => onSelect(sp.id)}
-              data-testid="space-nav-item"
+              data-manual-nav data-testid="space-nav-item"
               data-space-id={sp.id}
               aria-current={active ? "page" : undefined}
               className={cn(

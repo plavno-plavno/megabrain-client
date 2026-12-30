@@ -165,6 +165,12 @@ try {
   assert.equal((await reply).error, "unavailable");
   raw.close();
   const composer = page.getByTestId("composer").locator("textarea");
+  await composer.fill("Покажи, где подключить контекст");
+  await composer.press("Enter");
+  await page.locator('[data-atlas="attach-context"][data-atlas-highlight="true"]').waitFor();
+  assert.equal(fields.sent, undefined);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("atlas-bar").waitFor({state:"hidden"});
   await composer.fill("Проверь отгрузку");
   await composer.press("Enter");
   await page.getByText("Проверяю", { exact: true }).first().waitFor();

@@ -14,7 +14,7 @@ export function TourNav({ tour, compact, ref }: { tour: FirstTour; compact: bool
   const label = paused ? t("Продолжить обучение") : t("Гид по Meridian");
   const Icon = paused ? Play : GraduationCap;
   return (
-    <button type="button" ref={ref} data-testid="tour-nav" title={label} aria-label={label}
+    <button type="button" ref={ref} data-atlas="tour" data-testid="tour-nav" title={label} aria-label={label}
       className={cn("flex items-center gap-2 rounded-lg text-start text-sm hover:bg-accent",
         compact ? "size-10 justify-center" : "min-h-9 px-3 py-1", paused && "bg-accent text-accent-foreground")}
       onClick={() => tour.send(paused ? "resume" : "start")}>

@@ -1,6 +1,8 @@
 "use client";
 import {ReactionCounts,MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
+import { privateQuestion } from "@/lib/atlas-navigation";
+import { PrivateHint, useWorkspaceDraft } from "./atlas-guide";
 import { TelegramFragment } from "./telegram";
 
 import { EmojiPicker } from "./ui/mascot-emoji";
@@ -546,7 +548,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
   const t = useT();
   const uploading = threadAttachments.some((a) => a.state === "uploading");
   const ready = threadAttachments.flatMap((a) => (a.state === "ready" && a.path ? [a.path] : []));
-  const [drafts, setDrafts] = useState<Record<string, { text: string; refs?: DraftReference[]; targets: TargetAgent[] }>>({});
+  const [drafts, setDrafts] = useWorkspaceDraft<Record<string, { text: string; refs?: DraftReference[]; targets: TargetAgent[] }>>("threads",{});
   const { text = "", refs = [], targets = [] } = drafts[streamKey] ?? {};
   const targetAgent = targets[0] ?? null;
   const autoTeam = Boolean(targetAgent?.autoTeam);
@@ -701,6 +703,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
       data-testid="thread-composer"
     >
       <ReplyBar/>
+      {privateQuestion(text) && <PrivateHint/>}
       <ContextBar
         spaceId={spaceId}
         spaceTitle={spaceTitle}
@@ -853,7 +856,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
               ?.attachFiles({ spaceId, streamKey, originThreadId: threadId })
               ?.catch(() => onSetFileMsg(t("Не удалось выбрать файл.")));
           }}
-          data-testid="thread-attach"
+          data-atlas="thread-attach" data-testid="thread-attach"
           title={t("Приложить файл")}
           aria-label={t("Приложить файл")}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
