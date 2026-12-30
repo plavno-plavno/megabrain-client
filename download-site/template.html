@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Скачать Meridian @version для Windows, macOS и Linux</title>
+<meta name="description" content="Скачайте Meridian для компьютера. Установка, помощь и история изменений начиная с версии 0.1.1.">
+<meta name="theme-color" content="#fffaf3">
+<link rel="icon" href="/@assets/logo-mask.png">
+<link rel="stylesheet" href="/@assets/site.css">
+<script defer src="/@assets/site.js"></script>
+</head>
+<body id="top">
+<svg class="defs" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+</svg>
+<header>
+  <a class="brand" href="#top"><i></i>Meridian</a>
+  <nav aria-label="Разделы"><a href="#builds">Скачать</a><a href="#changelog">Что нового</a><a href="#help">Помощь</a></nav>
+</header>
+<main>
+<section class="hero">
+  <div class="intro">
+    <a href="#v@version" class="tag"><i></i>Версия @version <span>Что нового ↗</span></a>
+    <h1>Meridian для<br>компьютера</h1>
+    <p>Поручайте задачи агентам, обсуждайте документы с командой и получайте результаты прямо в чате.</p>
+    <div class="actions">
+      <a href="#builds" class="cta" id="download"><svg aria-hidden="true"><use href="#arrow"/></svg><span>Выбрать версию</span></a>
+      <a href="#builds" id="other" hidden>Другие системы ↓</a>
+    </div>
+    <small id="hint">Windows, macOS и Linux</small>
+  </div>
+  <div class="scene">
+    <svg viewBox="0 0 480 420" class="sky" aria-hidden="true">
+      <path fill="#ece4ff" d="M73 265C15 134 132 55 221 59C301 63 418 10 439 157C463 319 339 395 216 389C116 384 92 310 73 265Z"/>
+      <ellipse cx="245" cy="355" rx="123" ry="16" fill="#d6c1fb"/>
+      <g stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
+        <path stroke="#9171ea" fill="none" stroke-dasharray="6 11" d="M358 102C486 16 513 211 302 311S-65 365 49 227"/>
+        <path fill="#ffc655" stroke="#eda22e" d="M77 128q4 22 23 25q-20 5-23 26q-4-20-23-26q20-4 23-25Z"/>
+        <path fill="#ffd96d" stroke="#f4b737" d="M405 274q3 15 16 18q-13 2-16 18q-4-16-16-18q12-3 16-18Z"/>
+        <path stroke="#9367e9" fill="none" d="M421 158l12-17m-4 30 22-5m-25 17 15 6"/>
+        <path fill="#ff9b84" stroke="#f87964" d="M119 267c-26-6-29-28-15-26q7 0 8 5q4-11 13-8c11 4 2 21-6 29Z"/>
+        <path fill="#fffdfa" stroke="#7650ca" d="M34 211l45-26-14 43-11-11-8 5 3-9zM49 213l30-28"/>
+      </g>
+    </svg>
+    <button id="noli" type="button" aria-label="Поиграть с Ноликом">
+      <span class="bubble">Привет, я Нолик!</span>
+      <span class="frame"><img src="/@assets/noli-wave.webp" alt="" draggable="false" width="1280" height="320"></span>
+    </button>
+  </div>
+</section>
+<section id="changelog" class="history">
+  <div class="sectionhead">
+    <h2>Что нового</h2>
+    <button id="toggle" hidden>Развернуть все</button>
+  </div>
+  @history
+</section>
+<section id="builds">
+  <div class="sectionhead"><h2>Скачать Meridian</h2><a class="hash" href="/downloads/SHA256SUMS.txt">Суммы SHA256 ↗</a></div>
+  <ul class="builds">@builds</ul>
+  <p class="note">Установщики пилотной версии без подписи издателя. Перед установкой <a href="#checksum">проверьте файл</a>. Для входа понадобится учётная запись Meridian.</p>
+</section>
+<section id="help">
+  <div class="guide"><h2>Как начать?</h2><p class="tagline">Установите Meridian.<br>Войдите через браузер.</p></div>
+  <div>
+    <details><summary>Как обновить приложение?</summary>
+      <p>Начиная с 0.1.6 Нолик сообщает о новой версии. После проверки загрузки нажмите «Обновить клиент» и подтвердите перезапуск. Если выберете «Позже», уведомление останется под колокольчиком.</p>
+      <p>Версии с 0.1.3 по 0.1.5 проверяют обновления при запуске и каждые четыре часа. После загрузки полностью закройте приложение и откройте снова. Для 0.1.2 и более ранних версий понадобится новая установка.</p>
+    </details>
+    <details><summary>Как установить на Windows?</summary><p>Скачайте EXE и запустите установщик. Приложение появится в меню «Пуск». Windows может предупредить об отсутствии подписи издателя.</p></details>
+    <details><summary>Какую версию выбрать для Mac?</summary><p>В меню Apple откройте «Об этом Mac». Для чипа Apple M1 и новее выберите Apple Silicon, для процессора Intel выберите Intel. Распакуйте ZIP и перенесите Meridian0 в «Программы». macOS может заблокировать запуск неподписанной сборки.</p></details>
+    <details><summary>Что скачать для Linux?</summary><p>Для Debian и Ubuntu скачайте DEB и откройте его в установщике пакетов. Для других систем x64 выберите AppImage. В свойствах файла разрешите запуск. Для работы AppImage может потребоваться FUSE.</p></details>
+    <details><summary>Как войти в Meridian?</summary><p>Нажмите «Войти», авторизуйтесь в браузере и вернитесь в приложение. Адрес сервера уже указан. Если у вас нет учётной записи, обратитесь к администратору Meridian.</p></details>
+    <details id="checksum"><summary>Как проверить файл?</summary><p>Сравните SHA256 файла с <a href="/downloads/SHA256SUMS.txt">контрольной суммой</a>. На Windows используйте Get-FileHash в PowerShell, на macOS — shasum -a 256, на Linux — sha256sum. Если суммы различаются, удалите файл и скачайте заново.</p></details>
+    <details><summary>Можно установить на телефон?</summary><p>Пока Meridian доступен только для компьютера. Откройте эту страницу на Windows, macOS или Linux.</p></details>
+  </div>
+</section>
+</main>
+<footer><span>Meridian · @version</span><a href="#top">Наверх ↑</a></footer>
+</body>
+</html>
