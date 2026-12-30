@@ -94,6 +94,10 @@ const sendUiEvent = (e: UiEvent) => {
   } else if (e.kind === "status" && e.status.session.state !== "signed_in") {
     spaceActions?.clearCache();
   } else if (e.kind === "dialog" && e.event.type === "tool.finished") {
+    if (e.event.tool === "workspace_apply" && e.event.outcome === "ok") {
+      spaceActions?.clearCache();
+      sendUiEvent({ kind:"spaces.updated" });
+    }
     const ev = e.event as { artifact?: { path?: string }; spaceId?: string };
     if (ev.artifact?.path) {
       spaceActions?.invalidateCache(ev.artifact.path, ev.spaceId);

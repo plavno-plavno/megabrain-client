@@ -923,5 +923,18 @@
   "в личном контексте": "in personal context",
   "из": "of",
   "из 50": "of 50",
-  "участникам этого пространства": "to members of this space"
+  "участникам этого пространства": "to members of this space",
+  "Архивация затронет всех участников": "Archiving affects all members",
+  "Архивировать пространство": "Archive space",
+  "Архивировать тред": "Archive thread",
+  "Изменения в пространстве": "Space changes",
+  "Изменить пространство": "Edit space",
+  "Изменить состав участников": "Change membership",
+  "Нет доступа": "No access",
+  "Отправить сообщение": "Send message",
+  "Очистить": "Clear",
+  "Переименовать тред": "Rename thread",
+  "Права действуют во всём пространстве": "Access applies to the entire space",
+  "Пространства и участники": "Spaces and members",
+  "Создать пространство": "Create space"
 }

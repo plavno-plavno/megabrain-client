@@ -916,5 +916,18 @@
   "При каждом опросе": "En cada comprobación",
   "Только при изменении": "Solo si hay cambios",
   "Первая проверка без уведомления": "Primera comprobación sin avisos",
-  "На почту профиля": "Al correo del perfil"
+  "На почту профиля": "Al correo del perfil",
+  "Архивация затронет всех участников": "El archivo afecta a todos los miembros",
+  "Архивировать пространство": "Archivar espacio",
+  "Архивировать тред": "Archivar hilo",
+  "Изменения в пространстве": "Cambios del espacio",
+  "Изменить пространство": "Editar espacio",
+  "Изменить состав участников": "Gestionar miembros",
+  "Нет доступа": "Sin acceso",
+  "Отправить сообщение": "Enviar mensaje",
+  "Очистить": "Borrar",
+  "Переименовать тред": "Renombrar hilo",
+  "Права действуют во всём пространстве": "Los permisos se aplican a todo el espacio",
+  "Пространства и участники": "Espacios y miembros",
+  "Создать пространство": "Crear espacio"
 }
