@@ -1,7 +1,8 @@
 "use client";
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Check, Languages, Moon, Settings2, Sun, X } from "lucide-react";
+import { playCue, setSoundEnabled, soundEnabled } from "@/lib/sounds";
+import { Volume2, Check, Languages, Moon, Settings2, Sun, X } from "lucide-react";
 import { isLanguage, LANGUAGES, type Language } from "../../src/shared/i18n";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -13,7 +14,35 @@ const ProfilePhoto = lazy(() => import("./profile-photo").then((m) => ({ default
 
 const languages = LANGUAGES.map((code) => ({ code, name: new Intl.DisplayNames([code], { type: "language" }).of(code) ?? code }));
 
-export function UserSettings({ compact, light, setLight, email, avatarUrl, customAvatar }: { email?: string; avatarUrl?: string | null; customAvatar?: boolean; compact: boolean; light: boolean; setLight: (light: boolean) => void }) {
+function SoundPreferences({ account }: { account: string }) {
+  const { t } = useI18n();
+  const [enabled, setEnabled] = useState(() => ({ message: soundEnabled(account, "message"), notice: soundEnabled(account, "notice") }));
+  return (
+    <fieldset className="space-y-1 text-sm">
+      <legend className="font-medium">{t("Звуки")}</legend>
+      {(["message", "notice"] as const).map(cue => {
+        const title = cue === "message" ? t("Новые сообщения") : t("Уведомления");
+        return (
+          <div key={cue} className="flex items-center gap-2">
+            <label className="flex flex-1 items-center gap-2 cursor-pointer">
+              <input type="checkbox" data-testid={"sound-" + cue} checked={enabled[cue]} onChange={(event) => {
+                const checked = event.target.checked;
+                setSoundEnabled(account, cue, checked);
+                setEnabled(prev => ({ ...prev, [cue]: checked }));
+              }} />
+              {title}
+            </label>
+            <button type="button" data-testid={"play-" + cue} title={t("Прослушать")} aria-label={t("Прослушать") + " · " + title} className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => playCue(cue)}>
+              <Volume2 className="size-4" />
+            </button>
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+export function UserSettings({ account = "", compact, light, setLight, email, avatarUrl, customAvatar }: { account?: string; email?: string; avatarUrl?: string | null; customAvatar?: boolean; compact: boolean; light: boolean; setLight: (light: boolean) => void }) {
   const { t, lang } = useI18n();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -127,6 +156,7 @@ export function UserSettings({ compact, light, setLight, email, avatarUrl, custo
               {t("Не удалось сохранить изменения.")}
             </p>
           )}
+          <SoundPreferences account={account} />
           <LockControl settings />
           <fieldset>
             <legend className="mb-2 text-sm">{t("Тема")}</legend>

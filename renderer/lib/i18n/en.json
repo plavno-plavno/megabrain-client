@@ -972,5 +972,8 @@
   "Убрать своё фото": "Remove custom photo",
   "JPG, PNG или WebP до 8 МБ": "JPG, PNG or WebP up to 8 MB",
   "Не удалось сохранить фото. Попробуйте ещё раз.": "Could not save your photo. Please try again.",
-  "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Meridian could not restart automatically. Close and reopen the app to install the update."
+  "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Meridian could not restart automatically. Close and reopen the app to install the update.",
+  "Звуки": "Sounds",
+  "Новые сообщения": "New messages",
+  "Прослушать": "Preview sound"
 }

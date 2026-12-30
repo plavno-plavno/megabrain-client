@@ -85,7 +85,7 @@ let restoring = true;
 const notifications = new Set<Notification>();
 function notifyDesktop(title: string, body: string, onClick?: () => void) {
   if (appLock.locked || !Notification.isSupported()) return;
-  const n = new Notification({ title, body, icon: appIcon });
+  const n = new Notification({ title, body, icon: appIcon, silent: true });
   notifications.add(n);
   n.on("close", () => notifications.delete(n));
   n.on("failed", () => notifications.delete(n));

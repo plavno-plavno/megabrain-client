@@ -146,6 +146,24 @@ describe("thread-notifications-and-receipts: ClientCore уведомления, 
     expect(core.dialogStateFor(streamKey).otherReadWatermark).toBe(10);
   });
 
+  it("озвучивает только окончательный ответ, новое уведомление и запрос согласования", async () => {
+    await gw.waitFor("stream.resume");
+    const old = Date.now() - 120_000;
+    gw.sendToUser(userId, { type: "assistant.message", responseId: "history", text: "Архив", cursor: old + "-0" });
+    gw.sendToUser(userId, { type: "notification", notificationId: "old", title: "Архив", body: "", cursor: old + "-1" });
+    gw.publish(userId, { type: "assistant.delta", responseId: "a", text: "Начало" });
+    gw.publish(userId, { type: "assistant.message", responseId: "a", text: "Результат" });
+    gw.publish(userId, { type: "assistant.message", responseId: "a", text: "Результат" });
+    gw.publish(userId, { type: "approval.request", requestId: "q1", tool: "mcp_erp_po_create", args: {}, runId: "run/acme/po-1", scope: "session" });
+    gw.publish(userId, { type: "notification", notificationId: "n", title: "Готово", body: "Задача" });
+    await until(() => events.some(e => e.kind === "sound" && e.id === "result/n"));
+    expect(events.filter(e => e.kind === "sound")).toEqual([
+      { kind: "sound", cue: "message", id: "assistant/a" },
+      { kind: "sound", cue: "notice", id: "approval/q1" },
+      { kind: "sound", cue: "notice", id: "result/n" },
+    ]);
+  });
+
   it("в активном окне показывает только разрешённые оповещения вне читаемого треда", () => {
     const event = {
       type: "thread.activity" as const,
@@ -166,6 +184,7 @@ describe("thread-notifications-and-receipts: ClientCore уведомления, 
     core.handleThreadActivity({ ...event, notifyMode: "mentions", mentionedUserIds: [] });
     core.handleThreadActivity({ ...event, notifyMode: "mentions" });
     expect(events.filter((e) => e.kind === "thread.activity" && e.announce)).toHaveLength(1);
+    expect(events.filter((e) => e.kind === "sound" && e.cue === "message")).toHaveLength(2);
     expect(notifications).toHaveLength(0);
   });
 

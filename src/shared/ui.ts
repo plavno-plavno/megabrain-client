@@ -34,6 +34,7 @@ export interface AppStatus {
 export type ClientUpdate = { version: string; phase: "downloading" | "ready" | "retry" };
 
 export type UiEvent =
+  | { readonly kind: "sound"; readonly cue: "message" | "notice"; readonly id: string }
   | { readonly kind: "client.update"; readonly update: ClientUpdate }
   | { readonly kind: "status"; readonly status: AppStatus }
   | { readonly kind: "dialog"; readonly event: DialogEvent; readonly streamKey?: string }

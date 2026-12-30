@@ -965,5 +965,8 @@
   "Убрать своё фото": "Poista oma kuva",
   "JPG, PNG или WebP до 8 МБ": "JPG, PNG tai WebP, enintään 8 Mt",
   "Не удалось сохранить фото. Попробуйте ещё раз.": "Kuvan tallennus epäonnistui. Yritä uudelleen.",
-  "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Meridian ei voinut käynnistyä automaattisesti uudelleen. Asenna päivitys sulkemalla sovellus ja avaamalla se uudelleen."
+  "Не удалось перезапустить Meridian автоматически. Закройте и снова откройте приложение для установки обновления.": "Meridian ei voinut käynnistyä automaattisesti uudelleen. Asenna päivitys sulkemalla sovellus ja avaamalla se uudelleen.",
+  "Звуки": "Äänet",
+  "Новые сообщения": "Uudet viestit",
+  "Прослушать": "Kuuntele"
 }

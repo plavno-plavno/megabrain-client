@@ -108,6 +108,7 @@ export class ClientCore {
   private cursorStore: MultiCursorStore | undefined;
   private readonly dialogs = new Map<string, DialogState>([[PERSONAL_STREAM_KEY, emptyDialog()]]);
   private readonly activeThreads = new Map<string, GatewayThreadSubscription>();
+  private onlineSince = 0;
   private connection: ConnectionStatus = { state: "idle", attempt: 0 };
   /** Unsent messages keyed by `clientMessageId`: retries occur only on explicit user action. */
   private readonly unsent = new Map<string, UnsentMessage>();
@@ -169,6 +170,7 @@ export class ClientCore {
       onStatus: (st) => {
         if (st.state !== "online") for (const c of this.channels()) c.abortAll("connection lost");
         const becameOnline = st.state === "online" && this.connection.state !== "online";
+        if (becameOnline) this.onlineSince = Date.now();
         this.connection = st;
         this.emitStatus();
         if (becameOnline) this.o.onSyncUnread?.();
@@ -494,7 +496,11 @@ export class ClientCore {
       this.activeView.threadId === ev.threadId;
 
     const isMentioned = Boolean(selfId && ev.mentionedUserIds.includes(selfId));
-    const shouldNotify = !own && !readingNow && (mode === "all" || (mode === "mentions" && isMentioned));
+    // The ephemeral activity event reaches both open and background threads.
+    // Never sound the persisted thread.message a second time during history sync.
+    const audible = !own && (mode === "all" || (mode === "mentions" && isMentioned));
+    if (audible) this.o.platform.emit({ kind: "sound", cue: "message", id: JSON.stringify([key, ev.messageId]) });
+    const shouldNotify = audible && !readingNow;
     const inApp = shouldNotify && this.o.platform.isFocused();
     this.o.platform.emit({ kind: "thread.activity", event: ev, ...(inApp ? { announce: true } : {}) });
     if (own) return;
@@ -588,6 +594,13 @@ export class ClientCore {
     }
   }
 
+  private soundLive(cue: "message" | "notice", id: string, event: { cursor: string }, ts?: string): void {
+    // Redis stream cursors include the server timestamp. Ignore backlog on resume.
+    const sent = /^\d{13}-\d+$/.test(event.cursor) ? Number(event.cursor.split("-")[0]) : Date.parse(ts ?? "");
+    if (Number.isFinite(sent) && sent < this.onlineSince - 2000) return;
+    this.o.platform.emit({ kind: "sound", cue, id });
+  }
+
   private apply(e: DialogEvent, streamKey: string = PERSONAL_STREAM_KEY): void {
     const before = this.dialogStateFor(streamKey);
     const next = applyDialogEvent(before, e);
@@ -595,10 +608,16 @@ export class ClientCore {
     this.o.platform.emit({ kind: "dialog", event: e, ...(streamKey !== PERSONAL_STREAM_KEY ? { streamKey } : {}) });
     const p = this.o.platform;
     switch (e.type) {
+      case "assistant.message":
+        if (streamKey === PERSONAL_STREAM_KEY && !before.items.some(i => i.kind === "assistant" && i.id === e.responseId && i.final)) {
+          this.soundLive("message", "assistant/" + e.responseId, e, (e as { ts?: string }).ts);
+        }
+        return;
       case "approval.request":
         if (!before.approvals[e.requestId]) {
           const a = next.approvals[e.requestId] as Approval;
           if (!this.o.canApprove || this.o.canApprove(a)) {
+            this.soundLive("notice", "approval/" + e.requestId, e);
             p.showApproval(a);
             if (!p.isFocused()) p.notify(tr("Нужно согласование"), tr("{tool}: требуется ваше решение", { tool: e.tool }));
           }
@@ -608,6 +627,7 @@ export class ClientCore {
         p.closeApproval(e.requestId);
         return;
       case "notification":
+        this.soundLive("notice", "result/" + e.notificationId, e);
         if (!p.isFocused()) p.notify(e.title, e.body);
         return;
       case "stream.snapshot":

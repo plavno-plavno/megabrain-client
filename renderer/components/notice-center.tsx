@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowUpRight, Bell, CheckCheck, RefreshCw, X } from "lucide-react";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { createSoundPlayer } from "@/lib/sounds";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, type SpaceSummary } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { invitations, noticeQueue, type Item } from "@/lib/notice-queue";
@@ -167,12 +168,19 @@ export function NoticeCenter({
   const panel = useRef<HTMLElement>(null);
   const occluded = usePagePreviewOccluded();
   const storageKey = "meridian.invitations.v1/" + account;
+  const sound = useMemo(() => createSoundPlayer(account), [account]);
+  const knownInvites = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     if (!spaces) return;
-    dispatch({ type: "restore", items: invitations(spaces, storageKey, Date.now()), spaces: spaces.map((s) => s.id) });
+    const invites = invitations(spaces, storageKey, Date.now());
+    for (const invite of invites) {
+      if (invite.state === "queued" && knownInvites.current && !knownInvites.current.has(invite.id)) sound("notice", invite.id);
+    }
+    knownInvites.current = new Set(invites.map(i => i.id));
+    dispatch({ type: "restore", items: invites, spaces: spaces.map((s) => s.id) });
     setSynced(spaces);
-  }, [spaces, storageKey]);
+  }, [spaces, storageKey, sound]);
 
   useEffect(() => {
     if (!synced || synced !== spaces) return;
@@ -192,7 +200,9 @@ export function NoticeCenter({
     if (!client) return;
     let acceptSnapshot = true;
     const off = client.onEvent((e) => {
+      if (e.kind === "sound") sound(e.cue, e.id);
       if (e.kind === "client.update") {
+        if (e.update.phase === "ready") sound("notice", "update/" + e.update.version);
         acceptSnapshot = false;
         dispatch({ type: "update", update: e.update, at: Date.now() });
       }
@@ -229,7 +239,7 @@ export function NoticeCenter({
       acceptSnapshot = false;
       off();
     };
-  }, [userId]);
+  }, [userId, sound]);
 
   useEffect(() => {
     if (!open) return;

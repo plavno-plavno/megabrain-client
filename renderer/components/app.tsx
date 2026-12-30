@@ -108,6 +108,7 @@ function reduce(s: State, a: Action): State {
       return { ...s, status: a.s.status, roots: a.s.roots, filesEnabled: a.s.filesEnabled };
     case "status":
       return { ...s, status: a.status };
+    case "sound":
     case "client.update":
     case "dialog":
       return s;
@@ -919,7 +920,7 @@ export function App() {
         </div>
         <div className={cn("mt-auto flex shrink-0 flex-col gap-1 px-2 py-2", compact && "items-center")}>
           <QuotaIndicator snapshot={quotaSnapshot} compact={compact} loading={quotaLoading} onRefresh={() => void refreshQuotas()} />
-          <Suspense fallback={null}><UserSettings key={account} email={email} avatarUrl={s.status.session.avatarUrl} customAvatar={s.status.session.customAvatar} compact={compact} light={light} setLight={setLight} /></Suspense>
+          <Suspense fallback={null}><UserSettings key={account} account={account} email={email} avatarUrl={s.status.session.avatarUrl} customAvatar={s.status.session.customAvatar} compact={compact} light={light} setLight={setLight} /></Suspense>
         </div>
         <div className={cn("flex shrink-0 items-center gap-3 border-t border-border px-3 py-3", compact && "flex-col")}>
           <div className="relative" title={email}>
