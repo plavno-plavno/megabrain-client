@@ -215,8 +215,8 @@ h2 {
   width: 0;
   height: 0;
 }
-.cta svg,
-.build svg {
+.cta svg:not(.os),
+.build > svg {
   stroke: currentColor;
   stroke-width: 2;
   stroke-linecap: round;
@@ -412,14 +412,27 @@ details[open] .plus:after,
   padding: 24px 0;
   gap: 16px;
 }
+.os {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+  stroke: none;
+}
+.build[data-title="Windows"] .os {
+  color: #0878db;
+}
 .build strong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   width: 20%;
   font-size: 18px;
 }
 .build small {
   margin-left: auto;
 }
-.build svg {
+.build > svg {
   color: var(--purple);
   margin-left: 16px;
 }
@@ -601,7 +614,12 @@ footer {
     gap: 4px 8px;
     padding: 16px 0;
   }
+  .build .os {
+    width: 20px;
+    height: 20px;
+  }
   .build strong {
+    gap: 8px;
     width: auto;
   }
   .build span {
@@ -610,7 +628,7 @@ footer {
     font-size: 14px;
     color: var(--muted);
   }
-  .build svg {
+  .build > svg {
     margin: 0;
   }
   #help {

@@ -24,6 +24,15 @@ const url = process.argv[2]?.replace(/\/$/, "") || "http://127.0.0.1:42801";
       const cta = await page.locator("#download").getAttribute("href");
       console.log(width, cta, errors);
       assert.equal(await page.locator(".build").count(), 5);
+      assert.deepEqual(await page.locator(".build .os use").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href"))), [
+        "#os-Windows",
+        "#os-macOS",
+        "#os-macOS",
+        "#os-Linux",
+        "#os-Linux",
+      ]);
+      const platform = { 1280: "Linux", 768: "Windows", 1024: "macOS" }[width];
+      if (platform) assert.equal(await page.locator("#download .os use").getAttribute("href"), "#os-" + platform);
       assert.equal(await page.locator(".release").count(), versions.length);
       assert.equal(await page.locator("html").evaluate((el) => el.scrollWidth), width);
       assert.equal(await page.locator("#noli img").evaluate((i) => i.getAnimations().length), width === 320 ? 0 : 1);

@@ -37,7 +37,7 @@ const builds = [
     const file = "Meridian-" + version + "-" + suffix;
     const size = Math.round(statSync(join(out, "downloads", file)).size / 1e6);
     return `<li><a id="${id}" class="build" href="/downloads/${file}" download data-title="${os}" data-size="${type} · ${size} МБ">
-    <strong>${os}</strong><span>${chip}</span><small>${type} · ${size} МБ</small><svg aria-label="Скачать"><use href="#arrow"/></svg></a></li>`;
+    <strong><svg aria-hidden="true" class="os"><use href="#os-${os}"/></svg>${os}</strong><span>${chip}</span><small>${type} · ${size} МБ</small><svg aria-label="Скачать"><use href="#arrow"/></svg></a></li>`;
   })
   .join("\n");
 writeFileSync(join(out, "index.html"), read("template.html").replaceAll("@assets", assets).replaceAll("@version", version).replace("@builds", builds).replace("@history", history));

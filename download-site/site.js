@@ -1,8 +1,12 @@
 const select = (selector) => document.querySelector(selector);
 const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const target = mobile ? null : /Windows/.test(navigator.userAgent) ? select("#win") : /Linux x86_64/.test(navigator.userAgent) ? select("#linux") : null;
+const cta = select("#download");
+const platform = target || (!mobile && /Macintosh/.test(navigator.userAgent) ? select("#apple") : null);
+if (platform) {
+  cta.querySelector("svg").replaceWith(platform.querySelector(".os").cloneNode(true));
+}
 if (target) {
-  const cta = select("#download");
   cta.href = target.href;
   cta.download = "";
   cta.querySelector("span").textContent = "Скачать для " + target.dataset.title;
