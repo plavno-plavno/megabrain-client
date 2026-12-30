@@ -40,7 +40,7 @@ export function restoreHistory(saved: ReturnType<typeof loadHistory>, spaces: Sp
 export function saveHistory(account: string, items: Item[], pending: ReturnType<typeof loadHistory>) {
   try {
     const rows = items.flatMap((item) => {
-      if (item.kind === "invitation" || item.kind === "update") return [];
+      if (item.id.startsWith("review/") || item.kind === "invitation" || item.kind === "update") return [];
       return [entry.parse({ ...item, state: item.state === "read" ? "read" : "unread" })];
     });
     localStorage.setItem(key(account), JSON.stringify([...rows, ...pending]));

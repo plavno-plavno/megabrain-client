@@ -105,7 +105,7 @@ export class ApprovalQueue {
     const item = this.items[0];
     if (!item) return false;
     const ok = item.decide(decision === "approve");
-    if (item.view.kind === "server") this.remove(item.view.requestId);
+    if (ok && item.view.kind === "server") this.remove(item.view.requestId);
     return ok;
   }
 

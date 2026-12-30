@@ -601,7 +601,7 @@ export class ClientCore {
   private onServerMessage(m: GatewayMessage, streamKey: string): void {
     if (m.type === "approval.request") {
       const request=m as Approval;
-      if(this.inbox || (request.spaceId && request.initiatedBy!==this.o.session.snapshot().account?.userId)) return;
+      if(this.inbox || ((request.spaceId || streamKey !== PERSONAL_STREAM_KEY) && (!request.initiatedBy || request.initiatedBy!==this.o.session.snapshot().account?.userId))) return;
     }
     if(m.type==="stream.snapshot"){
       const pending = this.inbox ? this.inbox.filter(a=>!a.outcome && (a.spaceId && a.threadId ? spaceStreamKey(a.spaceId,a.threadId) : PERSONAL_STREAM_KEY)===streamKey)

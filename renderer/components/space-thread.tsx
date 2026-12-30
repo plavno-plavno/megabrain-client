@@ -416,10 +416,12 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
               <p className="truncate font-medium text-foreground">{task.author.id === ATLAS_ID ? t("Атлас") : task.author.name || task.author.id}</p>
               <p className="truncate text-xs" title={title}>{title}</p>
             </div>}
-            <span role="status">{taskStatusLabel(task.status, t)}</span>
+            <span role="status">{taskStatusLabel(task.status, t)}{task.status==="waiting_approval" && task.initiatedBy && (
+              <span className="font-medium"> · {task.initiatedBy===selfUserId ? t("Вы") : members?.find(m=>m.userId===task.initiatedBy)?.name || task.initiatedBy}</span>
+            )}</span>
             {!isViewer && selfUserId && task.initiatedBy === selfUserId && task.author?.kind === "agent" &&
               task.author.id !== ATLAS_ID && <ClarifyTask task={task} streamKey={streamKey} />}
-            {!isViewer && (
+            {!isViewer && (task.status!=="waiting_approval" || (!!selfUserId && task.initiatedBy===selfUserId)) && (
               <button
                 type="button"
                 className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs hover:bg-accent hover:text-foreground"
