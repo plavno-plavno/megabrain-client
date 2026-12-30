@@ -1475,3 +1475,17 @@ progress.quota-progress[data-tone="bad"]::-moz-progress-bar {
   48% { background-position-x: 66.6667%; }
   60%, 100% { background-position-x: 100%; }
 }
+
+/* Preserve the time and message layout while the pointer moves between actions. */
+.message-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  transition: opacity 120ms ease;
+}
+@media (hover: hover) {
+  [data-message-id]:not(:hover):not(:focus-within) .message-actions:not(:has([aria-expanded=true])) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}

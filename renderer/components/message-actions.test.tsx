@@ -69,3 +69,23 @@ it("preserves the source revision and distinguishes corrections from branches", 
   fireEvent.click(screen.getByText("Новый ответ в ветке"));
   await waitFor(() => expect(action).toHaveBeenCalledWith({ originConversationId: "c1", action: { op: "fork", text: "old", messageId: "m1", revision: 2 } }));
 });
+
+it("keeps the reactions button and the clock together, repeat click removes a reaction", async () => {
+  const action = mock();
+  const m = { ...item, ts: "2026-12-30T12:00:00Z", reactions: { version: 1, items: [{ actor: "user:1", name: "Alice", emoji: "👍" as const }] } };
+  render(
+    <MessageScope self="user:1">
+      <div data-message-id={m.id}>
+        <MessageActions item={m} />
+      </div>
+    </MessageScope>,
+  );
+  const bar = screen.getByTestId("message-heading");
+  expect(bar.querySelector("time")?.dateTime).toBe(m.ts);
+  const button = screen.getByRole("button", { name: "Реакции" });
+  expect(button.closest(".message-actions")?.parentElement?.querySelector("time")).toBeTruthy();
+  fireEvent.click(button);
+  expect(screen.getByText("👍").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByText("👍"));
+  await waitFor(() => expect(action).toHaveBeenCalledWith({ originConversationId: "c1", action: { op: "react", messageId: m.id, revision: 2, emoji: null } }));
+});

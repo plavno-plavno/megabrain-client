@@ -257,7 +257,7 @@ export class ClientCore {
     const author = isSpace ? this.o.currentAuthor?.(space!.spaceId!) : undefined;
     this.applyLocal(
       {
-        type: "local.user",
+        type: "local.user",ts:new Date().toISOString(),
         id,
         text,
         status: "sending",

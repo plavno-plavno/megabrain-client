@@ -107,6 +107,7 @@ export interface DialogState {
 
 /** Feed events: gateway stream events, snapshots, and local message statuses. */
 export type DialogEvent =
+  | import("./interactions").ReactionEvent
   | StreamEvent
   | ThreadMessageEvent
   | PageProgressEvent
@@ -160,6 +161,14 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
   const runIdOf = (raw: unknown): string | undefined => (raw as { runId?: string } | null)?.runId;
 
   switch (e.type) {
+    case "message.reactions":
+      return {...s,items:s.items.map(row=>{
+        if(row.kind!=="assistant"&&row.kind!=="user")return row;
+        if(row.id!==e.messageId&&!(row.kind==="assistant"&&row.runId===e.messageId))return row;
+        if(e.conversationId&&row.originConversationId&&e.conversationId!==row.originConversationId)return row;
+        if((row.reactions?.version??0)>=e.reactions.version)return row;
+        return {...row,reactions:e.reactions};
+      })};
     case "local.user":
       return {
         ...s,
@@ -193,6 +202,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
             kind: "user",
             id: e.messageId,
             ...readMeta(e),
+            ...(prev?.reactions && prev.reactions.version>(e.reactions?.version??0)?{reactions:prev.reactions}:{}),
             text: e.text,
             status: "sent",
             author: e.author,
@@ -287,6 +297,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           return {
             kind: "assistant",
             id: e.responseId,
+            ...(prev?.reactions?{reactions:prev.reactions}:{}),
             text: e.text,
             final: true,
             ...(nextAuthor ? { author: nextAuthor } : {}),

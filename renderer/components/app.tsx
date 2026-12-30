@@ -1,5 +1,5 @@
 "use client";
-import {MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
+import {ReactionCounts,MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
 import { TelegramFragment, TelegramSources } from "./telegram";
 
@@ -1173,6 +1173,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
             <MessageActions item={item}/>
             <p className="whitespace-pre-wrap"><MascotText text={item.text} /></p>
             {item.attachments?.length ? <SentAttachments paths={item.attachments} onOpen={openAttachment} /> : null}
+            <ReactionCounts item={item}/>
             {item.status === "sending" ? <p className="mt-1 text-xs text-muted-foreground">{t("Отправка…")}</p> : null}
             {item.status === "failed" ? (
               <p className="mt-1 flex items-center gap-1 text-xs text-danger">
@@ -1199,7 +1200,7 @@ const PersonalMessageRow = memo(function PersonalMessageRow({
         >
           <OrchestratorAvatar size="lg" spin={!item.final} className="mt-0.5" />
           <div className="min-w-0 flex-1 text-lg leading-relaxed">
-            <MessageActions item={item}/>
+            <MessageActions item={item} header={<strong className="text-foreground">{t("Атлас")}</strong>}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
           </div>
@@ -1377,7 +1378,7 @@ const PersonalFeed = memo(function PersonalFeed({
             <div className="chat-greeting flex max-w-full flex-col items-center">
               <Noli pose="hello" />
               <div>
-                <p className="mb-1 mt-2 text-sm font-medium text-muted-foreground">{t("Привет, я Нолик!")}</p>
+                <p className="mb-1 mt-2 text-sm font-medium text-muted-foreground">{t("Привет, я Атлас!")}</p>
                 <MaskedHeading text={t("Чем помочь?")} className="text-4xl font-semibold tracking-tight" />
               </div>
             </div>
@@ -1610,7 +1611,7 @@ export const ChatComposer = memo(function ChatComposer({
             if (e.key === "Enter" && !e.shiftKey) submit(e);
           }}
           rows={4}
-          placeholder={dragging ? t("Отпустите, чтобы приложить файлы") : t("Напишите помощнику…")}
+          placeholder={dragging ? t("Отпустите, чтобы приложить файлы") : t("Напишите Атласу…")}
           className="max-h-72 min-h-28 min-w-0 flex-1 resize-none self-stretch bg-transparent align-top text-lg leading-7 outline-none placeholder:text-muted-foreground"
           data-testid="input"
         />
@@ -1779,7 +1780,7 @@ function Dialog({
   );
 
   return (
-<MessageScope>
+<MessageScope self={selfUserId}>
     <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse">
       <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
         {online && !historical && <TelegramSources />}

@@ -366,7 +366,7 @@ describe("SpaceThreadView", () => {
     expect(box.getAttribute("data-agent-mode")).toBe("true");
     expect(box.getAttribute("data-target-agent")).toBe("harness");
     expect(box.className).toContain("agent-composer-glow");
-    expect(screen.getByTestId("agent-target-badge").textContent).toContain("Оркестратор");
+    expect(screen.getByTestId("agent-target-badge").textContent).toContain("Атлас");
 
     fireEvent.change(input, { target: { value: "Собери итоги треда" } });
     fireEvent.click(screen.getByTestId("thread-send"));
@@ -569,7 +569,7 @@ describe("SpaceThreadView", () => {
 
     const taskText = screen.getByTestId("thread-task").textContent ?? "";
     expect(taskText).toContain("[Иван Сотрудник]: привет");
-    expect(taskText).toContain("[Оркестратор]: Привет! Чем помочь?");
+    expect(taskText).toContain("[Атлас]: Привет! Чем помочь?");
     expect(taskText).not.toContain("Контекст переписки в треде:");
     expect(taskText).not.toContain("user:2");
   });

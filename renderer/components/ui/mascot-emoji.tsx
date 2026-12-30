@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
 import { Smile } from "lucide-react";
 import { useT } from "@/lib/i18n";
 
+const EmojiLibrary = lazy(() => import("./emoji-library"));
 const icons = new Map([
   ["👋", "wave"],
   ["❤️", "love"],
@@ -69,7 +70,7 @@ export function EmojiPicker({ input, onInsert }: { input: RefObject<HTMLTextArea
       }
     });
   };
-  const title = t("Эмодзи Нолика и агента");
+  const title = t("Эмодзи");
   return (
     <div
       className="relative shrink-0"
@@ -102,19 +103,22 @@ export function EmojiPicker({ input, onInsert }: { input: RefObject<HTMLTextArea
           className="absolute bottom-full start-[-3.5rem] z-40 mb-3 w-80 max-w-[min(88vw,90cqw)] rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-xl"
         >
           <p className="mb-2 px-1 text-sm font-semibold">{title}</p>
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-10 gap-0.5">
             {[...icons].map(([symbol, name]) => (
               <button
                 type="button"
                 key={name}
                 data-emoji={name}
-                className="aspect-square rounded-xl p-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                className="aspect-square rounded-lg p-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => insert(symbol)}
               >
                 <img alt={symbol} draggable={false} src={`/media/emoji-${name}.webp`} className="size-full motion-safe:transition-transform motion-safe:hover:scale-110" />
               </button>
             ))}
           </div>
+          <Suspense fallback={null}>
+            <EmojiLibrary insert={insert} />
+          </Suspense>
         </div>
       )}
     </div>

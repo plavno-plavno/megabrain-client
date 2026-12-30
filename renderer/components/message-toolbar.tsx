@@ -2,7 +2,8 @@ import { useState } from "react";
 import { CornerUpLeft, Copy, Pencil, ChevronLeft, ChevronRight } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import type { Revision } from "../../src/shared/interactions";
-import { messageRef, useActions, type Row } from "./message-actions";
+import { ReactionButton } from "./message-reactions";
+import { messageRef, useActions, type ToolbarProps } from "./message-actions";
 
 function jump(el: HTMLElement, id: string) {
   const rows = el.closest(".preview-split")?.querySelectorAll<HTMLElement>("[data-message-id]");
@@ -10,12 +11,18 @@ function jump(el: HTMLElement, id: string) {
   node?.scrollIntoView({ block: "center", behavior: "smooth" });
   node?.animate?.([{ backgroundColor: "rgba(245,158,11,.28)" }, { backgroundColor: "transparent" }], { duration: 1700 });
 }
-export default function MessageActions({ item }: { item: Row }) {
+export default function MessageActions({ item, header, tail }: ToolbarProps) {
   const t = useT(),
     c = useActions();
   const [edit, setEdit] = useState<{ text: string; revision: number }>();
   const [history, show] = useState<Revision[]>();
-  if (!c || (item.kind === "user" ? item.status !== "sent" : !item.final)) return null;
+  if (!c || (item.kind === "user" ? item.status !== "sent" : !item.final))
+    return (
+      <>
+        {header}
+        {tail}
+      </>
+    );
   const ref = messageRef(item, !!c.target),
     v = item.variant;
   const own = item.kind === "user" && (!c.target || (!!c.self && item.author?.id === c.self));
@@ -30,17 +37,8 @@ export default function MessageActions({ item }: { item: Row }) {
   const cls = "inline-flex items-center gap-1 rounded-md p-1 hover:bg-background hover:text-foreground disabled:opacity-40";
   return (
     <>
-      {quote && (
-        <button
-          type="button"
-          onClick={(e) => jump(e.currentTarget, quote.messageId)}
-          className="mb-2 block w-full min-w-0 rounded-md border-s-2 border-brand bg-background/40 px-3 py-1 text-start text-sm"
-        >
-          <strong>{quote.author}</strong>
-          <span className="line-clamp-2 whitespace-pre-wrap text-muted-foreground">{quote.text}</span>
-        </button>
-      )}
-      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+      <div data-testid="message-heading" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+        {header}
         {v && (
           <>
             <button
@@ -76,38 +74,57 @@ export default function MessageActions({ item }: { item: Row }) {
             {t("изменено")}
           </button>
         )}
-        <div className="ms-auto flex opacity-60 hover:opacity-100 focus-within:opacity-100">
-          {!c.viewer && (
-            <button
-              type="button"
-              className={cls}
-              title={t("Ответить")}
-              aria-label={t("Ответить")}
-              onClick={(e) => {
-                c.choose(item);
-                e.currentTarget.closest(".preview-split")?.querySelector<HTMLTextAreaElement>(".chat-composer textarea")?.focus();
-              }}
-            >
-              <CornerUpLeft size={15} />
+        <div className="ms-auto flex shrink-0 items-center gap-1">
+          <div className="message-actions">
+            <ReactionButton item={item} />
+            {!c.viewer && (
+              <button
+                type="button"
+                className={cls}
+                title={t("Ответить")}
+                aria-label={t("Ответить")}
+                onClick={(e) => {
+                  c.choose(item);
+                  e.currentTarget.closest(".preview-split")?.querySelector<HTMLTextAreaElement>(".chat-composer textarea")?.focus();
+                }}
+              >
+                <CornerUpLeft size={15} />
+              </button>
+            )}
+            <button type="button" className={cls} title={t("Копировать")} aria-label={t("Копировать")} onClick={() => void navigator.clipboard.writeText(item.text)}>
+              <Copy size={14} />
             </button>
+            {own && !c.viewer && (
+              <button
+                type="button"
+                className={cls}
+                data-edit-message
+                title={t("Редактировать")}
+                aria-label={t("Редактировать")}
+                onClick={() => setEdit({ text: item.text, revision: ref.revision })}
+              >
+                <Pencil size={14} />
+              </button>
+            )}
+          </div>
+          {item.ts && Number.isFinite(Date.parse(item.ts)) && (
+            <time className="whitespace-nowrap text-[11px] tabular-nums" dateTime={item.ts}>
+              {new Date(item.ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })}
+            </time>
           )}
-          <button type="button" className={cls} title={t("Копировать")} aria-label={t("Копировать")} onClick={() => void navigator.clipboard.writeText(item.text)}>
-            <Copy size={14} />
-          </button>
-          {own && !c.viewer && (
-            <button
-              type="button"
-              className={cls}
-              data-edit-message
-              title={t("Редактировать")}
-              aria-label={t("Редактировать")}
-              onClick={() => setEdit({ text: item.text, revision: ref.revision })}
-            >
-              <Pencil size={14} />
-            </button>
-          )}
+          {tail}
         </div>
       </div>
+      {quote && (
+        <button
+          type="button"
+          onClick={(e) => jump(e.currentTarget, quote.messageId)}
+          className="mb-2 block w-full min-w-0 rounded-md border-s-2 border-brand bg-background/40 px-3 py-1 text-start text-sm"
+        >
+          <strong>{quote.author}</strong>
+          <span className="line-clamp-2 whitespace-pre-wrap text-muted-foreground">{quote.text}</span>
+        </button>
+      )}
       {history && (
         <ol className="my-2 max-h-52 overflow-auto text-sm">
           {history.map((r) => (

@@ -4,7 +4,56 @@ const revision = z.number().int().positive();
 const content = z.string().trim().min(1).max(200000);
 const ref = { messageId: id, revision };
 export const quoteSchema = z.object({ ...ref, author: id, text: z.string().max(4000), attachments: z.array(z.string().max(1024)).max(10).optional() });
+export const reactionEmoji = [
+  "👍",
+  "❤️",
+  "🔥",
+  "👏",
+  "😂",
+  "🎉",
+  "🤔",
+  "👀",
+  "🙏",
+  "💯",
+  "🥰",
+  "😮",
+  "😢",
+  "👎",
+  "🤝",
+  "🚀",
+  "✅",
+  "💡",
+  "😍",
+  "🤣",
+  "🤩",
+  "🥳",
+  "💪",
+  "🌟",
+  "🤯",
+  "😅",
+  "🫶",
+  "☕",
+  "🩷",
+  "🫡",
+  "😎",
+  "⭐",
+] as const;
+export type ReactionEmoji = (typeof reactionEmoji)[number];
+const reactions = z.object({ version: revision, items: z.array(z.object({ actor: id, name: id, emoji: z.enum(reactionEmoji) })) });
+export type Reactions = z.infer<typeof reactions>;
+export const ReactionEvent = z.object({
+  type: z.literal("message.reactions"),
+  cursor: id,
+  messageId: id,
+  reactions,
+  conversationId: id.optional(),
+  spaceId: id.optional(),
+  threadId: id.optional(),
+  streamKey: z.string().optional(),
+});
+export type ReactionEvent = z.infer<typeof ReactionEvent>;
 export const messageMeta = {
+  reactions: reactions.optional(),
   originConversationId: id.optional(),
   revision: revision.optional(),
   editedAt: z.string().optional(),
@@ -13,11 +62,19 @@ export const messageMeta = {
 };
 export type Quote = z.infer<typeof quoteSchema>;
 export type Revision = { revision: number; text: string; editedAt?: string };
-export type MessageMeta = { originConversationId?: string; revision?: number; editedAt?: string; replyTo?: Quote; variant?: { index: number; count: number } };
+export type MessageMeta = {
+  reactions?: Reactions;
+  originConversationId?: string;
+  revision?: number;
+  editedAt?: string;
+  replyTo?: Quote;
+  variant?: { index: number; count: number };
+};
 export const messageAction = z.discriminatedUnion("op", [
   z
     .object({ op: z.literal("reply"), ...ref, text: content, attachments: z.array(z.string().min(1).max(1024)).max(10).optional(), mentions: z.array(id).max(20).optional() })
     .strict(),
+  z.object({ op: z.literal("react"), ...ref, emoji: z.enum(reactionEmoji).nullable() }).strict(),
   z.object({ op: z.literal("history"), ...ref }).strict(),
   z.object({ op: z.literal("edit"), ...ref, text: content }).strict(),
   z.object({ op: z.literal("fork"), ...ref, text: content }).strict(),

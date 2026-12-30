@@ -109,10 +109,19 @@ export function useMessageKeys() {
   };
 }
 const LazyActions = lazy(() => import("./message-toolbar"));
-export function MessageActions({ item }: { item: Row }) {
-  return (
+export type ToolbarProps = { item: Row; header?: ReactNode; tail?: ReactNode };
+const Counts = lazy(() => import("./message-reactions"));
+export function ReactionCounts({ item }: { item: Row }) {
+  return item.reactions?.items.length ? (
     <Suspense fallback={null}>
-      <LazyActions item={item} />
+      <Counts item={item} />
+    </Suspense>
+  ) : null;
+}
+export function MessageActions(props: ToolbarProps) {
+  return (
+    <Suspense fallback={<div className="flex items-center gap-1 text-xs">{props.header}{props.tail}</div>}>
+      <LazyActions {...props} />
     </Suspense>
   );
 }

@@ -1,5 +1,5 @@
 "use client";
-import {MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
+import {ReactionCounts,MessageActions,MessageScope,useActions,ReplyBar,useMessageKeys,messageRef} from "./message-actions";
 
 import { TelegramFragment } from "./telegram";
 
@@ -88,7 +88,7 @@ function formatMsgTime(iso: string | undefined, locale: string): string {
 function displayThreadTaskTitle(title: string, members: readonly SpaceMemberView[] | undefined, t: ReturnType<typeof useT>): string {
   const withNames = title
     .replace(/\[(user:\d+)\]/g, (_m, ref: string) => `[${displaySpaceMemberName(members, ref, undefined, ref)}]`)
-    .replace(/\[harness\]/g, `[${t("Оркестратор")}]`);
+    .replace(/\[harness\]/g, `[${t("Атлас")}]`);
   if (!withNames.startsWith("Контекст переписки в треде:")) return withNames;
   const reqIdx = withNames.indexOf("\n\nТекущий запрос (");
   if (reqIdx >= 0) {
@@ -223,7 +223,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
       const rLabel = roleBadge(item.author?.role ?? member?.role, t);
       const isOwn = Boolean(selfUserId && item.author?.id === selfUserId);
       const isRead = Boolean(item.seq && item.seq <= effectiveOtherWatermark);
-      const msgTime = formatMsgTime(item.ts, locale);
+
       return (
         <div
           data-message-id={item.id}
@@ -244,16 +244,16 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
             className="mt-0.5"
           />
           <div className={cn("relative min-w-0 max-w-[85%] rounded-2xl border border-border bg-card px-4 py-2.5 text-[17px] [overflow-wrap:anywhere]", isOwn && "light:bg-secondary")}>
-            <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-medium text-foreground" data-testid="msg-author">
+            <MessageActions item={item} header={<div className="flex min-w-0 items-center gap-1.5 text-xs">
+              <span className="truncate font-medium text-foreground" data-testid="msg-author">
                 {authorName}
               </span>
               {rLabel ? (
-                <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="msg-author-role">
+                <span className="hidden md:inline-block rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground" data-testid="msg-author-role">
                   {rLabel}
                 </span>
               ) : null}
-              {msgTime ? <span className="ms-auto text-[11px] text-muted-foreground">{msgTime}</span> : null}
+</div>} tail={<>
               {isOwn && item.status === "sending" ? (
                 <span className="inline-flex items-center text-muted-foreground" data-testid="msg-status-sending" title={t("Отправка…")}>
                   <Clock className="h-3 w-3" />
@@ -274,12 +274,12 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
                   <Check className="h-3.5 w-3.5" />
                 </span>
               ) : null}
-            </div>
-            <MessageActions item={item}/>
+</>}/>
             <p className="leading-relaxed whitespace-pre-wrap">
               <ReferenceText text={item.text} index={references} onOpen={onOpenReference} />
             </p>
             {item.attachments?.length ? <SentAttachments paths={item.attachments} onOpen={openAttachment} /> : null}
+            <ReactionCounts item={item}/>
             {item.seq && readersForSeq?.seq === item.seq ? (
               <div
                 data-testid="readers-popover"
@@ -349,10 +349,10 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
             </span>
           )}
           <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card/50 px-4 py-3 text-[17px] leading-relaxed">
-            <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground light:font-semibold light:text-brand" data-testid="agent-author">
-                {item.author?.id === ORCHESTRATOR_AGENT_ID && (!item.author.name || item.author.name === ORCHESTRATOR_AGENT_ID)
-                  ? t("Оркестратор")
+            <MessageActions item={item} header={<div className="flex min-w-0 items-center gap-1.5 text-xs">
+              <span className="truncate font-medium text-foreground light:font-semibold light:text-brand" data-testid="agent-author">
+                {isOrchestrator
+                  ? t("Атлас")
                   : (item.author?.name ?? t("Агент"))}
               </span>
               {item.author?.agentVersion ? (
@@ -360,9 +360,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
                   v{item.author.agentVersion}
                 </span>
               ) : null}
-              {item.ts ? <span className="ms-auto text-[11px]">{formatMsgTime(item.ts, locale)}</span> : null}
-            </div>
-            <MessageActions item={item}/>
+</div>}/>
             <Markdown text={item.text} openLink={openLink} citations={item.citations} onOpenCitation={onOpenCitation} />
             <CitationList citations={item.citations} onOpenCitation={onOpenCitation} />
           </div>
@@ -408,7 +406,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
           <div id={"thread-run-" + task.taskId} tabIndex={-1} className="ms-11 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground focus:outline-2 focus:outline-brand" data-testid="thread-task" data-status={task.status}>
             <SpiralMark spin={task.status === "running"} className="size-4 shrink-0 text-brand" />
             {task.author?.kind === "agent" && <div className="min-w-0 flex-1">
-              <p className="truncate font-medium text-foreground">{task.author.id === ORCHESTRATOR_AGENT_ID ? t("Оркестратор") : task.author.name || task.author.id}</p>
+              <p className="truncate font-medium text-foreground">{task.author.id === ORCHESTRATOR_AGENT_ID ? t("Атлас") : task.author.name || task.author.id}</p>
               <p className="truncate text-xs" title={title}>{title}</p>
             </div>}
             <span role="status">{taskStatusLabel(task.status, t)}</span>
@@ -640,7 +638,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
     : mentions.size > 20 ? t("В одном сообщении допускается до 20 упоминаний.")
     : targets.some(a => !a.isOrchestrator && !activeIds.has(a.id)) ? t("Агент больше недоступен. Обновите выбор.") : null;
   const pickerOptions: CtrlPickerOption[] = [
-    { id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), subtitle: t("Общий агент треда"), isOrchestrator: true },
+    { id: ORCHESTRATOR_AGENT_ID, title: t("Атлас"), subtitle: t("Общий агент треда"), isOrchestrator: true },
     ...activeAgents.map((a) => ({ id: a.agentId, title: a.title, subtitle: `@${a.agentId}` })),
     ...(targetAgent !== null ? [{ id: null, title: t("Обычное сообщение"), subtitle: t("Коллегам в треде") }] : []),
   ];
@@ -772,11 +770,11 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
           <button type="button" data-testid="team-auto" aria-pressed={autoTeam}
             className="flex w-full items-center gap-3 rounded-xl bg-brand/5 px-3 py-2 text-start hover:bg-brand/10"
             onClick={() => {
-              setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), isOrchestrator: true, autoTeam: true });
+              setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Атлас"), isOrchestrator: true, autoTeam: true });
               inputRef.current?.focus();
             }}>
             <OrchestratorAvatar size="xs" />
-            <span><strong className="block text-sm">{t("Поручить оркестратору")}</strong>
+            <span><strong className="block text-sm">{t("Поручить Атласу")}</strong>
               <span className="block text-xs text-muted-foreground">{t("Выберет до четырёх специалистов, раздаст задачи и соберёт итог.")}</span>
             </span>
           </button>
@@ -792,7 +790,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
               </label>
             ))}
           </div>
-          <p className="mt-2 border-t border-border px-2 pt-2 text-xs text-muted-foreground">{t("Оркестратор может сам вступить в разговор. Отправьте /quiet для тишины или /participate для возобновления.")}</p>
+          <p className="mt-2 border-t border-border px-2 pt-2 text-xs text-muted-foreground">{t("Атлас может сам вступить в разговор. Отправьте /quiet для тишины или /participate для возобновления.")}</p>
         </section>
       )}
       {targets.length > 0 && (
@@ -800,7 +798,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
           {targets.map((target) => (
             <span key={target.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-sky-400/50 bg-sky-500/10 px-2.5 py-1 text-xs text-info">
               {target.isOrchestrator ? <OrchestratorAvatar size="xs" /> : <Bot className="size-3.5" />}
-              <span className="truncate">{targets.length === 1 && !autoTeam && t("Для агента:")} <strong>{target.autoTeam ? t("Поручить оркестратору") : target.title}</strong></span>
+              <span className="truncate">{targets.length === 1 && !autoTeam && t("Для агента:")} <strong>{target.autoTeam ? t("Поручить Атласу") : target.title}</strong></span>
               <button type="button" data-testid="agent-target-clear" aria-label={t("Убрать {name}", { name: target.title })}
                 onClick={() => { selectTeam(targets.filter(a => a.id !== target.id)); inputRef.current?.focus(); }}
                 className="rounded-full p-0.5 hover:bg-sky-400/20"><X className="size-3" /></button>
@@ -946,7 +944,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
                 } else if (targetAgent !== null) {
                   setTargetAgent(null);
                 } else {
-                  setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Оркестратор"), isOrchestrator: true });
+                  setTargetAgent({ id: ORCHESTRATOR_AGENT_ID, title: t("Атлас"), isOrchestrator: true });
                 }
               }
               ctrlDownRef.current = false;

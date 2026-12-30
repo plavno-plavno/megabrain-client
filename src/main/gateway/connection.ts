@@ -1,3 +1,4 @@
+import {ReactionEvent} from "../../shared/interactions.js";
 import WebSocket from "ws";
 import { ServerMessage, type ClientHello, type ClientMessage } from "@megabrain/contracts";
 import { PageProgressEvent } from "../../shared/page-agent.js";
@@ -16,7 +17,7 @@ export interface ConnectionStatus {
 }
 export type SessionInvalidReason = "expired" | "revoked" | "unauthorized";
 
-export type GatewayMessage = ServerMessage | ThreadMessageEvent | PageProgressEvent | QuotaExceededEvent | QuotaErrorMessage;
+export type GatewayMessage = ReactionEvent | ServerMessage | ThreadMessageEvent | PageProgressEvent | QuotaExceededEvent | QuotaErrorMessage;
 
 export interface GatewayThreadSubscription {
   readonly spaceId: string;
@@ -48,6 +49,7 @@ export interface GatewayConnectionOptions {
 const CERT_ERRORS = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|UNABLE_TO_GET_ISSUER/;
 /** Discriminants of `StreamEvent` already validated by `ServerMessage.parse(raw)` on ingress. */
 const STREAM_EVENT_TYPES = new Set([
+  "message.reactions",
   "assistant.delta",
   "assistant.reset",
   "assistant.message",
@@ -207,7 +209,9 @@ export class GatewayConnection {
         raw = JSON.parse(data.toString());
         // `files.*`, `threads.*` responses and access events go to channel handlers.
         if (this.o.onRaw?.(raw)) return;
-        if ((raw as { type?: unknown } | null)?.type === "thread.message") {
+        if ((raw as {type?:unknown}|null)?.type==="message.reactions") {
+          parsed=ReactionEvent.parse(raw);
+        } else if ((raw as { type?: unknown } | null)?.type === "thread.message") {
           const tm = ThreadMessageEvent.safeParse(raw);
           if (!tm.success) return;
           parsed = withExtensions(tm.data, raw);
