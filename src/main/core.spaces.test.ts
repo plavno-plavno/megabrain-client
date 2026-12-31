@@ -94,6 +94,36 @@ describe("ClientCore & SpacesService: мультипоточность и изо
     await cortex.close();
   });
 
+  it("opens a bounded page, keeps an optimistic message and prepends without advancing the live cursor", async () => {
+    const spaceId = "spc_hist", threadId = "th_hist";
+    const {streamKey} = await core.subscribeThread(spaceId,threadId);
+    const sub = await gw.waitForRaw("space.subscribe", (m) => m.spaceId===spaceId);
+    expect(sub.pageSize).toBe(50);
+    const {clientMessageId} = core.sendMessage("sent while opening",undefined,{spaceId,threadId});
+    const message = (seq:number) => ({id:"row-"+seq,role:"user",seq,text:"message-"+seq});
+    gw.sendToUser(userId,{type:"stream.snapshot",spaceId,threadId,cursor:"101-0",hasOlder:true,messages:[message(51)],
+      tasks:[],pendingApprovals:[],artifacts:[{runId:"run",toolCallId:"tool1",tool:"doc.create",outcome:"ok",
+        artifact:{path:"artifacts/a/file.docx",mediaType:"application/octet-stream",title:"file"}}]});
+    await until(()=>core.dialogStateFor(streamKey).historyBefore===51);
+    expect(core.dialogStateFor(streamKey).items.at(-1)).toMatchObject({kind:"user",id:clientMessageId,status:"sending"});
+    expect(core.dialogStateFor(streamKey).items.some(it=>it.kind==="tool"&&it.artifact?.title==="file")).toBe(true);
+    gw.onRawMessage=(_,m,reply)=>{
+      if(m.type==="threads.read")reply({type:"thread.transcript",requestId:m.requestId,spaceId,threadId,hasOlder:false,messages:[message(50)]});
+    };
+    const load=()=>core.prependHistory(spaceId,threadId,51,()=>spaces.olderMessages(spaceId,threadId,51));
+    expect(await load()).toBe(true);
+    expect(await load()).toBe(false);
+    expect(core.dialogStateFor(streamKey).items[0]?.id).toBe("row-50");
+    expect(await cursors.getFor(streamKey)).toBe("101-0");
+    gw.sendToUser(userId,{type:"thread.message",spaceId,threadId,cursor:"102-0",seq:52,
+      messageId:clientMessageId,text:"sent while opening",author:{kind:"user",id:userId,name:"Owner"}});
+    await until(()=>core.dialogStateFor(streamKey).items.some(it=>it.kind==="user"&&it.id===clientMessageId&&it.status==="sent"));
+    expect(core.dialogStateFor(streamKey).items.filter(it=>it.id===clientMessageId)).toHaveLength(1);
+    core.unsubscribeThread(spaceId,threadId);
+    core.revokeSpace(spaceId,"member_removed");
+    expect(core.dialogStateFor(streamKey).items).toHaveLength(0);
+  });
+
   it("collaborative-spaces-ui: Параллельная подписка на личный harness и тред пространства", async () => {
     const sub = await core.subscribeThread("spc_1", "th_1");
     expect(sub.streamKey).toBe(spaceStreamKey("spc_1", "th_1"));

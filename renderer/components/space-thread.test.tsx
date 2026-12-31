@@ -32,6 +32,24 @@ describe("SpaceThreadView", () => {
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;
   });
 
+  it("loads the earlier page on upward scroll and does not count it as new activity", async () => {
+    const olderMessages = vi.fn(async () => ({ok:true as const, value:true}));
+    const markThreadRead = vi.fn();
+    (globalThis as {megabrain?:Partial<MegabrainApi>}).megabrain = {olderMessages,markThreadRead};
+    const props = {spaceId:"s",threadId:"t",threadTitle:"T",agents,attachments:[],online:true,onRemoveAttachment:vi.fn(),onSent:vi.fn()};
+    const items=Array.from({length:50},(_,i)=>({kind:"user" as const,status:"sent" as const,seq:51+i,id:"m"+i,text:"message "+i}));
+    const {rerender}=render(<SpaceThreadView {...props} spaceRole="editor" dialog={{...emptyDialog(),items,historyBefore:51}}/>);
+    const feed = screen.getByTestId("space-thread-feed");
+    fireEvent.scroll(feed,{target:{scrollTop:250}});
+    fireEvent.scroll(feed,{target:{scrollTop:20}});
+    await waitFor(()=>expect(olderMessages).toHaveBeenCalledWith({spaceId:"s",threadId:"t",beforeSeq:51}));
+    expect(markThreadRead).not.toHaveBeenCalled();
+    const older = items.map((it,i)=>({...it,id:"old"+i,seq:i+1}));
+    rerender(<SpaceThreadView {...props} spaceRole="editor" dialog={{...emptyDialog(),items:[...older,...items]}}/>);
+    expect(screen.queryByTestId("thread-load-older")).toBeNull();
+    expect(olderMessages).toHaveBeenCalledTimes(1);
+  });
+
   it("shows an explicit Atlas request to another reader without attributing nearby plain messages", () => {
     const dialog: DialogState = { ...emptyDialog(), items: [
       { kind: "user", id: "plain", status: "sent", text: "Спасибо" },

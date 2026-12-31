@@ -15,7 +15,7 @@ import {
   type PageProgressStep,
 } from "./page-agent";
 import type { ApprovalReason, CitationRef } from "./context.js";
-import type { Artifact } from "./space-files.js";
+import type { Artifact, HistoryCards } from "./space-files.js";
 import type { MessageAuthor, ThreadMessageEvent } from "./spaces.js";
 import type { QuotaExceededDetail, QuotaExceededEvent } from "./quotas.js";
 
@@ -99,6 +99,8 @@ export type Approval = Omit<ApprovalRequest, "type" | "cursor"> & {
 export type Task = Omit<TaskUpdate, "type" | "cursor"> & { readonly author?: MessageAuthor; readonly initiatedBy?: string };
 
 export interface DialogState {
+  /** First loaded sequence, only while there is an earlier page. */
+  readonly historyBefore?: number;
   readonly items: readonly DialogItem[];
   readonly tasks: Readonly<Record<string, Task>>;
   readonly approvals: Readonly<Record<string, Approval>>;
@@ -114,6 +116,7 @@ export type DialogEvent =
   | PageProgressEvent
   | QuotaExceededEvent
   | StreamSnapshot
+  | { readonly type: "local.history"; readonly beforeSeq: number; readonly page: StreamSnapshot & { hasOlder?: boolean } }
   | {
       readonly type: "local.user";
       readonly addressedAgentIds?: string[];
@@ -133,7 +136,12 @@ const MAX_ITEMS = 2000;
 
 function upsert(items: readonly DialogItem[], kind: DialogItem["kind"], id: string, make: (prev: DialogItem | undefined) => DialogItem): readonly DialogItem[] {
   const i = items.findIndex((x) => x.kind === kind && x.id === id);
-  if (i === -1) return [...items, make(undefined)].slice(-MAX_ITEMS);
+  if (i === -1) {
+    const next = [...items, make(undefined)];
+    // A user may have explicitly paged back beyond the default retention window.
+    return next.length > MAX_ITEMS && !items.some(it => (it.kind === "user" || it.kind === "assistant") && it.seq)
+      ? next.slice(-MAX_ITEMS) : next;
+  }
   const copy = [...items];
   copy[i] = make(items[i]);
   return copy;
@@ -194,6 +202,8 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         ...(e.otherReadWatermark !== undefined ? { otherReadWatermark: Math.max(s.otherReadWatermark ?? 0, e.otherReadWatermark) } : {}),
       };
     case "thread.message":
+      // A late edit to a message outside the loaded window belongs on its own page.
+      if (s.historyBefore && e.seq && e.seq < s.historyBefore) return s;
       return {
         ...s,
         items: upsert(s.items, "user", e.messageId, (p) => {
@@ -446,9 +456,18 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
           ...(e.runId ? { runId: e.runId } : {}),
         })),
       };
+    case "local.history": {
+      if (s.historyBefore !== e.beforeSeq) return s;
+      const older = applyDialogEvent(emptyDialog(), e.page);
+      const keys = new Set(s.items.map(it => it.kind + ":" + it.id));
+      const added = older.items.filter(it => !keys.has(it.kind + ":" + it.id));
+      const {historyBefore: _, ...live} = s;
+      return { ...live, items: [...added, ...s.items],
+        ...(older.historyBefore && older.historyBefore < e.beforeSeq ? {historyBefore: older.historyBefore} : {}) };
+    }
     case "stream.snapshot": {
       // Snapshot replaces the displayed conversation, pending approvals, and task statuses (spec "Conversation snapshot received").
-      const snapExt = e as { lastReadSeq?: number; otherReadWatermark?: number };
+      const snapExt = e as { hasOlder?: boolean; artifacts?: HistoryCards; lastReadSeq?: number; otherReadWatermark?: number };
       const items: DialogItem[] = e.messages.map((m) => {
         const ext = m as { attachments?: string[]; author?: MessageAuthor; runId?: string; citations?: readonly CitationRef[]; ts?: string; seq?: number };
         return m.role === "user"
@@ -476,6 +495,20 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
               ...(ext.seq ? { seq: ext.seq } : {}),
             };
       });
+      const first = items[0];
+      const before = snapExt.hasOlder && (first?.kind === "user" || first?.kind === "assistant") ? first.seq : undefined;
+      if (snapExt.hasOlder !== undefined) {
+        for (const card of snapExt.artifacts ?? []) {
+          const at = items.findIndex(it => it.kind === "assistant" && it.runId === card.runId);
+          items.splice(at === -1 ? items.length : at, 0, {
+            ...card, kind: "tool", id: JSON.stringify([card.runId, card.toolCallId]),
+          });
+        }
+        // A local message may have been submitted while the first page was in flight.
+        for (const it of s.items) {
+          if (it.kind === "user" && it.status !== "sent" && !items.some(row => row.kind === "user" && row.id === it.id)) items.push(it);
+        }
+      }
       const approvals: Record<string, Approval> = {};
       for (const a of e.pendingApprovals) {
         approvals[a.requestId] = a as Approval;
@@ -490,6 +523,7 @@ export function applyDialogEvent(s: DialogState, e: DialogEvent): DialogState {
         items,
         tasks,
         approvals,
+        ...(before ? { historyBefore: before } : {}),
         ...(snapExt.lastReadSeq !== undefined ? { lastReadSeq: snapExt.lastReadSeq } : {}),
         ...(snapExt.otherReadWatermark !== undefined ? { otherReadWatermark: snapExt.otherReadWatermark } : {}),
       };

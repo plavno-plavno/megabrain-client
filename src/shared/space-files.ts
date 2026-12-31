@@ -151,6 +151,12 @@ const BaseArtifact = z.object({ path: z.string().min(1).max(1024), title: z.stri
 export const Artifact = BaseArtifact.extend({ page: ArtifactPageMeta.optional(), doc: ArtifactDocMeta.optional() });
 export type Artifact = z.infer<typeof Artifact>;
 
+export const HistoryCards = z.array(z.object({
+  runId: z.string().min(1).max(200), toolCallId: z.string().min(1).max(200), tool: z.string().min(1).max(200),
+  artifact: Artifact, author: MessageAuthor.optional(), outcome: z.literal("ok"),
+})).max(100);
+export type HistoryCards = z.infer<typeof HistoryCards>;
+
 const Attachments = z.array(z.string().min(1).max(1024)).max(10);
 const ShortId = z.string().min(1).max(200);
 const StreamKeySchema = z.string().min(1).max(300);
@@ -286,7 +292,11 @@ export function withExtensions<T extends { type: string }>(parsed: T, raw: unkno
     return out as T;
   }
 
-  if (parsed.type === "stream.snapshot") {
+  if (parsed.type === "stream.snapshot" || parsed.type === "thread.transcript") {
+    if (typeof r.hasOlder === "boolean") {
+      const cards = HistoryCards.safeParse(r.artifacts);
+      out = { ...out, hasOlder: r.hasOlder, artifacts: cards.success ? cards.data : [] };
+    }
     if (Array.isArray(r.tasks) && Array.isArray(out.tasks)) {
       const tasks = new Map<string, Record<string, unknown>>();
       for (const task of r.tasks) {

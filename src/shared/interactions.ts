@@ -106,7 +106,8 @@ export const ActionInput = z
   })
   .strict();
 export type ActionInput = z.infer<typeof ActionInput>;
+const messageMetaSchema = z.object(messageMeta);
 export const readMeta = (input: unknown): MessageMeta => {
-  const data = z.object(messageMeta).safeParse(input);
+  const data = messageMetaSchema.safeParse(input);
   return data.success ? data.data : {};
 };

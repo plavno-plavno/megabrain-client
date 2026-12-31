@@ -261,6 +261,7 @@ export interface MegabrainApi {
   listSpaceDirectory(req?: { q?: string; departmentId?: number }): Promise<Result<SpaceDirectory>>;
   listThreads(spaceId: string): Promise<Result<ThreadSummary[]>>;
   createThread(req: { spaceId: string; title: string }): Promise<Result<ThreadSummary>>;
+  olderMessages(req: { spaceId: string; threadId: string; beforeSeq: number }): Promise<Result<boolean>>;
   openThread(req: { spaceId: string; threadId: string }): Promise<Result<{ streamKey: string; dialog: DialogState }>>;
   closeThread(req: { spaceId: string; threadId: string }): Promise<Result<void>>;
   deleteThread(req: { spaceId: string; threadId: string }): Promise<Result<void>>;

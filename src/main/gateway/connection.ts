@@ -20,6 +20,7 @@ export type SessionInvalidReason = "expired" | "revoked" | "unauthorized";
 export type GatewayMessage = ReactionEvent | ServerMessage | ThreadMessageEvent | PageProgressEvent | QuotaExceededEvent | QuotaErrorMessage;
 
 export interface GatewayThreadSubscription {
+  readonly resume?: boolean;
   readonly spaceId: string;
   readonly threadId: string;
   readonly streamKey: string;
@@ -197,8 +198,8 @@ export class GatewayConnection {
         const personalCursor = await this.cursorStore.getFor(PERSONAL_STREAM_KEY);
         ws.send(JSON.stringify({ type: "stream.resume", approvalInbox:true, ...(personalCursor ? { cursor: personalCursor } : {}) }));
         for (const sub of this.o.subscriptions?.() ?? []) {
-          const cur = await this.cursorStore.getFor(sub.streamKey);
-          ws.send(JSON.stringify({ type: "space.subscribe", spaceId: sub.spaceId, threadId: sub.threadId, ...(cur ? { cursor: cur } : {}) }));
+          const cur = sub.resume === false ? undefined : await this.cursorStore.getFor(sub.streamKey);
+          ws.send(JSON.stringify({ type: "space.subscribe", pageSize: 50, spaceId: sub.spaceId, threadId: sub.threadId, ...(cur ? { cursor: cur } : {}) }));
         }
       })();
     });

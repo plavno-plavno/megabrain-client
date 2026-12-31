@@ -7,6 +7,7 @@ import { TelegramFragment, TelegramSources } from "./telegram";
 
 import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
 import "@/lib/zod-csp";
+import { observeDelivery } from "@/lib/space-timing";
 import { ShareComposer, ShareBadge } from "./file-sharing";
 import { DirectNav, useDirect } from "./direct-messages";
 import { Activity, lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -500,7 +501,9 @@ export function App() {
         } else if (e.event.type === "assistant.message") {
           scheduleQuotaRefreshRef.current();
         }
-        dialogStore.applyEventCoalesced(e.streamKey, e.event);
+        if (e.streamKey) observeDelivery(e.streamKey, e.event);
+        if (e.event.type === "local.user") dialogStore.applyEvent(e.streamKey, e.event);
+        else dialogStore.applyEventCoalesced(e.streamKey, e.event);
         return;
       }
       if (e.kind === "dialog.reset") {

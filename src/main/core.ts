@@ -7,6 +7,7 @@ import type { ShownMessage } from "../shared/conversations.js";
 import {
   PERSONAL_STREAM_KEY,
   computeOtherReadWatermark,
+  parseSpaceStreamKey,
   spaceStreamKey,
   type MessageAuthor,
   type SpaceRole,
@@ -167,7 +168,7 @@ export class ClientCore {
       token: () => this.o.session.token,
       hello: () => this.hello(deviceId),
       cursor: this.cursorStore,
-      subscriptions: () => [...this.activeThreads.values()],
+      subscriptions: () => [...this.activeThreads.values()].map(sub => ({...sub, resume: this.canResume(sub.streamKey)})),
       onMessage: (m, streamKey) => this.onServerMessage(m, streamKey),
       onRaw: (raw: unknown) => this.onRawMessage(raw),
       onStatus: (st) => {
@@ -197,23 +198,45 @@ export class ClientCore {
     this.emitStatus();
   }
 
+  private canResume(key: string): boolean {
+    return this.dialogs.get(key)?.items.some(i => i.kind === "assistant" || (i.kind === "user" && i.status === "sent")) ?? false;
+  }
+
   /** Open a space thread and subscribe to its stream using the saved cursor. */
   async subscribeThread(spaceId: string, threadId: string): Promise<{ streamKey: string; dialog: DialogState }> {
     const streamKey = spaceStreamKey(spaceId, threadId);
     const existing = this.dialogs.get(streamKey);
-    const hasItems = existing?.items.some(i=>i.kind!=="approval") ?? false;
-    if (!existing) this.dialogs.set(streamKey, emptyDialog());
-    this.activeThreads.set(streamKey, { spaceId, threadId, streamKey });
+    const hasItems = this.canResume(streamKey);
+    // Keep recent threads in memory for reopens. No history is persisted to disk.
+    this.dialogs.delete(streamKey);
+    this.dialogs.set(streamKey, existing ?? emptyDialog());
+    const active = { spaceId, threadId, streamKey };
+    this.activeThreads.set(streamKey, active);
     if (this.conn?.online) {
       if (hasItems) {
         const cursor = await this.cursorStore?.getFor(streamKey);
-        this.conn.sendRaw({ type: "space.subscribe", spaceId, threadId, ...(cursor ? { cursor } : {}) });
+        if (this.activeThreads.get(streamKey) !== active || !this.conn?.online) return { streamKey, dialog: emptyDialog() };
+        this.conn.sendRaw({ type: "space.subscribe", pageSize: 50, spaceId, threadId, ...(cursor ? { cursor } : {}) });
       } else {
         this.conn.forgetStream(streamKey);
-        this.conn.sendRaw({ type: "space.subscribe", spaceId, threadId });
+        this.conn.sendRaw({ type: "space.subscribe", pageSize: 50, spaceId, threadId });
       }
     }
     return { streamKey, dialog: this.dialogStateFor(streamKey) };
+  }
+
+  async prependHistory(spaceId: string, threadId: string, beforeSeq: number,
+    fetchPage: () => Promise<Extract<import("../shared/spaces.js").ThreadsReply, { type: "thread.transcript" }>>) {
+    const key = spaceStreamKey(spaceId, threadId);
+    const active = this.activeThreads.get(key);
+    const valid = () => this.activeThreads.get(key) === active && this.dialogs.get(key)?.historyBefore === beforeSeq;
+    if (!active || !valid()) return false;
+    const page = await fetchPage();
+    if (!valid()) return false;
+    this.apply({ type: "local.history", beforeSeq, page: {
+      ...page, type: "stream.snapshot", cursor: "0-0", tasks: [], pendingApprovals: [],
+    } }, key);
+    return true;
   }
 
   /** Unsubscribe from a space thread and optionally reset local state/cursor. */
@@ -221,6 +244,17 @@ export class ClientCore {
     const streamKey = spaceStreamKey(spaceId, threadId);
     this.activeThreads.delete(streamKey);
     this.conn?.sendRaw({ type: "space.unsubscribe", spaceId, threadId });
+    if (!clearCursor) {
+      let inactive = 0;
+      for (const [key, dialog] of [...this.dialogs.entries()].reverse()) {
+        if (key === PERSONAL_STREAM_KEY || this.activeThreads.has(key)) continue;
+        if (dialog.items.some(it => it.kind === "user" && it.status !== "sent") || pendingApprovals(dialog).length) continue;
+        if (++inactive <= 10 && dialog.items.length <= 500) continue;
+        this.dialogs.delete(key);
+        this.conn?.forgetStream(key);
+        this.o.platform.emit({kind:"dialog.reset", streamKey:key});
+      }
+    }
     if (clearCursor) {
       void this.cursorStore?.clearFor(streamKey);
       this.dialogs.delete(streamKey);
@@ -247,6 +281,14 @@ export class ClientCore {
           if (u.streamKey === streamKey) this.unsent.delete(mid);
         }
         this.o.platform.emit({ kind: "dialog.reset", streamKey });
+      }
+    }
+    if (dropStreams) {
+      for (const key of this.dialogs.keys()) {
+        if (parseSpaceStreamKey(key)?.spaceId !== spaceId) continue;
+        this.dialogs.delete(key);
+        void this.cursorStore?.clearFor(key);
+        this.o.platform.emit({kind:"dialog.reset", streamKey:key});
       }
     }
     this.o.platform.emit({ kind: "space.revoked", spaceId, reason, ...(role ? { role } : {}) });
@@ -699,9 +741,7 @@ export class ClientCore {
     e: Extract<DialogEvent, { type: "local.user" | "local.status" | "local.watermark" }>,
     streamKey: string = PERSONAL_STREAM_KEY,
   ): void {
-    const next = applyDialogEvent(this.dialogStateFor(streamKey), e);
-    this.dialogs.set(streamKey, next);
-    this.o.platform.emit({ kind: "dialog", event: e, ...(streamKey !== PERSONAL_STREAM_KEY ? { streamKey } : {}) });
+    this.apply(e, streamKey);
   }
 
   private emitStatus(): void {

@@ -88,6 +88,7 @@ export function createClientApi({ invoke, subscribe, attachDroppedFiles }: Clien
     listSpaceDirectory: (req?: { q?: string; departmentId?: number }) => invoke("spaces.directory", ...(req ? [req] : [])),
     listThreads: (spaceId: string) => invoke("threads.list", { spaceId }),
     createThread: (req: { spaceId: string; title: string }) => invoke("threads.create", req),
+    olderMessages: (req: { spaceId: string; threadId: string; beforeSeq: number }) => invoke("threads.older", req),
     openThread: (req: { spaceId: string; threadId: string }) => invoke("threads.open", req),
     closeThread: (req: { spaceId: string; threadId: string }) => invoke("threads.close", req),
     deleteThread: (req: { spaceId: string; threadId: string }) => invoke("threads.delete", req),

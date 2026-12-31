@@ -51,6 +51,7 @@ import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 import { Noli } from "@/components/ui/noli";
 import { groupDialogItems, ToolActivityLine } from "@/components/tool-activity";
+import { sending, measureSpace } from "@/lib/space-timing";
 import { useFollowFeed } from "./use-follow-feed";
 import { useVirtualFeed, VirtualFeedItem } from "@/components/virtual-feed";
 import { VirtualSpacer } from "@/components/virtual-spacer";
@@ -713,6 +714,7 @@ const SpaceThreadComposer = memo(function SpaceThreadComposer({
     setTeamOpen(false);
     // Keep the existing Ctrl single-agent conversation. A team is chosen for one request.
     setDrafts((prev) => ({ ...prev, [streamKey]: { text: "", targets: autoTeam || recipients.length > 1 ? [] : targets } }));
+    sending(streamKey);
     void api()?.sendMessage(
       v,
       ready.length > 0 ? ready : undefined,
@@ -1205,7 +1207,8 @@ export function SpaceThreadView({
     const seq = it.kind === "user" || it.kind === "assistant" ? (it.seq ?? 0) : 0;
     return seq > acc ? seq : acc;
   }, 0);
-  const targetReadSeq = dialog.items.length > 0 ? Math.max(maxItemSeq, latestSeq ?? 0) : maxItemSeq;
+  const unreadGap = dialog.historyBefore !== undefined && effectiveLastRead < dialog.historyBefore - 1;
+  const targetReadSeq = unreadGap || historical ? 0 : dialog.items.length > 0 ? Math.max(maxItemSeq, latestSeq ?? 0) : maxItemSeq;
 
   const flushMarkRead = useCallback(
     (seq: number) => {
@@ -1225,6 +1228,52 @@ export function SpaceThreadView({
   flushMarkReadRef.current = flushMarkRead;
 
   const { ref: scroller, lenis } = useSmoothScroll<HTMLDivElement>();
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  const loadingRef = useRef<symbol | null>(null);
+  const anchor = useRef<{ id: string; top: number; before: number } | null>(null);
+  useEffect(() => {
+    loadingRef.current = null;
+    anchor.current = null;
+    setOlderFailed(false);
+    setLoadingOlder(false);
+  }, [streamKey]);
+  const loadOlder = useCallback(async () => {
+    const before = dialog.historyBefore;
+    const el = scroller.current;
+    if (!before || !online || !el || loadingRef.current) return;
+    const token = Symbol();
+    loadingRef.current = token;
+    const top = el.getBoundingClientRect().top;
+    const row = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]")).find(node => node.getBoundingClientRect().bottom >= top);
+    anchor.current = row?.dataset.messageId ? { id: row.dataset.messageId, top: row.getBoundingClientRect().top, before } : null;
+    setLoadingOlder(true);
+    setOlderFailed(false);
+    try {
+      const started = performance.now();
+      const res = await api()?.olderMessages({spaceId, threadId, beforeSeq: before});
+      if (res?.ok && res.value) measureSpace("older", started);
+      if (loadingRef.current === token && (!res?.ok || !res.value)) setOlderFailed(true);
+    } catch {
+      if (loadingRef.current === token) setOlderFailed(true);
+    } finally {
+      if (loadingRef.current === token) {
+        loadingRef.current = null;
+        setLoadingOlder(false);
+      }
+    }
+  }, [dialog.historyBefore, online, scroller, spaceId, threadId]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !dialog.historyBefore || historical || olderFailed) return;
+    let last = el.scrollTop;
+    const onScroll = () => {
+      if (el.scrollTop < last && el.scrollTop < 120) void loadOlder();
+      last = el.scrollTop;
+    };
+    el.addEventListener("scroll", onScroll, {passive:true});
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [dialog.historyBefore, historical, loadOlder, olderFailed, scroller]);
   const openLink = useCallback((url: string) => void api()?.openLink(url), []);
   const firstUnreadTarget = useMemo(
     () =>
@@ -1270,6 +1319,18 @@ export function SpaceThreadView({
   useFollowFeed(scroller, lenis, virtual, dialog.items, focusTarget?.nonce, {
     key: streamKey, self: selfUserId, unread: initialUnreadIndex, historical: !!historical,
   });
+
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    const el = scroller.current;
+    if (!saved || !el || saved.before === dialog.historyBefore) return;
+    const row = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]")).find(node => node.dataset.messageId === saved.id);
+    if (!row) return;
+    const top = el.scrollTop + row.getBoundingClientRect().top - saved.top;
+    if (lenis.current) lenis.current.scrollTo(top, { immediate: true });
+    else el.scrollTop = top;
+    anchor.current = null;
+  }, [dialog.historyBefore, lenis, scroller, virtual.startIndex, virtual.endIndex]);
 
   const openReadersPopover = useCallback(
     (seq: number) => {
@@ -1384,7 +1445,10 @@ export function SpaceThreadView({
     return () => el.removeEventListener("scroll", onScroll);
   }, [scroller, spaceId, threadId]);
 
+  const previousFirst = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const first = previousFirst.current;
+    previousFirst.current = dialog.items[0]?.id;
     const len = dialog.items.length;
     if (len === 0) {
       prevLenRef.current = 0;
@@ -1400,6 +1464,7 @@ export function SpaceThreadView({
       }
       return;
     }
+    if (first && first !== previousFirst.current && dialog.items.some(it => it.id === first)) return;
     if (added > 0 && !hasActiveFocus && !historical && !isNearBottomRef.current) {
       const messages = dialog.items.slice(-added).filter((item) => item.kind === "user" || item.kind === "assistant");
       if (messages.length) setBelowUnread((n) => n + messages.length);
@@ -1518,6 +1583,13 @@ export function SpaceThreadView({
           </div>
         ) : (
           <div className="chat-column mx-auto w-full max-w-chat space-y-4 px-6 py-6" data-testid="thread-column" data-virtualized={virtual.virtualized ? "true" : undefined}>
+            {dialog.historyBefore && <div className="flex justify-center">
+              <button type="button" data-testid="thread-load-older" disabled={!online || loadingOlder}
+                className="rounded-full border border-border px-4 py-2 text-xs text-muted-foreground hover:bg-accent disabled:opacity-50"
+                onClick={() => void loadOlder()}>
+                {loadingOlder ? t("Загрузка…") : olderFailed ? t("Повторить") : t("Показать предыдущие")}
+              </button>
+            </div>}
             {virtual.virtualized ? <VirtualSpacer heightPx={virtual.topSpacerPx} position="top" /> : null}
             {visibleFeedEntries.map((entry) => {
               if (entry.kind === "tool-group") {

@@ -37,7 +37,8 @@ export function useFollowFeed(
     const added = reset ? [] : items.slice(prev.length);
     const sent = added.some((item) => item.kind === "user" && (key == null || item.status === "sending" || (!!self && item.author?.id === self)));
     previous.current = { key, length: items.length, first, focus: focusNonce, unread };
-    if (reset) following.current = true;
+    const prepended = key != null && prev?.key === key && prev.first && first !== prev.first && items.some(it => it.id === prev.first);
+    if (reset) following.current = !prepended;
     if ((focusNonce != null && (reset || prev?.focus !== focusNonce)) || (unread && (reset || !prev?.unread))) following.current = false;
     if (sent) {
       following.current = true;

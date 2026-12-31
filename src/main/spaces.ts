@@ -1,3 +1,4 @@
+import { withExtensions } from "../shared/space-files.js";
 import { randomUUID } from "node:crypto";
 import {
   ArtifactPinnedReply,
@@ -121,7 +122,7 @@ export class SpacesService {
       if (p) {
         this.pending.delete(parsed.data.requestId);
         clearTimeout(p.timer);
-        p.resolve(parsed.data);
+        p.resolve(withExtensions(parsed.data, raw));
       }
       return true;
     }
@@ -275,6 +276,14 @@ export class SpacesService {
     return r.threads;
   }
 
+  async olderMessages(spaceId: string, threadId: string, beforeSeq: number) {
+    const page = await this.request({ type: "threads.read", spaceId, threadId, beforeSeq }, "thread.transcript");
+    if (page.spaceId !== spaceId || page.threadId !== threadId || page.hasOlder === undefined ||
+        page.messages.length > 50 || page.messages.some(m => !m.seq || m.seq >= beforeSeq))
+      throw new SpacesError("internal", "Unexpected history page");
+    return page;
+  }
+
   async createThread(spaceId: string, title: string): Promise<ThreadSummary> {
     const r = await this.request({ type: "threads.create", spaceId, title }, "thread.created");
     this.threadTitles.set(`${spaceId}:${r.thread.id}`, r.thread.title);
@@ -342,24 +351,7 @@ export class SpacesService {
   }
 
   private request<T extends ThreadsReply["type"]>(m: Record<string, unknown> & { type: string }, expect: T): Promise<Extract<ThreadsReply, { type: T }>> {
-    const requestId = `sp-${randomUUID()}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(requestId);
-        reject(new SpacesError("timeout", "no response from the server"));
-      }, this.o.timeoutMs ?? 30_000);
-      this.pending.set(requestId, {
-        resolve: (r) =>
-          r.type === expect ? resolve(r as Extract<ThreadsReply, { type: T }>) : reject(new SpacesError("internal", `unexpected ${r.type}`)),
-        reject,
-        timer,
-      });
-      if (!this.o.send({ ...m, requestId })) {
-        clearTimeout(timer);
-        this.pending.delete(requestId);
-        reject(new SpacesError("offline", "no connection to the server"));
-      }
-    });
+    return this.requestAny<ThreadsReply>(m, expect) as Promise<Extract<ThreadsReply, { type: T }>>;
   }
 
   private requestPin(m: Record<string, unknown> & { type: string }): Promise<ArtifactPinnedReplyType> {

@@ -149,6 +149,7 @@ export const ThreadsReply = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thread.created"), requestId, thread: ThreadSummary }),
   z.object({
     type: z.literal("thread.transcript"),
+    hasOlder: z.boolean().optional(),
     requestId,
     spaceId: SpaceId,
     threadId: ThreadId,

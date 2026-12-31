@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 export const CHAT_VIRTUALIZE_THRESHOLD = 50;
 const DEFAULT_ITEM_HEIGHT_PX = 120;
@@ -92,6 +92,22 @@ export function useVirtualFeed({
     }
     return { offsets: arr, totalHeightPx: arr[n]! };
   }, [itemKeys, measureVersion]);
+
+  // Keep the same first visible row when a history page is inserted above the viewport.
+  const previous = useRef<{ resetKey?: string; first?: string }>({});
+  useLayoutEffect(() => {
+    const prev = previous.current;
+    previous.current = { resetKey, first: itemKeys[0] };
+    if (!virtualized || !prev.first || prev.resetKey !== resetKey || prev.first === itemKeys[0]) return;
+    const index = itemKeys.indexOf(prev.first);
+    const el = scrollerRef.current;
+    if (!el || index <= 0) return;
+    const top = el.scrollTop + (offsets[index] ?? 0);
+    appliedInitialAnchorRef.current = true;
+    setPinnedToBottom(false);
+    setScrollTop(top);
+    el.scrollTop = top;
+  }, [virtualized, itemKeys, offsets, resetKey, scrollerRef]);
 
   // Track viewport height and scroll position on the scroller element.
   useEffect(() => {

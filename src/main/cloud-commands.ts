@@ -281,6 +281,11 @@ export function registerCloudCommands(
       return spacesService.createThread(m.spaceId, m.title);
     }),
   );
+  handle("threads.older", (a) => fileResult(() => {
+    const m = first<{ spaceId: string; threadId: string; beforeSeq: number }>(a);
+    return core.prependHistory(m.spaceId, m.threadId, m.beforeSeq,
+      () => spacesService.olderMessages(m.spaceId, m.threadId, m.beforeSeq));
+  }));
   handle("threads.open", (a) =>
     fileResult(() => {
       const m = first<{ spaceId: string; threadId: string }>(a);

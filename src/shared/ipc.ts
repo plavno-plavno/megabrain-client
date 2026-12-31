@@ -286,6 +286,7 @@ export const MAIN_INVOKE = {
   ]),
   "threads.list": z.tuple([z.object({ spaceId: SpaceId }).strict()]),
   "threads.create": z.tuple([z.object({ spaceId: SpaceId, title: shortText }).strict()]),
+  "threads.older": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId, beforeSeq: z.number().int().positive() }).strict()]),
   "threads.open": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),
   "threads.close": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),
   "threads.delete": z.tuple([z.object({ spaceId: SpaceId, threadId: ThreadId }).strict()]),

@@ -1,5 +1,6 @@
 "use client";
 
+import { measureSpace, openingThread, historyReady } from "@/lib/space-timing";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AtSign, Bell, BellOff, Bot, FolderKanban, Layers, MessageSquare, Plus, Trash2, Users } from "lucide-react";
 import { computeOtherReadWatermark, spaceStreamKey, type ThreadNotifyMode } from "../../src/shared/spaces";
@@ -100,6 +101,8 @@ export function SpaceWorkspace({
   onCheckQuota?: () => void;
 }) {
   const t = useT();
+  const opened = useRef(performance.now());
+  useEffect(() => { opened.current = performance.now(); }, [spaceId]);
   const [focusUserId, setFocusUserId] = useState<string>();
   const [focusContextId, setFocusContextId] = useState<string>();
   const [contextsRefreshNonce, setContextsRefreshNonce] = useState(0);
@@ -136,7 +139,10 @@ export function SpaceWorkspace({
       ?.getSpace(spaceId)
       .then((r) => {
         if (seq !== loadSeqRef.current) return;
-        if (r?.ok) setSpace(r.value);
+        if (r?.ok) {
+          setSpace(r.value);
+          if (opened.current) measureSpace("card", opened.current);
+        }
         else if (r) setError(r.error.message || t("Не удалось загрузить пространство."));
       });
     void api()
@@ -263,13 +269,18 @@ export function SpaceWorkspace({
 
   useEffect(() => {
     if (!activeThreadId || !online) return;
+    const start = opened.current || performance.now();
+    opened.current = 0;
     const tid = activeThreadId;
+    openingThread(spaceStreamKey(spaceId, tid), start);
     let cancelled = false;
     setLoadedStreamKey(null);
     void api()
       ?.openThread({ spaceId, threadId: tid })
       .then((r) => {
         if (!cancelled && r?.ok) {
+          measureSpace("subscribe", start);
+          if (r.value.dialog.items.length) historyReady(r.value.streamKey);
           onThreadLoaded(r.value.streamKey, r.value.dialog);
           setLoadedStreamKey(r.value.streamKey);
         }

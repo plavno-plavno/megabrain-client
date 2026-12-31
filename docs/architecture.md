@@ -71,6 +71,7 @@ Renderer получает объект `window.megabrain` с фиксирова�
 | `listSpaceDirectory` | `spaces.directory` | Каталог отделов и активных сотрудников для приглашения в пространство |
 | `listThreads` | `threads.list` | Список тредов совместного пространства |
 | `createThread` | `threads.create` | Создать тред в совместном пространстве |
+| `olderMessages` | `threads.older` | Предыдущая страница истории активного треда до указанного номера сообщения |
 | `openThread` | `threads.open` | Открыть тред пространства и подписаться на его поток (`space.subscribe`) |
 | `closeThread` | `threads.close` | Закрыть подписку на поток треда (`space.unsubscribe`) |
 | `deleteThread` | `threads.delete` | Удалить (архивировать) тред совместного пространства и отменить его активные запуски |
