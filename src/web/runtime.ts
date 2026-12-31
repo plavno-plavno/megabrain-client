@@ -185,6 +185,9 @@ export function createTab(config: WebConfig, auth: WebSession, end: () => void, 
     const { files, ...target } = (args as z.infer<(typeof MAIN_INVOKE)["space.attachBuffers"]>)[0];
     return spaceActions.attachBuffers(files, target);
   });
+  commands.set("fileShares.command", (args) =>
+    withToken((token) => cortex.fileShares(token, (args as z.infer<(typeof MAIN_INVOKE)["fileShares.command"]>)[0])),
+  );
   commands.set("space.save", (args) =>
     fileResult(async () => {
       const { path, spaceId } = (args as [{ path: string; spaceId?: string }])[0];

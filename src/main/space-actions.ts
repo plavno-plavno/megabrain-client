@@ -411,6 +411,11 @@ export class SpaceActions {
     }
   }
 
+  async saveShared(name: string, bytes: string): Promise<void> {
+    const target = await this.d.pickSavePath(join(this.d.downloadsDir(), safeName(name)));
+    if (target) await writeFile(target, Buffer.from(bytes, "base64"));
+  }
+
   /** Saves to a user-selected location (defaults to "Downloads"). Returns false if the user cancelled. */
   async save(path: string, spaceId?: string): Promise<boolean> {
     const target = await this.d.pickSavePath(join(this.d.downloadsDir(), safeName(fileName(path))));

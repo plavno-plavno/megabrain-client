@@ -1,4 +1,5 @@
 "use client";
+import { ShareButton } from "./file-sharing";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -860,6 +861,7 @@ export function DocxEditorPane({
             </button>
           ) : null}
 
+          {onSave && <ShareButton path={path} spaceId={spaceId}/>}
           <Button variant="outline" onClick={handleDownload} data-testid="docx-download" className="h-8 px-2.5 text-xs">
             <Download className="h-3.5 w-3.5" /> {t("Скачать .docx")}
           </Button>

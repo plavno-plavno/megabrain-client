@@ -253,6 +253,16 @@ export function registerCloudCommands(
     }),
   );
   handle("spaces.roster.get", (a) => fileResult(() => spacesService.getRoster(first<{ spaceId: string }>(a).spaceId)));
+  handle("fileShares.command", (a) => withToken(async (token) => {
+    const command = first<import("../shared/file-sharing.js").ShareCommand>(a);
+    const result = await cortex.fileShares(token, command);
+    if (session.token !== token) throw new Error("Session changed");
+    if (command.op === "action" && command.action === "download" && result.name && result.bytes !== undefined) {
+      await spaceActions.saveShared(result.name, result.bytes);
+      return {};
+    }
+    return result;
+  }));
   handle("direct.command", (a) => withToken<unknown>((token) => cortex.direct(token, first<DirectCommand>(a))));
   handle("spaces.directory", (a) => {
     const req = Array.isArray(a) && a.length > 0 ? first<{ q?: string; departmentId?: number }>(a) : undefined;

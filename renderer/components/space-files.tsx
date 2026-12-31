@@ -47,6 +47,7 @@ import { Button } from "@/components/ui/button";
 import { SpiralMark } from "@/components/ui/spring-logo";
 import type { FileNavigationTarget } from "@/components/historical-context";
 import { FileIcon } from "@/components/file-icon";
+import { ShareButton, ShareLists } from "./file-sharing";
 import { FileCollection } from "./file-collection";
 import { Page } from "@/components/page";
 import { UserAvatar } from "@/components/user-avatar";
@@ -352,6 +353,7 @@ function docStatusClass(status: ArtifactDocVisualStatus): string {
 
 /** Card for an artifact saved by the agent (supports extended HTML page and Word document metadata). */
 export function ArtifactCard({
+  spaceId,
   title,
   path,
   mediaType,
@@ -361,6 +363,7 @@ export function ArtifactCard({
   onOpen,
   onSave,
 }: {
+  spaceId?: string;
   title: string;
   path: string;
   mediaType?: string;
@@ -433,6 +436,7 @@ export function ArtifactCard({
           <span className="block truncate text-xs text-muted-foreground">{fileName(path)}</span>
         </span>
       </button>
+      <ShareButton path={path} spaceId={spaceId}/>
       <Button variant="outline" className="artifact-save relative z-10" onClick={onSave} data-testid="artifact-save">
         <Download className="h-3.5 w-3.5" /> {t("Сохранить")}
       </Button>
@@ -467,6 +471,7 @@ export function SpaceFilesPage({
   onReviseWithAgent?: (docPath: string) => void;
 }) {
   const t = useT();
+  const [shared,setShared]=useState<{name:string;body:React.ReactNode}>();
   const [section, setSection] = useState<(typeof SECTIONS)[number]["prefix"]>(() => targetFile?.section ?? "inbox/");
   const [files, setFiles] = useState<SpaceFileView[] | null>(null);
   const [localIndexStatus, setLocalIndexStatus] = useState<Readonly<Record<string, IndexStatus>>>({});
@@ -666,6 +671,7 @@ export function SpaceFilesPage({
           }
         >
           <div className="space-y-3 @md:space-y-5">
+            {!spaceId && <ShareLists preview={value=>{setPreviewTarget(null);setShared(value)}}/>}
             <div className="flex items-center gap-2 border-b border-border">
               <div role="tablist" className="flex min-w-0 flex-1 gap-x-2 @lg:flex-wrap @lg:gap-x-4 @xl:gap-x-6">
                 {SECTIONS.map(({ prefix, label, icon: Icon }) => (
@@ -777,6 +783,7 @@ export function SpaceFilesPage({
                       type="button"
                       onClick={() => {
                         if (isTextPreviewablePath(f.path) || isDocxPath(f.path) || isPdfPath(f.path) || isImagePath(f.path) || isTabularPath(f.path) || f.path.startsWith("artifacts/")) {
+                          setShared(undefined);
                           const paired = findPairedReportPath(f.path);
                           setPreviewTarget({ path: f.path, ...(paired ? { reportPath: paired } : {}) });
                         } else {
@@ -838,6 +845,7 @@ export function SpaceFilesPage({
                       </span>
                     ) : (
                       <span className="flex items-center gap-1 px-2 pb-2 self-end @md:self-center @md:pb-0 @md:pe-3">
+                        {canWrite && <ShareButton path={f.path} spaceId={spaceId}/>}
                         <button
                           type="button"
                           onClick={() => actions.save(f.path)}
@@ -870,6 +878,7 @@ export function SpaceFilesPage({
           </div>
         </Page>
       </div>
+      {!previewTarget && shared && <Suspense fallback={null}><LazyFilePreviewPane lesson={shared} onClose={()=>setShared(undefined)}/></Suspense>}
       {previewTarget ? (
         <Suspense
           fallback={

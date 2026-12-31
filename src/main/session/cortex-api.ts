@@ -1,3 +1,4 @@
+import { ShareResponse, type ShareCommand } from "../../shared/file-sharing.js";
 import { DirectAck, DirectHistory, DirectList, type DirectCommand } from "../../shared/direct.js";
 import { RecurringTask, type TaskCommand } from "../../shared/recurring.js";
 import { InviteReview, type InviteProposal, type InviteDecision } from "../../shared/approval-inbox.js";
@@ -237,6 +238,28 @@ export class CortexApi {
       unreadCount: s.unreadCount ?? 0,
       activeRunsCount: s.activeRunsCount ?? 0,
     }));
+  }
+
+  async fileShares(token: string, command: ShareCommand): Promise<ShareResponse> {
+    const read = command.op === "action" && (command.action === "download" || command.action === "preview");
+    const init = {
+      method: "POST", headers: { authorization: "Bearer " + token },
+      body: JSON.stringify(read ? { op: "action", id: command.id, action: "download" } : command),
+    };
+    const path = "/api/v1/file-shares";
+    if (!read) return this.call(path, init, ShareResponse);
+    const grant = await this.call(path, init, z.object({
+      ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/), name: z.string(), size: z.number().int().max(25 * 1024 * 1024),
+    }));
+    const response = await this.fetchImpl(new URL(path + "/content", this.baseUrl), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ticket: grant.ticket }),
+      redirect: "error", signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok || Number(response.headers.get("content-length")) !== grant.size)
+      throw new CortexError(response.status, "share_unavailable", "Unavailable");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length !== grant.size) throw new Error("Incomplete download");
+    return { name: grant.name, bytes: bytes.toString("base64") };
   }
 
   direct(token: string, command: DirectCommand) {

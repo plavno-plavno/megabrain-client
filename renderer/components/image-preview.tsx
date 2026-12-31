@@ -1,4 +1,5 @@
 "use client";
+import { ShareButton } from "./file-sharing";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, FileText, Image as ImageIcon, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
@@ -326,6 +327,7 @@ export function ImagePreviewPane({
               <ExternalLink className="h-3.5 w-3.5" /> {t("Открыть в системе")}
             </Button>
           ) : null}
+          {onSave && !sourceScope && !versionId && <ShareButton path={path} spaceId={spaceId}/>}
           {onSave ? (
             <Button variant="outline" onClick={onSave} data-testid="md-preview-save" className="h-8 px-2.5 text-xs">
               <Download className="h-3.5 w-3.5" /> {t("Сохранить")}

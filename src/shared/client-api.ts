@@ -83,6 +83,7 @@ export function createClientApi({ invoke, subscribe, attachDroppedFiles }: Clien
     updateSpaceMemberRole: (req: { spaceId: string; userId: string; role: "owner" | "editor" | "viewer" }) => invoke("spaces.members.updateRole", req),
     removeSpaceMember: (req: { spaceId: string; userId: string }) => invoke("spaces.members.remove", req),
     getSpaceRoster: (spaceId: string) => invoke("spaces.roster.get", { spaceId }),
+    fileShares: (command: import("./file-sharing.js").ShareCommand) => invoke("fileShares.command", command),
     direct: (command: DirectCommand) => invoke("direct.command", command),
     listSpaceDirectory: (req?: { q?: string; departmentId?: number }) => invoke("spaces.directory", ...(req ? [req] : [])),
     listThreads: (spaceId: string) => invoke("threads.list", { spaceId }),

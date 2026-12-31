@@ -256,6 +256,7 @@ export interface MegabrainApi {
   updateSpaceMemberRole(req: { spaceId: string; userId: string; role: SpaceRole }): Promise<Result<SpaceDetails>>;
   removeSpaceMember(req: { spaceId: string; userId: string }): Promise<Result<SpaceDetails>>;
   getSpaceRoster(spaceId: string): Promise<Result<SpaceRoster>>;
+  fileShares(command: import("../../src/shared/file-sharing").ShareCommand): Promise<Result<import("../../src/shared/file-sharing").ShareResponse>>;
   direct<C extends DirectCommand>(command: C): Promise<Result<DirectResponse<C>>>;
   listSpaceDirectory(req?: { q?: string; departmentId?: number }): Promise<Result<SpaceDirectory>>;
   listThreads(spaceId: string): Promise<Result<ThreadSummary[]>>;

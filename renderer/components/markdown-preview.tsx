@@ -27,6 +27,7 @@ import type { ContextLevel, PreviewAnchor } from "../../src/shared/context";
 import type { SpaceFilePreview } from "../../src/shared/space-files";
 import { api, type SpaceFileView } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { ShareButton } from "./file-sharing";
 import { ContextMetaBadges } from "@/components/context-meta-badges";
 import { ImagePreviewPane } from "@/components/image-preview";
 import { PageBuildPane, type PageBuildPaneProps } from "@/components/page-build-pane";
@@ -904,6 +905,7 @@ function HtmlFilePreviewPane({
           >
             <ExternalLink className="h-3.5 w-3.5" /> {t("Открыть в браузере")}
           </Button>}
+          {onSave && <ShareButton path={path} spaceId={spaceId}/>}
           <Button variant="outline" onClick={handleSaveAs} data-testid="html-preview-save" className="h-8 px-2.5 text-xs">
             <Download className="h-3.5 w-3.5" /> {t("Сохранить как…")}
           </Button>
@@ -1396,6 +1398,7 @@ function FileContentPane({
               <ExternalLink className="h-3.5 w-3.5" /> {t("Открыть в системе")}
             </Button>
           ) : null}
+          {onSave && !sourceScope && <ShareButton path={path} spaceId={spaceId}/>}
           {onSave ? (
             <Button variant="outline" onClick={onSave} data-testid="md-preview-save" className="h-8 px-2.5 text-xs">
               <Download className="h-3.5 w-3.5" /> {t("Сохранить")}

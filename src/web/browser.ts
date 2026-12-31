@@ -155,6 +155,18 @@ const bridge = createClientApi({
         return openLink((args[0] as { url: string }).url);
       case "space.attachPick":
         return pick(args[0] as Parameters<typeof attach>[1]);
+      case "fileShares.command": {
+        const r = await rpc(channel, args) as {ok:boolean;value:import("../shared/file-sharing.js").ShareResponse};
+        if (!r.ok || (args[0] as {action?:string}).action !== "download" || r.value.bytes === undefined) return r;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(r.value.bytes), c=>c.charCodeAt(0))], {type:"application/octet-stream"}));
+        a.download = r.value.name ?? "file";
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+        return {ok:true, value:{}};
+      }
       case "space.open":
       case "space.save": {
         const result = (await rpc("space.save", args)) as { ok: boolean; value: string };

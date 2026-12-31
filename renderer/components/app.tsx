@@ -7,6 +7,7 @@ import { TelegramFragment, TelegramSources } from "./telegram";
 
 import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
 import "@/lib/zod-csp";
+import { ShareComposer, ShareBadge } from "./file-sharing";
 import { DirectNav, useDirect } from "./direct-messages";
 import { Activity, lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { contextIndexKey, type CitationRef, type IndexStatus, type PreviewAnchor } from "../../src/shared/context";
@@ -991,6 +992,7 @@ export function App() {
             >
               <Icon className={cn("shrink-0", compact ? "size-5" : "size-4")} />
               {!compact && <span>{t(label)}</span>}
+              {key==="files" && <ShareBadge key={account}/>}
               {key==="approvals" && reviewIds.length>0 && <span data-testid="approval-count" className={cn("rounded-full bg-brand px-1.5 text-[11px] font-semibold leading-5 text-white",compact?"absolute -end-1 -top-1":"ms-auto")}>{reviewIds.length}</span>}
             </button>
           ))}
@@ -1082,6 +1084,7 @@ export function App() {
 
       <section className="flex min-w-0 flex-1 flex-col">
         <AtlasFeedback/>
+        <ShareComposer key={account}/>
         {s.status.session.ephemeral ? <Banner tone="warn">{t("Хранилище ключей недоступно: после перезапуска потребуется войти снова.")}</Banner> : null}
         {s.status.policy === null ? <Banner tone="muted">{t("Политика устройства не получена: доступ к файлам временно недоступен.")}</Banner> : null}
         {s.error ? (

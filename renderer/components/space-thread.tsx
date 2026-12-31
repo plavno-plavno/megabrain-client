@@ -380,6 +380,7 @@ const SpaceThreadRow = memo(function SpaceThreadRow({
         const doc = item.artifact.doc;
         return (
           <ArtifactCard
+            spaceId={spaceId}
             title={item.artifact.title}
             mediaType={item.artifact.mediaType}
             path={path}
