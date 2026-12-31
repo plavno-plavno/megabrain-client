@@ -36,7 +36,7 @@ export interface GatewayConnectionOptions {
   /** Active space thread subscriptions to restore when the connection opens. */
   readonly subscriptions?: () => readonly GatewayThreadSubscription[];
   /** Handle a gateway message. The event cursor is persisted after successful processing. */
-  readonly onMessage: (m: GatewayMessage, streamKey: string) => void | Promise<void>;
+  readonly onMessage: (m: GatewayMessage, streamKey: string) => void | false | Promise<void | false>;
   /** Out-of-band message (`files.*`, `threads.*` responses): true if handled and should not propagate further. */
   readonly onRaw?: (raw: unknown) => boolean;
   readonly onStatus?: (s: ConnectionStatus) => void;
@@ -233,6 +233,12 @@ export class GatewayConnection {
           parsed = withExtensions(qerr.data, raw);
         } else {
           parsed = withExtensions(ServerMessage.parse(raw), raw);
+          if (parsed.type === "stream.snapshot" && typeof raw === "object" && raw) {
+            const extra = raw as {historyTag?:unknown;historyUnchanged?:unknown};
+            if (typeof extra.historyTag === "string" && /^[a-f0-9]{64}$/.test(extra.historyTag))
+              Object.assign(parsed, { historyTag: extra.historyTag });
+            if (extra.historyUnchanged === true) Object.assign(parsed, { historyUnchanged: true });
+          }
         }
       } catch {
         // Out-of-contract messages are ignored. Exception: `device.call` with an unknown tool
@@ -308,7 +314,8 @@ export class GatewayConnection {
       }
       return;
     }
-    await this.o.onMessage(m, streamKey);
+    // Discarded conditional snapshots must not advance the persisted resume cursor.
+    if (await this.o.onMessage(m, streamKey) === false) return;
     if (m.type === "stream.snapshot") {
       this.seenByStream.get(streamKey)?.clear();
       await this.cursorStore.setFor(streamKey, m.cursor);

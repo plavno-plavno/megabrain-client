@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientCore, type Platform } from "./core.js";
 import { memoryMultiCursorStore, type MultiCursorStore } from "./gateway/cursor-store.js";
 import { CortexApi } from "./session/cortex-api.js";
@@ -30,6 +30,7 @@ describe("ClientCore & SpacesService: мультипоточность и изо
   let cursors: MultiCursorStore;
   let spaces: SpacesService;
   let core: ClientCore;
+  let history: import("./thread-cache.js").ThreadCache | undefined;
   let session: SessionManager;
   const userId = "user:42";
 
@@ -70,7 +71,9 @@ describe("ClientCore & SpacesService: мультипоточность и изо
       showApproval: (a) => void shown.push(a.requestId),
       closeApproval: (id) => void closed.push(id),
     };
+    history = undefined;
     core = new ClientCore({
+      historyFor: () => history,
       gatewayUrl: gw.url,
       gatewayCa: gw.ca,
       session,
@@ -92,6 +95,45 @@ describe("ClientCore & SpacesService: мультипоточность и изо
     core.shutdown();
     await gw.close();
     await cortex.close();
+  });
+
+  it("waits for authorized history validation and combines it with live metadata", async () => {
+    const spaceId="spc_sqlite", threadId="t", tag="c".repeat(64);
+    history = { read:()=>({tag,messages:[{role:"user",text:"cached",id:"h",seq:9}]}),
+      save:vi.fn(),drop:vi.fn(),clear:vi.fn() };
+    await core.connect();
+    await until(()=>core.status().connection==="online");
+    const {dialog,streamKey}=await core.subscribeThread(spaceId,threadId);
+    expect(dialog.items).toHaveLength(0);
+    await gw.waitForRaw("space.subscribe",m=>m.historyTag===tag);
+    expect(core.dialogStateFor(streamKey).items).toHaveLength(0);
+    gw.sendToUser(userId,{type:"stream.snapshot",spaceId,threadId,cursor:"109-0",hasOlder:true,
+      lastReadSeq:8,historyUnchanged:true,historyTag:tag,messages:[],tasks:[],pendingApprovals:[]});
+    await until(()=>core.dialogStateFor(streamKey).historyBefore===9);
+    expect(core.dialogStateFor(streamKey).items[0]).toMatchObject({text:"cached"});
+    expect(core.dialogStateFor(streamKey).lastReadSeq).toBe(8);
+    core.revokeSpace(spaceId,"member_removed");
+    expect(history.drop).toHaveBeenCalledWith(spaceId);
+    expect(core.dialogStateFor(streamKey).items).toHaveLength(0);
+    await core.logout();
+    expect(history.clear).toHaveBeenCalledOnce();
+  });
+
+  it("saves only the validated message page and re-requests a mismatched cache response",async()=>{
+    const spaceId="spc_full",threadId="t",tag="b".repeat(64);
+    history={read:()=>undefined,save:vi.fn(),drop:vi.fn(),clear:vi.fn()};
+    await core.connect();
+    await until(()=>core.status().connection==="online");
+    const {streamKey}=await core.subscribeThread(spaceId,threadId);
+    await gw.waitForRaw("space.subscribe",m=>m.historyTag==="miss");
+    const snap={type:"stream.snapshot",spaceId,threadId,cursor:"111-0",historyTag:tag,hasOlder:false,tasks:[],pendingApprovals:[]};
+    gw.sendToUser(userId,{...snap,historyUnchanged:true,messages:[]});
+    await gw.waitForRaw("space.subscribe",m=>m.spaceId===spaceId && !m.historyTag);
+    expect(await cursors.getFor(streamKey)).toBeUndefined();
+    const messages=[{id:"h",role:"user",text:"updated",seq:1}];
+    gw.sendToUser(userId,{...snap,messages});
+    await vi.waitFor(()=>expect(history?.save).toHaveBeenCalledWith(spaceId,threadId,{tag,messages}));
+    expect(core.dialogStateFor(streamKey).items[0]).toMatchObject({text:"updated"});
   });
 
   it("opens a bounded page, keeps an optimistic message and prepends without advancing the live cursor", async () => {

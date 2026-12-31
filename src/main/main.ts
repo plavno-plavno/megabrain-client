@@ -1,3 +1,4 @@
+import { openThreadCache } from "./thread-cache.js";
 import { codingDevice } from "./coding.js";
 import { fileResult, registerCloudCommands } from "./cloud-commands.js";
 import { request as httpRequest } from "node:http";
@@ -228,6 +229,7 @@ const refreshLanguage = (force = false) => {
 
 let lastPolicy = "";
 const secrets = deferredSecretStore();
+let threadCache: Awaited<ReturnType<typeof openThreadCache>>;
 const session = new SessionManager({
   secrets,
   deviceIds: secrets,
@@ -444,6 +446,7 @@ const core: ClientCore = new ClientCore({
   gatewayUrl: CONFIG.gatewayUrl,
   ...(CONFIG.gatewayCa ? { gatewayCa: CONFIG.gatewayCa } : {}),
   session,
+  historyFor: (account) => threadCache?.forAccount(account),
   cursorFor: (a) => fileCursorStore(join(profile, `cursor-${Buffer.from(`${a.tenant}:${a.userId}`).toString("base64url")}`)),
   platform: {
     notify: notifyDesktop,
@@ -824,7 +827,11 @@ void app.whenReady().then(async () => {
   openMain();
   handleDeepLink(process.argv.find((a) => a.startsWith("megabrain://")));
   // Subsequent launch: saved session — no re-authentication required.
-  const restored = await session.restore();
+  const [restored, cache] = await Promise.all([
+    session.restore(),
+    openThreadCache(join(profile, "thread-pages.sqlite"), CONFIG.gatewayUrl, secrets),
+  ]);
+  threadCache = cache;
   restoring = false;
   if (restored) await onSignedIn();
   else if (E2E && process.env.MB_E2E_AUTOLOGIN === "1") {
@@ -852,6 +859,8 @@ app.on("window-all-closed", () => {
   // Closing the app: the connection is closed while server-side tasks continue (task.cancel is not sent).
   void pagePreview.closeAll();
   core.shutdown();
+  threadCache?.close();
+  threadCache = undefined;
   executor.stop();
   app.quit();
 });

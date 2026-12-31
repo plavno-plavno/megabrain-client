@@ -1,3 +1,4 @@
+import type { HistoryPage, ThreadCache } from "./thread-cache.js";
 import { ApprovalInbox, type InboxItem } from "../shared/approval-inbox.js";
 import { randomUUID } from "node:crypto";
 import { PROTOCOL_VERSION, type ClientHello, type LocalToolName, type ServerMessage } from "@megabrain/contracts";
@@ -67,6 +68,7 @@ export interface ClientCoreOptions {
   readonly gatewayUrl: string;
   readonly gatewayCa?: string;
   readonly session: Pick<SessionManager, "snapshot" | "token" | "logout" | "invalidate">;
+  readonly historyFor?: (account: {tenant:string;userId:string}) => ThreadCache | undefined;
   readonly cursorFor: (account: { tenant: string; userId: string }) => CursorStore | MultiCursorStore;
   readonly platform: Platform;
   readonly roots: RootsProvider;
@@ -107,6 +109,8 @@ interface UnsentMessage {
  */
 export class ClientCore {
   private conn: GatewayConnection | undefined;
+  private history?: ThreadCache;
+  private readonly candidates = new Map<string, HistoryPage>();
   private cursorStore: MultiCursorStore | undefined;
   private readonly dialogs = new Map<string, DialogState>([[PERSONAL_STREAM_KEY, emptyDialog()]]);
   private readonly activeThreads = new Map<string, GatewayThreadSubscription>();
@@ -161,6 +165,8 @@ export class ClientCore {
     if (s.state !== "signed_in" || !s.account || !s.deviceId) return;
     this.conn?.stop();
     const deviceId = s.deviceId;
+    this.candidates.clear();
+    this.history = this.o.historyFor?.(s.account);
     this.cursorStore = asMultiCursorStore(this.o.cursorFor(s.account));
     this.conn = new GatewayConnection({
       url: this.o.gatewayUrl,
@@ -207,7 +213,7 @@ export class ClientCore {
     const streamKey = spaceStreamKey(spaceId, threadId);
     const existing = this.dialogs.get(streamKey);
     const hasItems = this.canResume(streamKey);
-    // Keep recent threads in memory for reopens. No history is persisted to disk.
+    // The in-memory live cursor takes precedence over an older persisted page.
     this.dialogs.delete(streamKey);
     this.dialogs.set(streamKey, existing ?? emptyDialog());
     const active = { spaceId, threadId, streamKey };
@@ -219,7 +225,11 @@ export class ClientCore {
         this.conn.sendRaw({ type: "space.subscribe", pageSize: 50, spaceId, threadId, ...(cursor ? { cursor } : {}) });
       } else {
         this.conn.forgetStream(streamKey);
-        this.conn.sendRaw({ type: "space.subscribe", pageSize: 50, spaceId, threadId });
+        const cached = this.history?.read(spaceId, threadId);
+        if (cached) this.candidates.set(streamKey,cached);
+        else this.candidates.delete(streamKey);
+        this.conn.sendRaw({ type: "space.subscribe", pageSize: 50, spaceId, threadId,
+          ...(this.history ? {historyTag: cached?.tag ?? "miss"} : {}) });
       }
     }
     return { streamKey, dialog: this.dialogStateFor(streamKey) };
@@ -243,6 +253,8 @@ export class ClientCore {
   unsubscribeThread(spaceId: string, threadId: string, clearCursor = false): void {
     const streamKey = spaceStreamKey(spaceId, threadId);
     this.activeThreads.delete(streamKey);
+    this.candidates.delete(streamKey);
+    if (clearCursor) this.history?.drop(spaceId,threadId);
     this.conn?.sendRaw({ type: "space.unsubscribe", spaceId, threadId });
     if (!clearCursor) {
       let inactive = 0;
@@ -265,9 +277,11 @@ export class ClientCore {
   /** Handle permission revocation or space archival. */
   revokeSpace(spaceId: string, reason: "member_removed" | "role_changed" | "archived" | "forbidden", role?: SpaceRole): void {
     if (this.inbox && (reason !== "role_changed" || role === "viewer")) this.syncApprovals(this.inbox.filter(r=>r.spaceId!==spaceId));
+    this.history?.drop(spaceId);
     const dropStreams = reason === "member_removed" || reason === "archived" || reason === "forbidden";
     for (const [streamKey, sub] of [...this.activeThreads.entries()]) {
       if (sub.spaceId !== spaceId) continue;
+      this.candidates.delete(streamKey);
       const st = this.dialogs.get(streamKey);
       if (st && (dropStreams || role === "viewer")) {
         for (const a of pendingApprovals(st)) this.o.platform.closeApproval(a.requestId);
@@ -517,6 +531,9 @@ export class ClientCore {
   }
 
   private resetDialog(): void {
+    this.candidates.clear();
+    this.history?.clear();
+    this.history = undefined;
     this.inbox=undefined;
     this.dialogs.clear();
     this.dialogs.set(PERSONAL_STREAM_KEY, emptyDialog());
@@ -640,12 +657,34 @@ export class ClientCore {
     this.o.platform.setBadgeCount?.(total);
   }
 
-  private onServerMessage(m: GatewayMessage, streamKey: string): void {
+  private onServerMessage(m: GatewayMessage, streamKey: string): void | false {
     if (m.type === "approval.request") {
       const request=m as Approval;
       if(this.inbox || ((request.spaceId || streamKey !== PERSONAL_STREAM_KEY) && (!request.initiatedBy || request.initiatedBy!==this.o.session.snapshot().account?.userId))) return;
     }
     if(m.type==="stream.snapshot"){
+      const ext = m as typeof m & {spaceId?:string; threadId?:string; historyTag?:string; historyUnchanged?:boolean};
+      const sub = this.activeThreads.get(streamKey);
+      const candidate = this.candidates.get(streamKey);
+      this.candidates.delete(streamKey);
+      if (ext.historyTag || ext.historyUnchanged) {
+        if (!sub || sub.spaceId !== ext.spaceId || sub.threadId !== ext.threadId) return false;
+        if (ext.historyUnchanged) {
+          if (!candidate || candidate.tag !== ext.historyTag || m.messages.length) {
+            // A transient disconnect or rapid switch may have discarded the matching page.
+            this.conn?.sendRaw({type:"space.subscribe",pageSize:50,spaceId:sub.spaceId,threadId:sub.threadId});
+            return false;
+          }
+          m = {...m,messages:candidate.messages};
+        } else if (ext.historyTag && this.history && m.messages.length) {
+          const history = this.history;
+          const page = {tag:ext.historyTag,messages:m.messages};
+          setImmediate(() => {
+            if (this.history === history && this.activeThreads.get(streamKey) === sub)
+              history.save(sub.spaceId,sub.threadId,page);
+          });
+        }
+      }
       const pending = this.inbox ? this.inbox.filter(a=>!a.outcome && (a.spaceId && a.threadId ? spaceStreamKey(a.spaceId,a.threadId) : PERSONAL_STREAM_KEY)===streamKey)
         : m.pendingApprovals.filter(a=>streamKey===PERSONAL_STREAM_KEY || (a as Approval).initiatedBy===this.o.session.snapshot().account?.userId);
       this.apply({...m,pendingApprovals:pending},streamKey);
@@ -674,8 +713,8 @@ export class ClientCore {
         }
         if (this.channels().some((c) => c.onError(m))) return;
         if (m.code === "forbidden" && m.ref === "space.subscribe") {
-          for (const sub of this.activeThreads.values()) {
-            this.o.platform.emit({ kind: "space.revoked", spaceId: sub.spaceId, reason: "forbidden" });
+          for (const spaceId of new Set([...this.activeThreads.values()].map(sub => sub.spaceId))) {
+            this.revokeSpace(spaceId,"forbidden");
           }
         }
         const quota = (m as { quota?: QuotaExceededDetail }).quota;
