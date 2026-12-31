@@ -15,11 +15,7 @@ export const SpaceId = z.string().regex(/^[a-zA-Z0-9_:-]{1,128}$/);
 export const ThreadId = z.string().regex(/^[a-zA-Z0-9_:-]{1,128}$/);
 export const Mention = z.union([z.literal("team:auto"), z.string().max(200).regex(/^team:follow:run\/[^/\s]+\/[0-9a-f]{16}$/), z.string().regex(/^(agent|user):[a-zA-Z0-9_.:-]{1,128}$/)]);
 
-export const PERSONAL_STREAM_KEY = "personal";
-
-export function spaceStreamKey(spaceId: string, threadId: string): string {
-  return `space:${spaceId}:thread:${threadId}`;
-}
+export { PERSONAL_STREAM_KEY, spaceStreamKey } from "./stream-key";
 
 export function parseSpaceStreamKey(key: string): { spaceId: string; threadId: string } | undefined {
   const local = /^space:([^:]+):thread:([^:]+)$/.exec(key);

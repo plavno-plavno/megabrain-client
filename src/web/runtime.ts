@@ -31,6 +31,8 @@ const decision = z.tuple([z.string().min(1).max(600), z.enum(["approve", "reject
 
 /** One ClientCore per tab: selections, active threads, pending RPCs and cursors never cross tabs. */
 export function createTab(config: WebConfig, auth: WebSession, end: () => void, publish: (packet: unknown) => void) {
+  const webMessagePrefix = "m-" + randomUUID() + "-";
+  let lastSend = 0;
   const deviceId = "web-" + randomUUID();
   const session: ClientCoreOptions["session"] = {
     get token() {
@@ -134,7 +136,7 @@ export function createTab(config: WebConfig, auth: WebSession, end: () => void, 
     spacesService,
     emit,
   });
-  commands.set("state.get", (): UiSnapshot => ({ status: core.status(), dialog: core.dialogState, dialogs: core.allDialogs(), inbox:core.approvalInbox, filesEnabled: false, roots: [] }));
+  commands.set("state.get", (): UiSnapshot & { webMessagePrefix: string } => ({ webMessagePrefix, status: core.status(), dialog: core.dialogState, dialogs: core.allDialogs(), inbox:core.approvalInbox, filesEnabled: false, roots: [] }));
   commands.set("connectors.command", async (args) => {
     const url = new URL("/v1/connectors", config.gateway);
     url.protocol = url.protocol === "wss:" ? "https:" : "http:";
@@ -203,7 +205,7 @@ export function createTab(config: WebConfig, auth: WebSession, end: () => void, 
       auth.reauthorize.add(reconnect);
       await core.connect();
     },
-    invoke(channel: string, args: unknown[]) {
+    invoke(channel: string, args: unknown[], requestId?: number) {
       if (!auth.token) throw new Error("Session ended");
       if (channel === "approval.decide") {
         const [id, answer] = decision.parse(args);
@@ -211,7 +213,14 @@ export function createTab(config: WebConfig, auth: WebSession, end: () => void, 
       }
       const handler = commands.get(channel);
       if (!handler) throw new Error("Unsupported channel");
-      return handler(validateInvoke(MAIN_INVOKE, channel, args));
+      const parsed = validateInvoke(MAIN_INVOKE, channel, args);
+      if (channel === "dialog.send" && requestId !== undefined) {
+        // Only this tab can mint IDs under its server-issued prefix. Never accept IDs from IPC.
+        if (requestId <= lastSend) throw new Error("Duplicate send");
+        lastSend = requestId;
+        return handler([{ ...(parsed as [object])[0], webMessageId: webMessagePrefix + requestId }]);
+      }
+      return handler(parsed);
     },
     close() {
       closed = true;

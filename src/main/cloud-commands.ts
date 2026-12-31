@@ -63,8 +63,8 @@ export function registerCloudCommands(
     }
   };
   handle("dialog.send", (a) => {
-    const m = first<{ text: string; attachments?: string[]; spaceId?: string; threadId?: string; mentions?: string[] }>(a);
-    return core.sendMessage(m.text, m.attachments, m.spaceId && m.threadId ? { spaceId: m.spaceId, threadId: m.threadId, mentions: m.mentions } : undefined);
+    const m = first<{ webMessageId?: string; text: string; attachments?: string[]; spaceId?: string; threadId?: string; mentions?: string[] }>(a);
+    return core.sendMessage(m.text, m.attachments, m.spaceId && m.threadId ? { spaceId: m.spaceId, threadId: m.threadId, mentions: m.mentions } : undefined, m.webMessageId);
   });
   handle("space.list", (a) => {
     const m = first<{ prefix?: string; spaceId?: string }>(a);

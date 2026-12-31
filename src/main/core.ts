@@ -298,8 +298,8 @@ export class ClientCore {
     text: string,
     attachments?: readonly string[],
     space?: { readonly spaceId?: string; readonly threadId?: string; readonly mentions?: readonly string[] },
+    id = `m-${randomUUID()}`,
   ): { clientMessageId: string; sent: boolean } {
-    const id = `m-${randomUUID()}`;
     const att = attachments?.length ? attachments : undefined;
     const isSpace = Boolean(space?.spaceId && space?.threadId);
     const streamKey = isSpace ? spaceStreamKey(space!.spaceId!, space!.threadId!) : PERSONAL_STREAM_KEY;

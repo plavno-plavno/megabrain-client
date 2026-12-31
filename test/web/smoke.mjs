@@ -41,6 +41,7 @@ const fixture = createServer(async (req, res) => {
   if (req.headers.authorization !== "Bearer " + token) return res.writeHead(401).end();
   if (pathname === "/api/v1/me/devices/upload-policy") return send({ uploadFileTypes: ["txt"] });
   if (pathname === "/api/v1/me/settings") return send({ language: "ru" });
+  if (pathname === "/api/v1/spaces/spc_team") return send({ id:"spc_team",title:"Отдел продаж",role:"editor",members:[],agents:[],connections:[] });
   if (pathname === "/api/v1/spaces") return send({ spaces: [{ id: "spc_team", title: "Отдел продаж", role: "editor" }] });
   if (pathname === "/api/v1/spaces/invitation-reviews") return send([]);
   if (pathname === "/api/v1/me/tasks")
@@ -112,7 +113,16 @@ gateway.on("connection", (ws, req) => {
         return reply("files.uploaded", {
           file: { path: "inbox/test.txt", mediaType: "text/plain", createdAt: new Date().toISOString(), size: m.size, author: { user: "user:7" } },
         });
+      case "threads.list":
+        return reply("threads.listing",{spaceId:m.spaceId,threads:[{id:"orders",spaceId:m.spaceId,title:"Заявки",updatedAt:new Date().toISOString(),messageCount:1,latestSeq:1}]});
+      case "space.subscribe":
+        if(!m.cursor)reply("stream.snapshot",{spaceId:m.spaceId,threadId:m.threadId,cursor:"101-0",hasOlder:false,tasks:[],pendingApprovals:[],messages:[{role:"user",id:"msg-origin",author:{kind:"user",id:"user:7",name:"Editor"},seq:1,text:"Замер открытия"}]});
+        return;
       case "user.message": {
+        if(m.spaceId){
+          const seq=fields.counter=(fields.counter??1)+1;
+          return reply("thread.message",{spaceId:m.spaceId,threadId:m.threadId,cursor:(100+seq)+"-0",seq,messageId:m.clientMessageId,text:m.text,author:{kind:"user",id:"user:7",name:"Editor"}});
+        }
         fields.sent = m;
         reply("assistant.delta", { responseId: "a1", cursor: "c1", text: "Проверяю" });
         setTimeout(() => reply("assistant.message", { responseId: "a1", cursor: "c2", text: "Отгрузка в реестре." }), 500);
@@ -124,7 +134,7 @@ gateway.on("connection", (ws, req) => {
 const probe = createServer();
 const origin = await listen(probe);
 await new Promise((resolve) => probe.close(resolve));
-const proc = spawn(process.execPath, ["dist/web/start.cjs"], {
+const proc = spawn(process.execPath, ["dist/web/start.cjs"], {cwd:process.env.MB_WEB_BUILD_DIR ?? process.cwd(),
   stdio: "inherit",
   env: {
     ...process.env,
@@ -137,6 +147,11 @@ const proc = spawn(process.execPath, ["dist/web/start.cjs"], {
 });
 const browser = await chromium.launch();
 const page = await browser.newPage({ locale: "ru-RU", viewport: { width: 1440, height: 900 } });
+if (process.env.MB_WEB_PERF) await page.routeWebSocket("**/app/socket",ws=>{
+  const server=ws.connectToServer();
+  ws.onMessage(data=>server.send(data));
+  server.onMessage(data=>setTimeout(()=>ws.send(data),90));
+});
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.setDefaultTimeout(8000);
@@ -162,6 +177,11 @@ try {
   assert.equal(await page.evaluate(() => document.cookie), "");
   const apiState = await page.evaluate(() => window.megabrain.getState());
   assert(!JSON.stringify(apiState).includes(token));
+  if (process.env.MB_WEB_PERF) {
+    const { runSpaceBenchmark } = await import("./space-benchmark.mjs");
+    await runSpaceBenchmark(page, process.env.MB_WEB_PERF);
+    assert.deepEqual(errors, []);
+  } else {
   const sid = (await page.context().cookies()).find((c) => c.name.endsWith("-sid"));
   assert(sid?.httpOnly);
   const cookie = sid.name + "=" + sid.value;
@@ -197,6 +217,7 @@ try {
   await page.getByText("Проверяю", { exact: true }).first().waitFor();
   await page.getByText("Отгрузка в реестре.", { exact: true }).first().waitFor();
   assert.equal(fields.sent.text, "Проверь отгрузку");
+  assert.equal(await page.getByText("Проверь отгрузку", { exact: true }).count(), 1);
   const attachment = await page.evaluate(
     async () =>
       new Promise((resolve) => {
@@ -231,6 +252,7 @@ try {
   assert(fields.revoked);
   assert.deepEqual(errors, []);
   console.log("Passed: OAuth PKCE, session isolation, origin check, native method denial, Spaces, streaming, file upload, Jobs, logout");
+  }
 } catch (e) {
   console.error(errors, (await page.locator("body").innerText()).slice(0, 420));
   throw e;

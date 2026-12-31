@@ -1,5 +1,6 @@
 "use client";
 
+import type { SpaceStartup } from "@/lib/space-startup";
 import { measureSpace, openingThread, historyReady } from "@/lib/space-timing";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AtSign, Bell, BellOff, Bot, FolderKanban, Layers, MessageSquare, Plus, Trash2, Users } from "lucide-react";
@@ -50,6 +51,7 @@ export interface SpaceThreadNavTarget {
 
 /** Workspace for the selected shared space: threads, files, agent/MCP registry, members. */
 export function SpaceWorkspace({
+  startup,
   compact = false,
   spaces,
   onSelectSpace,
@@ -75,6 +77,7 @@ export function SpaceWorkspace({
   quotaChecking = false,
   onCheckQuota,
 }: {
+  startup?: SpaceStartup;
   compact?: boolean;
   spaces?: readonly SpaceSummary[];
   directAction?: (id:string) => (()=>void) | undefined;
@@ -114,7 +117,9 @@ export function SpaceWorkspace({
       m.userId === selfUserId || m.ref === selfUserId ? { ...m, avatarUrl: selfAvatar } : m) };
   }, [loadedSpace, selfAvatar, selfUserId]);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  // A hint starts the normal authorized subscription early. Only fresh listing rows are rendered.
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() =>
+    targetThread?.threadId ?? targetThreadId ?? startup?.hint(spaceId) ?? null);
   const [loadedStreamKey, setLoadedStreamKey] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [creatingThread, setCreatingThread] = useState(false);
@@ -135,21 +140,25 @@ export function SpaceWorkspace({
   const loadWorkspace = useCallback(() => {
     const seq = ++loadSeqRef.current;
     setError(null);
-    void api()
-      ?.getSpace(spaceId)
-      .then((r) => {
+    const started = performance.now();
+    const preview = startup?.take(spaceId);
+    const card = preview?.card ?? api()?.getSpace(spaceId);
+    const listing = preview?.threads ?? api()?.listThreads(spaceId);
+    const failed = () => {
+      if (seq === loadSeqRef.current) setError(t("Не удалось загрузить пространство."));
+    };
+    void card?.then((r) => {
         if (seq !== loadSeqRef.current) return;
         if (r?.ok) {
           setSpace(r.value);
-          if (opened.current) measureSpace("card", opened.current);
+          measureSpace("card", started);
         }
         else if (r) setError(r.error.message || t("Не удалось загрузить пространство."));
-      });
-    void api()
-      ?.listThreads(spaceId)
-      .then((r) => {
+      }, failed);
+    void listing?.then((r) => {
         if (seq !== loadSeqRef.current) return;
         if (r?.ok) {
+          measureSpace("list", started);
           setThreads(r.value);
           setActiveThreadId((prev) => {
             const preferred = effectiveTargetThreadIdRef.current;
@@ -159,10 +168,13 @@ export function SpaceWorkspace({
         } else if (r) {
           setError((prev) => prev ?? (r.error.message || t("Не удалось загрузить пространство.")));
         }
-      });
-  }, [spaceId, t]);
+      }, failed);
+  }, [spaceId, startup, t]);
 
+  const previousSpace = useRef(spaceId);
   useEffect(() => {
+    if (previousSpace.current === spaceId) return;
+    previousSpace.current = spaceId;
     setFocusUserId(undefined);
     setFocusContextId(undefined);
     setActiveThreadId(null);
@@ -182,7 +194,10 @@ export function SpaceWorkspace({
       if (!document.hidden) loadWorkspace();
     };
     window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    return () => {
+      loadSeqRef.current++;
+      window.removeEventListener("focus", refresh);
+    };
   }, [loadWorkspace, online, version]);
 
   useEffect(() => {
@@ -206,6 +221,11 @@ export function SpaceWorkspace({
   useEffect(() => {
     if (targetTab) setTab(targetTab.tab);
   }, [targetTab]);
+
+  useEffect(() => {
+    if (activeThreadId && threads.some(th => th.id === activeThreadId && th.spaceId === spaceId))
+      startup?.remember(spaceId, activeThreadId);
+  }, [activeThreadId, spaceId, startup, threads]);
 
   useEffect(() => {
     onActiveThreadChange?.(spaceId, tab === "threads" ? activeThreadId : null);

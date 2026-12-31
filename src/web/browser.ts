@@ -1,6 +1,7 @@
 import { createClientApi, type ClientTransport } from "../shared/client-api.js";
 import { languageFromLocale, isRtl } from "../shared/i18n.js";
-import type { ApprovalView, UiEvent } from "../shared/ui.js";
+import { PERSONAL_STREAM_KEY, spaceStreamKey } from "../shared/stream-key.js";
+import type { ApprovalView, UiEvent, UiSnapshot } from "../shared/ui.js";
 
 const signedIn = document.currentScript?.getAttribute("data-auth") === "yes";
 const locale = languageFromLocale(navigator.language) ?? "en";
@@ -15,6 +16,30 @@ const empty = {
 };
 const pending = new Map<number, (value: unknown) => void>();
 let seq = 0;
+let identity: { prefix: string; userId: string } | undefined;
+const speculative = new Set<string>();
+
+function previewSend(id: number, args: unknown[]) {
+  if (!identity) return;
+  const m = args[0] as {text: string; attachments?: string[]; spaceId?: string; threadId?: string; mentions?: string[]};
+  if (!m?.text || m.text.length > 32000) return;
+  const key = m.spaceId && m.threadId ? spaceStreamKey(m.spaceId, m.threadId) : PERSONAL_STREAM_KEY;
+  const messageId = identity.prefix + id;
+  const addressedAgentIds = m.mentions?.filter(v => v.startsWith("agent:")).map(v => v.slice(6));
+  speculative.add(messageId);
+  const local: UiEvent = {kind:"dialog", streamKey:key, event:{
+    type:"local.user", id:messageId, status:"sending", text:m.text, ts:new Date().toISOString(),
+    ...(m.attachments?.length ? {attachments:m.attachments} : {}),
+    ...(addressedAgentIds?.length ? {addressedAgentIds} : {}),
+    ...(m.spaceId ? {author:{kind:"user",id:identity.userId,name:identity.userId}} : {}),
+  }};
+  for (const listener of listeners) listener(local);
+  return () => {
+    if (!speculative.delete(messageId)) return;
+    const failed: UiEvent = {kind:"dialog",streamKey:key,event:{type:"local.status",id:messageId,status:"failed"}};
+    for (const listener of listeners) listener(failed);
+  };
+}
 let socket: WebSocket | undefined;
 
 function fallback(channel: string) {
@@ -44,6 +69,8 @@ function connect() {
   const ws = (socket = new WebSocket(location.origin.replace(/^http/, "ws") + "/app/socket"));
   ws.onmessage = ({ data }) => {
     const packet = JSON.parse(data);
+    if (packet.event?.kind === "dialog" && packet.event.event.type === "local.user")
+      speculative.delete(packet.event.event.id);
     if (packet.event) for (const listener of listeners) listener(packet.event);
     else if ("approval" in packet) {
       current = packet.approval;
@@ -80,11 +107,19 @@ function rpc(channel: string, args: unknown[], file?: File) {
   const ws = socket ?? connect();
   const id = ++seq;
   return new Promise<unknown>((resolve) => {
+    const failPreview = channel === "dialog.send" ? previewSend(id, args) : undefined;
     const timer = setTimeout(() => finish(null), 120000);
     function finish(response: unknown) {
       clearTimeout(timer);
       pending.delete(id);
       const result = response as { value?: unknown; error?: string } | null;
+      if (channel === "state.get") {
+        const state = result?.value as (UiSnapshot & {webMessagePrefix?:string}) | undefined;
+        const userId = state?.status.session.userId;
+        identity = state?.webMessagePrefix && userId ? {prefix:state.webMessagePrefix,userId} : undefined;
+      }
+      // The authoritative local.user is sent before the RPC completes, even on a gateway failure.
+      failPreview?.();
       resolve(result && !result.error ? result.value : fallback(channel));
     }
     pending.set(id, finish);

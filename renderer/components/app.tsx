@@ -3,10 +3,11 @@ import {ReactionCounts,MessageActions,MessageScope,useActions,ReplyBar,useMessag
 
 import { AtlasFeedback, AtlasGuide, NewDialogShortcut, useAtlas, useWorkspaceDraft } from "./atlas-guide";
 import { newDialogRequest, type AtlasTab, type Destination } from "@/lib/atlas-navigation";
-import { TelegramFragment, TelegramSources } from "./telegram";
+
 
 import { EmojiPicker, MascotText } from "./ui/mascot-emoji";
 import "@/lib/zod-csp";
+import { SpaceStartup } from "@/lib/space-startup";
 import { observeDelivery } from "@/lib/space-timing";
 import { ShareComposer, ShareBadge } from "./file-sharing";
 import { DirectNav, useDirect } from "./direct-messages";
@@ -57,6 +58,8 @@ import { VirtualSpacer } from "@/components/virtual-spacer";
 import { OrchestratorAvatar, UserAvatar } from "@/components/user-avatar";
 import { cn, inferSearchFileSection, isDocxPath, isImagePath, isPdfPath, isTabularPath, isTextPreviewablePath } from "@/lib/utils";
 
+const TelegramFragment = lazy(() => import("./telegram").then(m => ({default:m.TelegramFragment})));
+const TelegramSources = lazy(() => import("./telegram").then(m => ({default:m.TelegramSources})));
 const NotificationPrompt = lazy(() => import("./notifications").then((m) => ({ default: m.NotificationPrompt })));
 const Settings = lazy(() => import("./notifications").then((m) => ({ default: m.Settings })));
 const LazyTour = lazy(() => import("./orbit-tour").then((m) => ({ default: m.OrbitTour })));
@@ -68,7 +71,29 @@ const CodingInbox = lazy(()=>import("./coding-agents").then(m=>({default:m.Codin
 const LazyNoticeCenter = lazy(() => import("@/components/notice-center").then((m) => ({ default: m.NoticeCenter })));
 const LazyFilePreviewPane = lazy(() => import("@/components/markdown-preview").then((m) => ({ default: m.FilePreviewPane })));
 const UserSettings = lazy(() => import("@/components/user-settings").then((m) => ({ default: m.UserSettings })));
-const LazySpaceWorkspace = lazy(() => import("@/components/space-workspace").then((m) => ({ default: m.SpaceWorkspace })));
+// React throttles consecutive Suspense reveals. Start the workspace as soon as its
+// module is ready, independently of lazy panels settling on the previous screen.
+type Workspace = typeof import("@/components/space-workspace").SpaceWorkspace;
+let workspaceView: Workspace | undefined;
+async function loadWorkspaceView() {
+  return workspaceView ??= (await import("@/components/space-workspace")).SpaceWorkspace;
+}
+
+function LazySpaceWorkspace(props: Parameters<Workspace>[0]) {
+  const [View, setView] = useState<Workspace | undefined>(() => workspaceView);
+  const [failure, setFailure] = useState<Error>();
+  useEffect(() => {
+    if (View) return;
+    let active = true;
+    void loadWorkspaceView().then(
+      component => { if (active) setView(() => component); },
+      error => { if (active) setFailure(error); },
+    );
+    return () => { active = false; };
+  }, [View]);
+  if (failure) throw failure;
+  return View ? <View {...props} /> : <div className="grid h-full place-items-center"><SpiralMark spin className="size-5" /></div>;
+}
 import { useAppearanceFlag, useLightTheme } from "@/lib/appearance";
 import {
   ArrowUp,
@@ -390,6 +415,13 @@ export function App() {
   const ready = s.status !== null;
   const signedIn = s.status?.session.state === "signed_in";
   const account = JSON.stringify([s.status?.session.tenant, s.status?.session.userId ?? s.status?.session.email]);
+  const spaceStartup = useMemo(() => new SpaceStartup(), [account, signedIn, s.status?.connection, s.spacesVersion]);
+  const prepareSpace = (id: string) => {
+    const client = api();
+    if (!client || !signedIn || s.status?.connection !== "online") return;
+    void loadWorkspaceView().catch(() => undefined);
+    spaceStartup.prime(client, id);
+  };
   const direct = useDirect(account, signedIn && !!s.status?.session.userId);
   const contact = direct.peers.find(p => p.id === activePeer);
   const directAction = useCallback((id: string) => {
@@ -825,6 +857,7 @@ export function App() {
   }
 
   const selectSpace = (spaceId: string) => {
+    if (spaceId !== activeSpaceId) prepareSpace(spaceId);
     dispatch({ kind: "spaceNotice.clear" });
     setNavTarget(null);
     setScreen({ kind: "space", spaceId });
@@ -1047,6 +1080,7 @@ export function App() {
               version={s.spacesVersion}
               unreadBySpace={s.unreadBySpace}
               onSpacesChange={setSpaces}
+              onPrepare={prepareSpace}
               onSelect={selectSpace}
             />
           </div>
@@ -1165,6 +1199,8 @@ export function App() {
               }
             >
               <LazySpaceWorkspace
+                key={JSON.stringify([account, screen.spaceId])}
+                startup={spaceStartup}
                 directAction={directAction}
                 spaces={spaces}
                 onSelectSpace={selectSpace}
@@ -1954,7 +1990,7 @@ function Dialog({
 <MessageScope self={selfUserId}>
     <div className="preview-split relative flex h-full min-h-0 overflow-clip rtl:flex-row-reverse">
       <div className="chat-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden" data-testid="dialog-main" {...dropHandlers}>
-        {online && !historical && <TelegramSources />}
+        {online && !historical && <Suspense fallback={null}><TelegramSources /></Suspense>}
         {dragging && online && !historical ? (
           <div
             data-testid="dialog-drop-overlay"
@@ -2039,7 +2075,7 @@ function Dialog({
         )}
       </div>
       {telegram && !previewTarget ? (
-        <TelegramFragment key={telegram.sourceId + telegram.versionId} citation={telegram} onClose={() => setTelegram(null)} />
+        <Suspense fallback={null}><TelegramFragment key={telegram.sourceId + telegram.versionId} citation={telegram} onClose={() => setTelegram(null)} /></Suspense>
       ) : previewTarget ? (
         <Suspense
           fallback={

@@ -15,6 +15,7 @@ export function SpacesNav({
   canCreate,
   version = 0,
   unreadBySpace,
+  onPrepare,
   onSelect,
   onSpacesChange,
 }: {
@@ -24,6 +25,7 @@ export function SpacesNav({
   version?: number;
   unreadBySpace?: Readonly<Record<string, { unreadCount: number; unreadMentions: number }>>;
   onSpacesChange?: (spaces: SpaceSummary[]) => void;
+  onPrepare?: (spaceId: string) => void;
   onSelect: (spaceId: string) => void;
 }) {
   const t = useT();
@@ -37,6 +39,9 @@ export function SpacesNav({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const hover = useRef<number | undefined>(undefined);
+  const cancelHover = () => window.clearTimeout(hover.current);
+  useEffect(() => () => window.clearTimeout(hover.current), [online, version, activeSpaceId]);
   const generation = useRef(0);
   useEffect(() => {
     if (!online) return;
@@ -140,7 +145,12 @@ export function SpacesNav({
             <button
               key={sp.id}
               type="button"
-              onClick={() => onSelect(sp.id)}
+              onPointerEnter={() => {
+                cancelHover();
+                if (!active && online && onPrepare) hover.current = window.setTimeout(() => onPrepare(sp.id), 110);
+              }}
+              onPointerLeave={cancelHover}
+              onClick={() => { cancelHover(); onSelect(sp.id); }}
               data-manual-nav data-testid="space-nav-item"
               data-space-id={sp.id}
               aria-current={active ? "page" : undefined}

@@ -117,7 +117,7 @@ export async function createWebServer(config: WebConfig) {
           await ready;
           if (ws.readyState !== WebSocket.OPEN) return;
           await sessions.ensure(s);
-          const value = await tab.invoke(msg.channel, msg.args);
+          const value = await tab.invoke(msg.channel, msg.args, id);
           send({ id, value });
         } catch {
           if (id) send({ id, error: "unavailable" });
