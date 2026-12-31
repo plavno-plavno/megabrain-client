@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CortexApi, CortexError, type DevicePolicy, type SessionTokens } from "./cortex-api.js";
-import { LoginError, type OidcLogin } from "./oidc.js";
+import { LoginError, UserCancelledLogin, type OidcLogin } from "./oidc.js";
 import type { SecretStore } from "./secret-store.js";
 
 export interface Account {
@@ -18,6 +18,7 @@ export type SessionState = "signed_out" | "signing_in" | "signed_in";
 
 export interface SessionSnapshot {
   readonly state: SessionState;
+  readonly waitingForBrowser?: boolean;
   readonly account?: Account;
   readonly deviceId?: string;
   /** Device policy; undefined if not yet received: client operates in chat-only mode without local tools. */
@@ -62,6 +63,7 @@ export class SessionManager {
   snapshot(): SessionSnapshot {
     return {
       state: this.state,
+      ...(this.state === "signing_in" && this.o.oidc.inProgress ? { waitingForBrowser: true } : {}),
       ...(this.session ? { account: this.session.account, deviceId: this.session.deviceId } : {}),
       ...(this.policy ? { policy: this.policy } : {}),
       ...(this.reason ? { reason: this.reason } : {}),
@@ -98,10 +100,14 @@ export class SessionManager {
 
   /** Organization SSO sign-in, device registration, and policy fetch before the first `client.hello`. */
   async login(): Promise<void> {
+    if (this.state === "signing_in") throw new LoginError("failed", "Ожидание входа в браузере…");
     this.reason = undefined;
-    this.setState("signing_in");
     try {
-      const { code, verifier } = await this.o.oidc.begin();
+      const challenge = this.o.oidc.begin();
+      this.setState("signing_in");
+      const { code, verifier } = await challenge;
+      // The response has arrived. Hide browser actions before exchanging the code.
+      this.setState("signing_in");
       const { userToken, user } = await this.o.cortex.exchangeCode(code, verifier).catch((e: unknown) => {
         throw e instanceof CortexError && e.status === 0
           ? new LoginError("unavailable", "Сервер недоступен, повторите вход позже")
@@ -122,7 +128,7 @@ export class SessionManager {
       const err = e instanceof LoginError ? e : new LoginError("failed", "Не удалось войти");
       this.session = undefined;
       this.policy = undefined;
-      this.reason = { kind: err.kind, message: err.message };
+      this.reason = err instanceof UserCancelledLogin ? undefined : { kind: err.kind, message: err.message };
       this.setState("signed_out");
       throw err;
     }

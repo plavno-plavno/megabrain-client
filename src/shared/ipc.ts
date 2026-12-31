@@ -39,6 +39,8 @@ export const MAIN_INVOKE = {
   }).strict()]),
   /** Start SSO sign-in in the system browser. */
   "session.login": z.tuple([]),
+  "session.cancelLogin": z.tuple([]),
+  "session.copyLoginLink": z.tuple([]),
   /** Sign out: removes the token from the keychain and closes the connection. */
   "session.logout": z.tuple([]),
   /** Current UI state: session, connection, folders, policy flags. */

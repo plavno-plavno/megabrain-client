@@ -59,3 +59,41 @@ describe("Возврат из браузера без ссылки прилож�
     expect(t.calls.length).toBe(n);
   });
 });
+
+it("отмена прерывает опрос, а поздний ответ и ошибка запуска старого браузера не влияют на повторный вход", async () => {
+  let closeBrowser!: (error: Error) => void;
+  const oldBrowser = new Promise<void>((_, reject) => { closeBrowser = reject; });
+  let signal: AbortSignal | null | undefined;
+  const login = new OidcLogin({
+    cortexUrl: "https://cortex.test",
+    openBrowser: vi.fn().mockReturnValueOnce(oldBrowser).mockResolvedValue(undefined),
+    pollMs: 5,
+    fetch: async (_, opts) => {
+      signal = opts?.signal;
+      return new Response("", { status: 400 });
+    },
+  });
+  const first = login.begin();
+  const old = new URL(login.pendingUrl!);
+  expect(old.searchParams.has("code_verifier")).toBe(false);
+  await vi.waitFor(() => expect(signal).toBeDefined());
+  login.cancel();
+  await expect(first).rejects.toMatchObject({ kind: "cancelled" });
+  expect(signal?.aborted).toBe(true);
+  expect(login.pendingUrl).toBeUndefined();
+  const second = login.begin();
+  const fresh = new URL(login.pendingUrl!);
+  expect(fresh.searchParams.get("state")).not.toBe(old.searchParams.get("state"));
+  closeBrowser(new Error("closed"));
+  await Promise.resolve();
+  expect(login.deliver(`${OIDC_REDIRECT_URI}?code=old&state=${old.searchParams.get("state")}`)).toBe(false);
+  expect(login.deliver(`${OIDC_REDIRECT_URI}?code=new&state=${fresh.searchParams.get("state")}`)).toBe(true);
+  await expect(second).resolves.toMatchObject({ code: "new" });
+  expect(login.pendingUrl).toBeUndefined();
+});
+
+it("ошибка запуска браузера завершает ожидание", async () => {
+  const login = new OidcLogin({ cortexUrl: "https://cortex.test", openBrowser: async () => { throw new Error("failed"); } });
+  await expect(login.begin()).rejects.toMatchObject({ kind: "failed" });
+  expect(login.inProgress).toBe(false);
+});

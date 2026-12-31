@@ -16,6 +16,13 @@ export class LoginError extends Error {
   }
 }
 
+/** Explicit cancellation returns to the initial screen. Timeouts still show a reason. */
+export class UserCancelledLogin extends LoginError {
+  constructor() {
+    super("cancelled", "Вход отменён");
+  }
+}
+
 export function pkcePair(): { verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString("base64url");
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
@@ -39,12 +46,16 @@ export interface OidcLoginOptions {
  * via polling `/oauth/handoff` — whichever arrives first.
  */
 export class OidcLogin {
-  private pending: { state: string; verifier: string; resolve: (code: string) => void; reject: (e: LoginError) => void; timer: NodeJS.Timeout; poll?: NodeJS.Timeout } | undefined;
+  private pending: { state: string; url: string; controller: AbortController; resolve: (code: string) => void; reject: (e: LoginError) => void; timer: NodeJS.Timeout; poll?: NodeJS.Timeout } | undefined;
 
   constructor(private readonly o: OidcLoginOptions) {}
 
   get inProgress(): boolean {
     return this.pending !== undefined;
+  }
+
+  get pendingUrl(): string | undefined {
+    return this.pending?.url;
   }
 
   async begin(): Promise<{ code: string; verifier: string }> {
@@ -65,9 +76,12 @@ export class OidcLogin {
     if (lang) url.searchParams.set("ui_locales", lang);
     const code = new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => this.finish(new LoginError("cancelled", "Вход не завершён: окно входа закрыто или время ожидания истекло")), this.o.timeoutMs ?? 300_000);
-      this.pending = { state, verifier, resolve, reject, timer };
+      this.pending = { state, url: url.toString(), controller: new AbortController(), resolve, reject, timer };
     });
-    await this.o.openBrowser(url.toString());
+    // A stalled desktop portal must not block cancellation or a retry in a different browser.
+    void this.o.openBrowser(url.toString()).catch(() => {
+      if (this.pending?.state === state) this.finish(new LoginError("failed", "Не удалось открыть страницу в системном браузере."));
+    });
     this.schedulePoll(state);
     return { code: await code, verifier };
   }
@@ -81,17 +95,17 @@ export class OidcLogin {
     const every = this.o.pollMs ?? 1000;
     const p = this.pending;
     if (every <= 0 || !p || p.state !== state) return;
-    p.poll = setTimeout(() => void this.pollOnce(state).finally(() => this.schedulePoll(state)), every);
+    p.poll = setTimeout(() => void this.pollOnce(state, p.controller.signal).finally(() => this.schedulePoll(state)), every);
   }
 
-  private async pollOnce(state: string): Promise<void> {
+  private async pollOnce(state: string, signal: AbortSignal): Promise<void> {
     let body: { code?: string; state?: string; error?: string; error_description?: string };
     try {
       const res = await (this.o.fetch ?? fetch)(new URL("/oauth/handoff", this.o.cortexUrl), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ client_id: OIDC_CLIENT_ID, state }),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       });
       if (!res.ok) return; // sign-in incomplete or cortex handoff disabled — wait for callback URL
       body = (await res.json()) as typeof body;
@@ -126,13 +140,14 @@ export class OidcLogin {
 
   /** User canceled sign-in in the application. */
   cancel(): void {
-    if (this.pending) this.finish(new LoginError("cancelled", "Вход отменён"));
+    if (this.pending) this.finish(new UserCancelledLogin());
   }
 
   private finish(r: string | LoginError): void {
     const p = this.pending;
     if (!p) return;
     this.pending = undefined;
+    p.controller.abort();
     clearTimeout(p.timer);
     clearTimeout(p.poll);
     if (typeof r === "string") p.resolve(r);

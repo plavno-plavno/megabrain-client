@@ -148,6 +148,7 @@ export class ClientCore {
     return {
       session: {
         state: s.state,
+        ...(s.waitingForBrowser ? { waitingForBrowser: true } : {}),
         ...(s.state === "signed_in" ? this.o.avatar?.() : {}),
         ...(s.account ? { userId: s.account.userId, tenant: s.account.tenant, email: s.account.email } : {}),
         ...(s.reason ? { reason: s.reason } : {}),

@@ -10,7 +10,7 @@ import { prepareLinuxRestart, restartArgs } from "./restart.js";
 import { watchReleases } from "./release-monitor.js";
 import { releaseDownloader } from "./updates.js";
 import { AppLock } from "./app-lock.js";
-import { app, powerMonitor, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell, type WebContents } from "electron";
+import { app, clipboard, powerMonitor, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell, type WebContents } from "electron";
 import { APPROVAL_INVOKE, MAIN_INVOKE, UI_EVENT_CHANNEL, validateInvoke, type ApprovalChannel, type MainChannel } from "../shared/ipc.js";
 import { isHtmlPath, PAGE_EDITABLE_MAX_BYTES, type PagePreviewBounds } from "../shared/page-agent.js";
 import type { UiEvent, UiSnapshot } from "../shared/ui.js";
@@ -67,8 +67,8 @@ const root = join(__dirname, "..", "..");
 const appIcon = join(root, "renderer", "out", "media", "meridian-icon.png");
 const profile = app.getPath("userData");
 const CONFIG = {
-  cortexUrl: process.env.MB_CORTEX_URL ?? "https://meridian.188.166.1.172.nip.io",
-  gatewayUrl: process.env.MB_GATEWAY_URL ?? "wss://meridian.188.166.1.172.nip.io/v1/connect",
+  cortexUrl: process.env.MB_CORTEX_URL ?? "https://meridian.plavno.app",
+  gatewayUrl: process.env.MB_GATEWAY_URL ?? "wss://meridian.plavno.app/v1/connect",
   // Additional root certificate — only for test environments, not in the packaged application.
   gatewayCa: !app.isPackaged || E2E ? (process.env.MB_GATEWAY_CA_FILE ? readFileSync(process.env.MB_GATEWAY_CA_FILE, "utf8") : undefined) : undefined,
 };
@@ -510,6 +510,13 @@ handle("session.login", async () => {
   } catch (e) {
     return { ok: false, reason: e instanceof LoginError ? { kind: e.kind, message: e.message } : { kind: "failed", message: "Не удалось войти" } };
   }
+});
+handle("session.cancelLogin", () => oidc.cancel());
+handle("session.copyLoginLink", async () => {
+  const url = oidc.pendingUrl;
+  if (!url) return false;
+  await clipboard.writeText(url);
+  return oidc.pendingUrl === url;
 });
 handle("session.logout", async () => {
   coding.stop();

@@ -209,6 +209,8 @@ export interface MegabrainApi {
   };
   getClientUpdate(): Promise<import("../../src/shared/ui").ClientUpdate | undefined>;
   restartForUpdate(version: string): Promise<boolean>;
+  cancelLogin(): Promise<void>;
+  copyLoginLink(): Promise<boolean>;
   login(): Promise<{ ok: boolean; reason?: { kind: string; message: string } }>;
   logout(): Promise<unknown>;
   lockState(): Promise<import("../../src/shared/ui").LockView>;

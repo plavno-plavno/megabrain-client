@@ -17,6 +17,8 @@ export function createClientApi({ invoke, subscribe, attachDroppedFiles }: Clien
     setLock: (password: string, next: string, minutes: number) => invoke("lock.setup", { password, next, minutes }),
     onLock: (listener: Listener) => subscribe("lock.changed", listener),
     login: () => invoke("session.login"),
+    cancelLogin: () => invoke("session.cancelLogin"),
+    copyLoginLink: () => invoke("session.copyLoginLink"),
     logout: () => invoke("session.logout"),
     getState: () => invoke("state.get"),
     getClientUpdate: () => invoke("update.get"),

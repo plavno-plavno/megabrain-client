@@ -1262,9 +1262,29 @@ function Banner({ tone, testId, children }: { tone: "warn" | "muted" | "error"; 
   );
 }
 
+function BrowserLoginActions() {
+  const t = useT();
+  const [copied, setCopied] = useState<boolean>();
+  return (
+    <div className="mt-4 flex w-full flex-col items-center gap-2">
+      <p className="text-sm text-muted-foreground">{t("Для входа в другом браузере скопируйте ссылку и откройте её на этом устройстве. Не передавайте ссылку другим людям.")}</p>
+      <Button variant="outline" className="min-h-10 w-full" data-testid="login-copy"
+        onClick={async () => setCopied(await api()?.copyLoginLink().catch(() => false))}>
+        <span aria-live="polite">{copied ? t("Скопировано") : t("Скопировать ссылку")}</span>
+      </Button>
+      {copied === false && <p role="alert" className="text-sm text-danger">{t("Не удалось скопировать ссылку.")}</p>}
+      <Button variant="ghost" className="min-h-10" data-testid="login-cancel" onClick={() => void api()?.cancelLogin()}>
+        {t("Отменить вход")}
+      </Button>
+    </div>
+  );
+}
+
 function Login({ status, leaving = false }: { status: AppStatus; leaving?: boolean }) {
   const t = useT();
-  const [busy, setBusy] = useState(status.session.state === "signing_in");
+  const desktop = !api()?.capabilities?.browserLogin;
+  const waiting = desktop && status.session.waitingForBrowser && !leaving;
+  const busy = status.session.state === "signing_in" || leaving;
   const reason = status.session.reason;
   // Login complete: letters fly back out along their trajectories (faster than they flew in).
   useEffect(() => {
@@ -1291,22 +1311,20 @@ function Login({ status, leaving = false }: { status: AppStatus; leaving?: boole
             className="anim-rise mt-10 h-12 w-full text-[15px] [--delay:1450ms] [--fill:#4a2fb8] [--fill-fg:#fff]"
             disabled={busy}
             data-testid="login-button"
-            onClick={() => {
-              setBusy(true);
-              void api()
-                ?.login()
-                .finally(() => setBusy(false));
-            }}
+            onClick={() => void api()?.login()}
           >
             {busy ? (
               <>
-                <SpiralMark spin tone="current" className="h-4 w-4" /> {t("Ожидание входа в браузере…")}
+                <SpiralMark spin tone="current" className="h-4 w-4" />
+                {waiting ? t("Ожидание входа в браузере…") : t("Завершаем вход…")}
               </>
             ) : (
               t("Войти")
             )}
           </Button>
-          {!api()?.capabilities?.browserLogin && <p className="anim-fade mt-4 text-xs text-muted-foreground [--delay:1600ms]">{t("Откроется браузер со страницей входа вашей организации.")}</p>}
+          {waiting ? <BrowserLoginActions /> : desktop && !busy ? (
+            <p className="anim-fade mt-4 text-xs text-muted-foreground [--delay:1600ms]">{t("Откроется браузер со страницей входа вашей организации.")}</p>
+          ) : null}
         </div>
       </div>
     </main>

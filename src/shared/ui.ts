@@ -13,6 +13,7 @@ import type {
 
 export type SessionView = {
   readonly state: "signed_out" | "signing_in" | "signed_in";
+  readonly waitingForBrowser?: boolean;
   readonly userId?: string;
   readonly tenant?: string;
   readonly email?: string;
