@@ -6,24 +6,24 @@ import { PagePreviewOcclusionProvider } from "./page-preview-occlusion";
 import { FilePreviewPane } from "./markdown-preview";
 import { WorkspaceSearchPalette } from "./workspace-search";
 
-describe("FilePreviewPane (CodeMirror 6 split editor)", () => {
-  // jsdom has no layout engine. CodeMirror measures text when it keeps the same view across edits.
-  const needsRangeGeometry = typeof Range.prototype.getClientRects !== "function";
-  beforeAll(() => {
-    if (needsRangeGeometry) {
-      Object.defineProperties(Range.prototype, {
-        getClientRects: { configurable: true, value: () => [] },
-        getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
-      });
-    }
-  });
-  afterAll(() => {
-    if (needsRangeGeometry) {
-      Reflect.deleteProperty(Range.prototype, "getClientRects");
-      Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
-    }
-  });
+// jsdom has no layout engine. CodeMirror measures text when it keeps the same view across edits.
+const needsRangeGeometry = typeof Range.prototype.getClientRects !== "function";
+beforeAll(() => {
+  if (needsRangeGeometry) {
+    Object.defineProperties(Range.prototype, {
+      getClientRects: { configurable: true, value: () => [] },
+      getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+    });
+  }
+});
+afterAll(() => {
+  if (needsRangeGeometry) {
+    Reflect.deleteProperty(Range.prototype, "getClientRects");
+    Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+  }
+});
 
+describe("FilePreviewPane (CodeMirror 6 split editor)", () => {
   afterEach(() => {
     cleanup();
     delete (globalThis as { megabrain?: Partial<MegabrainApi> }).megabrain;

@@ -111,7 +111,7 @@ describe("ядро main: сессия + соединение + лента", () =
     const { clientMessageId, sent } = core.sendMessage("Привет");
     expect(sent).toBe(true);
     await until(() => gw.received.some((r) => r.message.type === "user.message"));
-    expect(core.dialogState.items).toContainEqual({ kind: "user", id: clientMessageId, text: "Привет", status: "sent" });
+    expect(core.dialogState.items).toContainEqual({ kind: "user", id: clientMessageId, text: "Привет", status: "sent", ts: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
   });
 
   it("неотправленная реплика отмечается, ручной повтор отправляет тот же clientMessageId", async () => {
@@ -132,7 +132,7 @@ describe("ядро main: сессия + соединение + лента", () =
     focused = false;
     gw.publish(userId, { type: "approval.request", requestId: "q1", tool: "fs.upload", args: { path: "a.pdf" }, runId: "harness/acme/user:42", scope: "call" } as never);
     await until(() => shown.length === 1);
-    expect(notes).toEqual(["Нужно согласование"]);
+    expect(notes).toEqual(["Approval required"]);
     expect(core.decide("q1", "approve")).toBe(true);
     expect(core.decide("q1", "approve")).toBe(false);
     await until(() => gw.received.some((r) => r.message.type === "approval.decision"));
